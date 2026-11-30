@@ -62,11 +62,6 @@ pub(in crate::domain) fn check_quality(quality: &[u8]) -> Option<usize> {
     }
 }
 
-#[inline(always)]
-fn check_quality_fallback(quality: &[u8]) -> Option<usize> {
-    quality.iter().position(|byte| !byte.is_ascii_graphic())
-}
-
 #[inline]
 #[allow(
     dead_code,
@@ -125,78 +120,35 @@ fn check_quality_swar(quality: &[u8]) -> Option<usize> {
     check_quality_fallback(tail).map(|index| offset + index)
 }
 
+#[inline(always)]
+fn check_quality_fallback(quality: &[u8]) -> Option<usize> {
+    quality.iter().position(|byte| !byte.is_ascii_graphic())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{check_quality, check_quality_swar};
-
-    type CheckFn = unsafe fn(&[u8]) -> Option<usize>;
-
-    fn supported_checks() -> Vec<(&'static str, CheckFn)> {
-        let candidates: &[(&str, CheckFn, bool)] = &[
-            ("automatic", check_quality, true),
-            ("SWAR", check_quality_swar, true),
-            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-            (
-                "SSE2",
-                super::x86_64::sse2,
-                std::is_x86_feature_detected!("sse2"),
-            ),
-            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-            (
-                "AVX2",
-                super::x86_64::avx2,
-                std::is_x86_feature_detected!("avx2"),
-            ),
-            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-            (
-                "AVX-512",
-                super::x86_64::avx512,
-                std::is_x86_feature_detected!("avx512bw"),
-            ),
-            #[cfg(target_arch = "aarch64")]
-            (
-                "NEON",
-                super::aarch64::neon,
-                std::arch::is_aarch64_feature_detected!("neon"),
-            ),
-            #[cfg(all(target_arch = "arm", target_feature = "v7"))]
-            (
-                "NEON",
-                super::armv7::neon,
-                std::arch::is_arm_feature_detected!("neon"),
-            ),
-            #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-            ("SIMD128", super::wasm32::simd128, true),
-        ];
-        candidates
-            .iter()
-            .filter(|&&(_, _, available)| available)
-            .map(|&(name, check, _)| (name, check))
-            .collect()
-    }
-
-    fn check_backends(bytes: &[u8], checks: &[(&str, CheckFn)]) {
-        let expected = bytes.iter().position(|byte| !(b'!'..=b'~').contains(byte));
-        for &(name, check) in checks {
-            // SAFETY: supported_checks includes only kernels available on this
-            // machine. All kernels accept arbitrary slices, including empty ones.
-            assert_eq!(unsafe { check(bytes) }, expected, "{name}: {bytes:?}");
-        }
-    }
-
     #[test]
-    fn every_byte_matches_reference_across_vector_boundaries_and_alignments() {
-        let checks = supported_checks();
+    fn every_byte_is_classified_across_block_boundaries_and_alignments() {
+        let checks: [(&str, fn(&[u8]) -> Option<usize>); 3] = [
+            ("automatic", super::check_quality),
+            ("SWAR", super::check_quality_swar),
+            ("scalar", super::check_quality_fallback),
+        ];
         for length in 0..=150 {
             for offset in [0, 1, 15, 31, 63] {
                 for fill in *b"!~" {
                     let mut storage = vec![fill; length + offset];
                     let bytes = &mut storage[offset..];
-                    check_backends(bytes, &checks);
+                    for &(name, check) in &checks {
+                        assert_eq!(check(bytes), None, "{name}: {bytes:?}");
+                    }
                     for index in 0..length {
                         for byte in 0..=u8::MAX {
                             bytes[index] = byte;
-                            check_backends(bytes, &checks);
+                            let expected = (!(b'!'..=b'~').contains(&byte)).then_some(index);
+                            for &(name, check) in &checks {
+                                assert_eq!(check(bytes), expected, "{name}: {bytes:?}");
+                            }
                         }
                         bytes[index] = fill;
                     }
@@ -206,21 +158,18 @@ mod tests {
     }
 
     #[test]
-    fn multiple_errors_are_reported_in_input_order() {
-        let checks = supported_checks();
-        let positions = [0, 3, 4, 7, 8, 15, 16, 31, 32, 63, 64, 127, 128];
-        for length in [4, 7, 8, 15, 16, 31, 32, 63, 64, 129] {
-            for &first in positions.iter().filter(|&&index| index < length) {
-                for &second in positions
-                    .iter()
-                    .filter(|&&index| first < index && index < length)
-                {
-                    for a in [0, b' ', 127, 128, 255] {
-                        for b in [0, b' ', 127, 128, 255] {
-                            let mut bytes = [b'I'; 129];
-                            bytes[first] = a;
-                            bytes[second] = b;
-                            check_backends(&bytes[..length], &checks);
+    fn swar_reports_the_first_error_despite_borrows_and_carries() {
+        const LENGTH: usize = 2 * size_of::<usize>() + 1;
+        let invalid = [0, b' ', 127, 128, 255];
+        for fill in [b'!', b'~'] {
+            for first in 0..LENGTH {
+                for second in first + 1..LENGTH {
+                    for first_byte in invalid {
+                        for second_byte in invalid {
+                            let mut quality = [fill; LENGTH];
+                            quality[first] = first_byte;
+                            quality[second] = second_byte;
+                            assert_eq!(super::check_quality_swar(&quality), Some(first));
                         }
                     }
                 }

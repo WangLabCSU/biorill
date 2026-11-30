@@ -111,3 +111,54 @@ fn classify(bytes: v128, lower: v128, max: v128) -> Option<usize> {
     let mask = i8x16_bitmask(invalid);
     (mask != 0).then(|| mask.trailing_zeros() as usize)
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_byte_is_classified_across_block_boundaries_and_alignments() {
+        for length in 0..=150 {
+            for offset in [0, 1, 15, 31, 63] {
+                for fill in *b"!~" {
+                    let mut storage = vec![fill; length + offset];
+                    let bytes = &mut storage[offset..];
+                    // SAFETY: this module is compiled only with SIMD128 enabled.
+                    assert_eq!(unsafe { super::simd128(bytes) }, None, "{bytes:?}");
+                    for index in 0..length {
+                        for byte in 0..=u8::MAX {
+                            bytes[index] = byte;
+                            let expected = (!(b'!'..=b'~').contains(&byte)).then_some(index);
+                            // SAFETY: this module is compiled only with SIMD128 enabled.
+                            assert_eq!(unsafe { super::simd128(bytes) }, expected, "{bytes:?}");
+                        }
+                        bytes[index] = fill;
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn multiple_invalid_bytes_report_the_earliest_input_position() {
+        let positions = [0, 3, 4, 7, 8, 15, 16, 31, 32, 63, 64, 127, 128];
+        for length in [4, 7, 8, 15, 16, 31, 32, 63, 64, 129] {
+            for &first in positions.iter().filter(|&&index| index < length) {
+                for &second in positions
+                    .iter()
+                    .filter(|&&index| first < index && index < length)
+                {
+                    for a in [0, b' ', 127, 128, 255] {
+                        for b in [0, b' ', 127, 128, 255] {
+                            let mut storage = [b'I'; 129];
+                            storage[first] = a;
+                            storage[second] = b;
+                            let bytes = &storage[..length];
+                            let expected = Some(first);
+                            // SAFETY: this module is compiled only with SIMD128 enabled.
+                            assert_eq!(unsafe { super::simd128(bytes) }, expected, "{bytes:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

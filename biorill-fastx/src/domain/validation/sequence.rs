@@ -34,18 +34,17 @@ mod tests {
     }
 
     #[test]
-    fn multiple_errors_are_reported_in_input_order() {
-        let positions = [0, 15, 16, 31, 32, 63, 64, 127, 128];
-        for &first in &positions {
-            for &second in positions.iter().filter(|&&index| index > first) {
-                for a in [0, b'!', b'?', 127, 128, 255] {
-                    for b in [0, b'!', b'?', 127, 128, 255] {
-                        let mut sequence = [b'A'; 129];
-                        sequence[first] = a;
-                        sequence[second] = b;
-                        assert_eq!(check_sequence(&sequence), Some(first));
-                    }
-                }
+    fn overlapping_errors_report_the_first_position_across_block_boundaries() {
+        let alphabet = b"ACGTURYSWKMBDHVNacgturyswkmbdhvn";
+        for length in [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 500] {
+            let mut sequence: Vec<u8> = alphabet.iter().copied().cycle().take(length).collect();
+            assert_eq!(check_sequence(&sequence), None);
+            for position in 0..length {
+                sequence[length - 1] = b'x';
+                sequence[position] = b'?';
+                assert_eq!(check_sequence(&sequence), Some(position));
+                sequence[position] = alphabet[position % alphabet.len()];
+                sequence[length - 1] = alphabet[(length - 1) % alphabet.len()];
             }
         }
     }
