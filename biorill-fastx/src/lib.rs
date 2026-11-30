@@ -11,7 +11,7 @@
 //! Both methods retain the original line endings and header whitespace.
 //! [`FastqRecord`] stores the complete record, including its `@` and `+` markers.
 //! It can also be constructed from [`FastqField`] or [`FastqParts`], copying and
-//! encoding the fields into a new byte vector with LF endings.
+//! encoding the fields into a new buffer with LF endings.
 //!
 //! [`FastqRecord::field`] borrows the fields for editing. [`FastqField`] can
 //! also be constructed from [`FastqParts`]. Both record types support storage

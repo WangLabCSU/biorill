@@ -5,7 +5,7 @@ use std::ops::Deref;
 /// Creating or editing parts does not check their contents. Convert them to
 /// [`crate::FastqField`] to validate the field format and sequence/quality lengths.
 /// Converting to [`crate::FastqRecord`] also copies and encodes them into a new
-/// byte vector containing a complete FASTQ record.
+/// buffer containing a complete FASTQ record.
 /// Use [`crate::FastqField::into_parts`] to take fields out for further editing.
 ///
 /// ```
