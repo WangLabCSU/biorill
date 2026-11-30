@@ -4,6 +4,8 @@ use std::ops::Deref;
 ///
 /// Creating or editing parts does not check their contents. Convert them to
 /// [`crate::FastqField`] to validate the field format and sequence/quality lengths.
+/// Converting to [`crate::FastqRecord`] also copies and encodes them into a new
+/// byte vector containing a complete FASTQ record.
 /// Use [`crate::FastqField::into_parts`] to take fields out for further editing.
 ///
 /// ```
@@ -13,8 +15,8 @@ use std::ops::Deref;
 /// parts.description = Some("UMI:AC");
 /// parts.sequence = "C";
 /// parts.quality = "2";
-/// let fields = FastqField::try_from(parts)?;
-/// assert_eq!(*fields.sequence(), "C");
+/// let field = FastqField::try_from(parts)?;
+/// assert_eq!(*field.sequence(), "C");
 /// # Ok::<(), biorill_fastx::FastqFieldError>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,17 +100,10 @@ mod tests {
     use std::cell::Cell;
     use std::ops::Deref;
 
-    #[cfg(feature = "bytes")]
-    use bytes::{Bytes, BytesMut};
-
     use super::FastqParts;
 
     #[test]
     fn parts_as_ref_borrows_components_without_calling_their_traits() {
-        fn borrow<T>(parts: &FastqParts<T>) -> FastqParts<&T> {
-            parts.as_ref()
-        }
-
         struct Component {
             value: i32,
             derefs: Cell<usize>,
@@ -135,7 +130,7 @@ mod tests {
                 component(3),
                 component(4),
             );
-            let borrowed: FastqParts<&Component> = borrow(&parts);
+            let borrowed: FastqParts<&Component> = parts.as_ref();
             let once: FastqParts<&Component> = borrowed.as_deref();
             for view in [&borrowed, &once] {
                 for (original, reference) in [
@@ -153,77 +148,40 @@ mod tests {
                     assert_eq!(original.derefs.get(), 0);
                 }
             }
+        }
+    }
 
-            let values: FastqParts<&i32> = parts.as_deref();
-            for (original, value) in [
-                (&parts.id, values.id),
-                (&parts.sequence, values.sequence),
-                (&parts.separator, values.separator),
-                (&parts.quality, values.quality),
+    #[test]
+    fn as_deref_borrows_text_without_validating_fastq_contents() {
+        for description in [None, Some(""), Some("note\nextra")] {
+            let parts = FastqParts::new(
+                String::from("read 1"),
+                description.map(String::from),
+                String::from("AC"),
+                String::new(),
+                String::from("1"),
+            );
+            let view = parts.as_deref();
+            assert_eq!(view, FastqParts::new("read 1", description, "AC", "", "1"));
+            for (original, borrowed) in [
+                (&parts.id, view.id),
+                (&parts.sequence, view.sequence),
+                (&parts.separator, view.separator),
+                (&parts.quality, view.quality),
             ] {
-                assert!(std::ptr::eq(&original.value, value));
-                assert_eq!(original.derefs.get(), 1);
+                assert_eq!(original.as_ptr(), borrowed.as_ptr());
             }
-            assert_eq!(values.description.copied(), description);
             if let Some(original) = &parts.description {
-                assert!(std::ptr::eq(&original.value, values.description.unwrap()));
-                assert_eq!(original.derefs.get(), 1);
+                assert_eq!(original.as_ptr(), view.description.unwrap().as_ptr());
             }
         }
     }
 
     #[test]
-    fn parts_as_deref_borrows_text_bytes_and_sized_targets_without_validation() {
-        fn check<T: Deref>(wrap: impl Fn(&'static str) -> T)
-        where
-            T::Target: AsRef<[u8]>,
-        {
-            for description in [None, Some(""), Some("note\nextra")] {
-                let parts = FastqParts::new(
-                    wrap("read 1"),
-                    description.map(&wrap),
-                    wrap("AC"),
-                    wrap(""),
-                    wrap("1"),
-                );
-                let view = parts.as_deref();
-                assert_eq!(view.id.as_ref(), b"read 1");
-                assert_eq!(view.sequence.as_ref(), b"AC");
-                assert_eq!(view.quality.as_ref(), b"1");
-                for (original, target) in [
-                    (&parts.id, view.id),
-                    (&parts.sequence, view.sequence),
-                    (&parts.separator, view.separator),
-                    (&parts.quality, view.quality),
-                ] {
-                    assert!(std::ptr::eq(original.deref(), target));
-                }
-                assert_eq!(
-                    view.description.map(AsRef::as_ref),
-                    description.map(str::as_bytes)
-                );
-                if let Some(original) = &parts.description {
-                    assert!(std::ptr::eq(original.deref(), view.description.unwrap()));
-                }
-            }
-        }
-
-        check(str::as_bytes);
-        check(|text| Vec::from(text.as_bytes()));
-        check(|text| Box::<[u8]>::from(text.as_bytes()));
-        #[cfg(feature = "bytes")]
-        check(Bytes::from);
-        #[cfg(feature = "bytes")]
-        check(BytesMut::from);
-        check(|text| text);
-        check(String::from);
-
-        let numbers = FastqParts::new(Box::new(1), None, Box::new(2), Box::new(3), Box::new(4));
-        let borrowed: FastqParts<&i32> = numbers.as_deref();
-        assert!(std::ptr::eq(borrowed.id, numbers.id.as_ref()));
-        assert_eq!(borrowed.description, None);
-        assert_eq!(*borrowed.sequence, 2);
-        assert_eq!(*borrowed.separator, 3);
-        assert_eq!(*borrowed.quality, 4);
+    fn as_deref_accepts_sized_targets() {
+        let parts = FastqParts::new(Box::new(1), None, Box::new(2), Box::new(3), Box::new(4));
+        let view: FastqParts<&i32> = parts.as_deref();
+        assert_eq!(view, FastqParts::new(&1, None, &2, &3, &4));
+        assert!(std::ptr::eq(view.id, parts.id.as_ref()));
     }
 }

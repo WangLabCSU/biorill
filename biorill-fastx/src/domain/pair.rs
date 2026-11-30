@@ -35,22 +35,20 @@ impl Error for FastqPairError {}
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::FastqPairError;
 
     #[test]
-    fn test_fastq_pair_error() {
-        let err = FastqPairError {
-            read1_id: "SEQ1".into(),
-            read2_id: "SEQ2".into(),
-            read1_pos: Some(3),
-            read2_pos: Some(3),
-        };
-        let msg = format!("{}", err);
-        assert!(
-            msg.contains("sequence IDs do not match"),
-            "Should mention pairing mismatch"
-        );
-        assert!(msg.contains("(line: 3): SEQ1"));
-        assert!(msg.contains("(line: 3): SEQ2"));
+    fn display_includes_only_available_line_numbers() {
+        for (read1_pos, read2_pos, expected) in [
+            (Some(3), Some(7), "FASTQ pairing error: sequence IDs do not match\n  record1 ID (line: 3): SEQ1\n  record2 ID (line: 7): SEQ2"),
+            (Some(3), None, "FASTQ pairing error: sequence IDs do not match\n  record1 ID (line: 3): SEQ1\n  record2 ID: SEQ2"),
+            (None, Some(7), "FASTQ pairing error: sequence IDs do not match\n  record1 ID: SEQ1\n  record2 ID (line: 7): SEQ2"),
+            (None, None, "FASTQ pairing error: sequence IDs do not match\n  record1 ID: SEQ1\n  record2 ID: SEQ2"),
+        ] {
+            let error = FastqPairError {
+                read1_id: "SEQ1".into(), read2_id: "SEQ2".into(), read1_pos, read2_pos,
+            };
+            assert_eq!(error.to_string(), expected);
+        }
     }
 }
