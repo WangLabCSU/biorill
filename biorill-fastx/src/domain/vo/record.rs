@@ -411,22 +411,6 @@ impl<T: StringBytes> From<FastqField<T>> for FastqRecord<Vec<u8>> {
     }
 }
 
-impl<T: StringBytes> From<&FastqField<T>> for FastqRecord<Vec<u8>> {
-    /// Copies and encodes the fields into a new FASTQ buffer.
-    /// Leaves `field` unchanged.
-    fn from(field: &FastqField<T>) -> Self {
-        Self::from_field(field.as_ref())
-    }
-}
-
-impl<T: StringBytes> From<&FastqRecord<T>> for FastqRecord<Vec<u8>> {
-    /// Copies the complete record into owned byte storage.
-    /// Leaves `record` unchanged.
-    fn from(record: &FastqRecord<T>) -> Self {
-        Self::from_record(record.as_ref())
-    }
-}
-
 impl FastqRecord<String> {
     /// Converts a record to owned text, checking UTF-8 where needed.
     /// Consumes `record`, reusing storage where possible and copying otherwise.
@@ -452,7 +436,7 @@ impl FastqRecord<String> {
     /// use biorill_fastx::{FastqField, FastqParts, FastqRecord};
     ///
     /// let field = FastqField::try_from(FastqParts::new("r", None, "AC", "", "12"))?;
-    /// let record: FastqRecord<String> = field.try_into()?;
+    /// let record = FastqRecord::<String>::try_from_field(field)?;
     /// assert_eq!(record.into_parts().0, "@r\nAC\n+\n12\n");
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
@@ -471,26 +455,6 @@ impl<T: StringBytes> TryFrom<FastqField<T>> for FastqRecord<String> {
     }
 }
 
-impl<T: StringBytes> TryFrom<&FastqField<T>> for FastqRecord<String> {
-    type Error = FastqRecordError;
-
-    /// Copies and encodes the fields into a new FASTQ string.
-    /// Leaves `field` unchanged; UTF-8 errors follow [`Self::try_from_field`].
-    fn try_from(field: &FastqField<T>) -> Result<Self, Self::Error> {
-        Self::try_from_field(field.as_ref())
-    }
-}
-
-impl<T: StringBytes> TryFrom<&FastqRecord<T>> for FastqRecord<String> {
-    type Error = FastqRecordError;
-
-    /// Copies the complete record into owned text.
-    /// Leaves `record` unchanged; UTF-8 errors follow [`Self::try_from_record`].
-    fn try_from(record: &FastqRecord<T>) -> Result<Self, Self::Error> {
-        Self::try_from_record(record.as_ref())
-    }
-}
-
 impl FastqRecord<Box<[u8]>> {
     /// Copies and encodes the fields into a new boxed FASTQ buffer.
     /// Uses four LF-terminated lines, with one space before a present description.
@@ -499,7 +463,7 @@ impl FastqRecord<Box<[u8]>> {
     /// use biorill_fastx::{FastqField, FastqParts, FastqRecord};
     ///
     /// let field = FastqField::try_from(FastqParts::new("r", None, "AC", "", "12"))?;
-    /// let record: FastqRecord<Box<[u8]>> = field.into();
+    /// let record = FastqRecord::<Box<[u8]>>::from_field(field);
     /// assert_eq!(record.into_parts().0.as_ref(), b"@r\nAC\n+\n12\n");
     /// # Ok::<(), biorill_fastx::FastqFieldError>(())
     /// ```
@@ -525,22 +489,6 @@ impl<T: StringBytes> From<FastqField<T>> for FastqRecord<Box<[u8]>> {
     /// Uses the same format as [`Self::from_field`].
     fn from(field: FastqField<T>) -> Self {
         Self::from_field(field)
-    }
-}
-
-impl<T: StringBytes> From<&FastqField<T>> for FastqRecord<Box<[u8]>> {
-    /// Copies and encodes the fields into a new FASTQ buffer.
-    /// Leaves `field` unchanged.
-    fn from(field: &FastqField<T>) -> Self {
-        Self::from_field(field.as_ref())
-    }
-}
-
-impl<T: StringBytes> From<&FastqRecord<T>> for FastqRecord<Box<[u8]>> {
-    /// Copies the complete record into owned byte storage.
-    /// Leaves `record` unchanged.
-    fn from(record: &FastqRecord<T>) -> Self {
-        Self::from_record(record.as_ref())
     }
 }
 
@@ -613,7 +561,7 @@ impl FastqRecord<Bytes> {
     /// use bytes::Bytes;
     ///
     /// let field = FastqField::try_from(FastqParts::new("r", None, "AC", "", "12"))?;
-    /// let record: FastqRecord<Bytes> = field.into();
+    /// let record = FastqRecord::<Bytes>::from_field(field);
     /// assert_eq!(record.into_parts().0.as_ref(), b"@r\nAC\n+\n12\n");
     /// # Ok::<(), biorill_fastx::FastqFieldError>(())
     /// ```
@@ -646,24 +594,6 @@ impl<T: StringBytes> From<FastqField<T>> for FastqRecord<Bytes> {
 }
 
 #[cfg(feature = "bytes")]
-impl<T: StringBytes> From<&FastqField<T>> for FastqRecord<Bytes> {
-    /// Copies and encodes the fields into a new FASTQ buffer.
-    /// Leaves `field` unchanged.
-    fn from(field: &FastqField<T>) -> Self {
-        Self::from_field(field.as_ref())
-    }
-}
-
-#[cfg(feature = "bytes")]
-impl<T: StringBytes> From<&FastqRecord<T>> for FastqRecord<Bytes> {
-    /// Copies the complete record into owned byte storage.
-    /// Leaves `record` unchanged.
-    fn from(record: &FastqRecord<T>) -> Self {
-        Self::from_record(record.as_ref())
-    }
-}
-
-#[cfg(feature = "bytes")]
 impl FastqRecord<BytesMut> {
     /// Copies and encodes the fields into a new mutable FASTQ buffer.
     /// Uses four LF-terminated lines, with one space before a present description.
@@ -675,7 +605,8 @@ impl FastqRecord<BytesMut> {
     /// use bytes::BytesMut;
     ///
     /// let field = FastqField::try_from(FastqParts::new("r", None, "AC", "", "12"))?;
-    /// let record: FastqRecord<BytesMut> = field.into();
+    /// let record = FastqRecord::<BytesMut>::from_field(field.as_ref());
+    /// assert_eq!(*field.sequence(), "AC");
     /// assert_eq!(record.into_parts().0.as_ref(), b"@r\nAC\n+\n12\n");
     /// # Ok::<(), biorill_fastx::FastqFieldError>(())
     /// ```
@@ -705,24 +636,6 @@ impl<T: StringBytes> From<FastqField<T>> for FastqRecord<BytesMut> {
     /// Uses the same format as [`Self::from_field`].
     fn from(field: FastqField<T>) -> Self {
         Self::from_field(field)
-    }
-}
-
-#[cfg(feature = "bytes")]
-impl<T: StringBytes> From<&FastqField<T>> for FastqRecord<BytesMut> {
-    /// Copies and encodes the fields into a new FASTQ buffer.
-    /// Leaves `field` unchanged.
-    fn from(field: &FastqField<T>) -> Self {
-        Self::from_field(field.as_ref())
-    }
-}
-
-#[cfg(feature = "bytes")]
-impl<T: StringBytes> From<&FastqRecord<T>> for FastqRecord<BytesMut> {
-    /// Copies the complete record into owned byte storage.
-    /// Leaves `record` unchanged.
-    fn from(record: &FastqRecord<T>) -> Self {
-        Self::from_record(record.as_ref())
     }
 }
 
@@ -834,12 +747,12 @@ mod tests {
             ),
         ] {
             let field = FastqField::try_from(parts.clone()).unwrap();
-            let record = FastqRecord::<Vec<u8>>::from(&field);
-            let boxed = FastqRecord::<Box<[u8]>>::from(&field);
+            let record = FastqRecord::<Vec<u8>>::from_field(field.as_ref());
+            let boxed = FastqRecord::<Box<[u8]>>::from_field(field.as_ref());
             #[cfg(feature = "bytes")]
-            let shared = FastqRecord::<Bytes>::from(&field);
+            let shared = FastqRecord::<Bytes>::from_field(field.as_ref());
             #[cfg(feature = "bytes")]
-            let mutable = FastqRecord::<BytesMut>::from(&field);
+            let mutable = FastqRecord::<BytesMut>::from_field(field.as_ref());
             for view in [
                 record.byte_view(),
                 boxed.byte_view(),
@@ -1074,12 +987,12 @@ mod tests {
     }
 
     #[test]
-    fn record_conversions_copy_borrowed_storage_and_outlive_the_source() {
+    fn from_record_copies_borrowed_storage_and_outlives_the_source() {
         let (bytes, text) = {
             let source = read_record(DATA);
             let pointer = source.buf.as_ptr();
-            let bytes = FastqRecord::<Vec<u8>>::from(&source);
-            let text = FastqRecord::<String>::try_from(&source).unwrap();
+            let bytes = FastqRecord::<Vec<u8>>::from_record(source.as_ref());
+            let text = FastqRecord::<String>::try_from_record(source.as_ref()).unwrap();
             assert_ne!(bytes.buf.as_ptr(), pointer);
             assert_ne!(text.buf.as_ptr(), pointer);
             (bytes, text)
