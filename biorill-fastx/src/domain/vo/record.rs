@@ -533,7 +533,7 @@ mod tests {
 
     use super::{FastqRecord, FastqRecordError};
     use crate::tests::valid_parts;
-    use crate::{FastqField, FastqFieldError, FastqParts, LengthMismatch};
+    use crate::{FastqField, FastqFieldError, FastqParts};
 
     fn parts() -> FastqParts<&'static [u8]> {
         FastqParts {
@@ -718,8 +718,8 @@ mod tests {
         assert!(matches!(
             FastqRecord::<Vec<u8>>::try_from((Vec::from(short_quality.as_slice()), short_ranges)),
             Err(FastqRecordError::InvalidFields(
-                FastqFieldError::LengthMismatch(LengthMismatch { seq: 2, qual: 1 })
-            ))
+                FastqFieldError::LengthMismatch(mismatch)
+            )) if mismatch.seq() == 2 && mismatch.qual() == 1
         ));
     }
 
@@ -777,10 +777,8 @@ mod tests {
             parts.quality = b"1";
             assert!(matches!(
                 FastqRecord::<U>::try_from(parts),
-                Err(FastqFieldError::LengthMismatch(LengthMismatch {
-                    seq: 2,
-                    qual: 1
-                }))
+                Err(FastqFieldError::LengthMismatch(mismatch))
+                    if mismatch.seq() == 2 && mismatch.qual() == 1
             ));
             let mut parts = original.parts();
             parts.id = b"id extra";

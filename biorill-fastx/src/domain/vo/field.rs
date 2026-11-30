@@ -12,6 +12,7 @@ use thiserror::Error;
 
 use super::parts::FastqParts;
 use super::record::FastqRecord;
+use crate::domain::validation::{check_quality, check_sequence};
 
 /// A FASTQ record with individually editable fields.
 ///
@@ -158,28 +159,16 @@ impl<T: StringBytes> FastqField<T> {
     /// # Ok::<(), biorill_fastx::FastqFieldError>(())
     /// ```
     pub fn check_sequence(&self) -> Result<(), FastqFieldError> {
-        // Bits 0 through 25 correspond to uppercase A through Z.
-        const IUPAC_NUCLEOBASE_BITSET: u32 = {
-            let alphabet = b"ACGTURYSWKMBDHVN";
-            let mut bitset = 0u32;
-            let mut i = 0;
-            while i < alphabet.len() {
-                // Normalize ASCII lowercase letters to uppercase, then map 'A'..='Z'
-                // to indices 0..=25. Wrapping subtraction maps bytes below 'A' to
-                // values outside this range, allowing the bounds check to reject them.
-                bitset |= 1u32 << (alphabet[i] - b'A');
-                i += 1;
-            }
-            bitset
-        };
-
-        for (index, &byte) in self.sequence.as_bytes().iter().enumerate() {
-            let pos = byte.to_ascii_uppercase().wrapping_sub(b'A');
-            if pos >= 26 || IUPAC_NUCLEOBASE_BITSET & (1u32 << pos) == 0 {
-                return Err(FastqFieldError::InvalidSequence { index, byte });
-            }
+        let sequence = self.sequence.as_bytes();
+        match check_sequence(sequence) {
+            Some(offset) => Err(FastqFieldError::InvalidSequence {
+                index: offset,
+                // SAFETY: check_sequence delegates to Shufti::mismatch, whose
+                // returned index identifies a byte within this sequence slice.
+                byte: unsafe { *sequence.get_unchecked(offset) },
+            }),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     /// Checks that quality bytes are in the Phred+33 range `!` through `~` (33–126).
@@ -203,68 +192,17 @@ impl<T: StringBytes> FastqField<T> {
     /// # Ok::<(), FastqFieldError>(())
     /// ```
     pub fn check_quality(&self) -> Result<(), FastqFieldError> {
-        // SWAR checks several bytes with ordinary integer operations: one usize
-        // holds 8 bytes on a 64-bit target, or 4 on a 32-bit target.
-        const WORD_BYTES: usize = (usize::BITS / 8) as usize;
-        // Repeat each constant in every byte of the word: the lower bound is
-        // '!' (33), the increment is 1, and the high-bit mask is 128
-        // (binary 10000000), selecting each byte's highest bit.
-        const LOWER_BOUND: usize = usize::from_le_bytes([b'!'; WORD_BYTES]);
-        const INCREMENT: usize = usize::from_le_bytes([1; WORD_BYTES]);
-        const HIGH_BITS: usize = usize::from_le_bytes([1 << 7; WORD_BYTES]);
-
         let quality = self.quality.as_bytes();
-        let (chunks, tail) = quality.as_chunks::<WORD_BYTES>();
-        for (block_index, chunk) in chunks.iter().enumerate() {
-            // Put the first input byte in the least significant byte of the
-            // integer, even on big-endian targets. This packs the bytes for
-            // arithmetic; it does not parse their text as a number.
-            let word = usize::from_le_bytes(*chunk);
-            // For a byte b with no incoming borrow/carry, the high bits are:
-            //
-            // Byte value                 | b | b - b'!' | b + 1
-            // ---------------------------+---+----------+------
-            // 0..=32 (below '!')         | 0 |    1     |   0
-            // 33..=126 ('!' through '~') | 0 |    0     |   0
-            // 127 (ASCII DEL)            | 0 |    0     |   1
-            // 128..=255 (non-ASCII)      | 1 |    *     |   *
-            //
-            // Subtraction wraps bytes below b'!' into 223..=255; adding 1
-            // turns 127 into 128. Bytes >=128 already have their high bit set.
-            // OR combines these three checks; * means that value is irrelevant.
-            //
-            // Arithmetic acts on the whole word, so borrows/carries can cross
-            // byte boundaries toward more significant bytes. With little-endian
-            // packing, these are later input bytes. Bytes before the first
-            // invalid byte are valid and generate neither borrow nor carry,
-            // so the table applies up to and including that first invalid byte.
-            // Later valid bytes may also be flagged, but the lowest set bit of
-            // the masked result always belongs to the first invalid byte.
-            let invalid = word | word.wrapping_sub(LOWER_BOUND) | word.wrapping_add(INCREMENT);
-            let mask = invalid & HIGH_BITS;
-            if mask != 0 {
-                // Markers occupy bit 7 of each byte: 7, 15, 23, 31, ... .
-                // Dividing the first marker's bit index by 8 gives its byte
-                // index. For b"III IIII", 31 / 8 = 3; no byte rescan is needed.
-                let in_block = (mask.trailing_zeros() / 8) as usize;
-                return Err(FastqFieldError::InvalidQuality {
-                    index: block_index * WORD_BYTES + in_block,
-                    byte: chunk[in_block],
-                });
-            }
+        match check_quality(quality) {
+            Some(offset) => Err(FastqFieldError::InvalidQuality {
+                index: offset,
+                // SAFETY: check_quality returns an index within this quality
+                // slice; its kernels exclude padding and map block offsets
+                // back to input positions before returning.
+                byte: unsafe { *quality.get_unchecked(offset) },
+            }),
+            None => Ok(()),
         }
-
-        // Full blocks passed; only the remaining short tail needs byte checks.
-        let offset = quality.len() - tail.len();
-        for (index, &byte) in tail.iter().enumerate() {
-            if !byte.is_ascii_graphic() {
-                return Err(FastqFieldError::InvalidQuality {
-                    index: offset + index,
-                    byte,
-                });
-            }
-        }
-        Ok(())
     }
 
     /// Borrows each field through [`Deref`].
@@ -307,6 +245,7 @@ impl<T: StringBytes> FastqField<T> {
     }
 
     /// Borrows all fields as UTF-8 text.
+    /// Scans fields for UTF-8 validity where needed, without allocating or copying.
     ///
     /// # Errors
     /// Returns [`FastqFieldError::InvalidUtf8Slice`] for the first invalid field.
@@ -327,6 +266,52 @@ impl<T: StringBytes> FastqField<T> {
             self.as_ref().try_map_fields(|field, value| {
                 T::try_borrow_str(value)
                     .map_err(|source| FastqFieldError::InvalidUtf8Slice { field, source })
+            })
+        }
+    }
+
+    /// Converts all fields to owned byte vectors, consuming `self`.
+    /// Reuses storage where possible and copies otherwise.
+    /// See [`StringBytes::into_bytes`] for the costs of each storage type.
+    ///
+    /// ```
+    /// use biorill_fastx::{FastqField, FastqParts};
+    ///
+    /// let fields = FastqField::try_from(FastqParts::new("r1", None, "AC", "", "12"))?;
+    /// let bytes: FastqField<Vec<u8>> = fields.into_byte_field();
+    /// assert_eq!(bytes.sequence(), b"AC");
+    /// # Ok::<(), biorill_fastx::FastqFieldError>(())
+    /// ```
+    pub fn into_byte_field(self) -> FastqField<Vec<u8>> {
+        // SAFETY: StringBytes::into_bytes preserves each component's bytes.
+        unsafe { self.map_fields(StringBytes::into_bytes) }
+    }
+
+    /// Converts all fields to owned strings, consuming `self` and checking UTF-8 where needed.
+    /// Reuses storage where possible and copies otherwise.
+    /// See [`StringBytes::try_into_string`] for the costs of each storage type.
+    ///
+    /// # Errors
+    /// Returns [`FastqFieldError::InvalidUtf8`] for the first invalid field,
+    /// retaining its name and rejected bytes. The other components are dropped.
+    ///
+    /// ```
+    /// use biorill_fastx::{FastqField, FastqParts};
+    ///
+    /// let fields = FastqField::try_from(FastqParts::new(
+    ///     b"r1".as_slice(), None, b"AC", b"", b"12",
+    /// ))?;
+    /// let text: FastqField<String> = fields.try_into_string_field()?;
+    /// assert_eq!(text.sequence(), "AC");
+    /// # Ok::<(), biorill_fastx::FastqFieldError>(())
+    /// ```
+    pub fn try_into_string_field(self) -> Result<FastqField<String>, FastqFieldError> {
+        // SAFETY: Successful StringBytes::try_into_string conversions preserve the input bytes.
+        unsafe {
+            self.try_map_fields(|field, value| {
+                value
+                    .try_into_string()
+                    .map_err(|source| FastqFieldError::InvalidUtf8 { field, source })
             })
         }
     }
@@ -506,8 +491,7 @@ impl FastqField<Vec<u8>> {
     /// # Ok::<(), biorill_fastx::FastqFieldError>(())
     /// ```
     pub fn from_fields<T: StringBytes>(fields: FastqField<T>) -> Self {
-        // SAFETY: StringBytes::into_bytes preserves each component's bytes.
-        unsafe { fields.map_fields(StringBytes::into_bytes) }
+        fields.into_byte_field()
     }
 }
 
@@ -533,14 +517,7 @@ impl FastqField<String> {
     /// # Ok::<(), biorill_fastx::FastqFieldError>(())
     /// ```
     pub fn try_from_fields<T: StringBytes>(fields: FastqField<T>) -> Result<Self, FastqFieldError> {
-        // SAFETY: Successful StringBytes::try_into_string conversions preserve the input bytes.
-        unsafe {
-            fields.try_map_fields(|field, value| {
-                value
-                    .try_into_string()
-                    .map_err(|source| FastqFieldError::InvalidUtf8 { field, source })
-            })
-        }
+        fields.try_into_string_field()
     }
 }
 
@@ -581,9 +558,21 @@ impl<T: fmt::Display> fmt::Display for FastqField<T> {
 #[error("sequence and quality lengths do not match ({seq} vs {qual})")]
 pub struct LengthMismatch {
     /// The sequence byte length.
-    pub seq: usize,
+    seq: usize,
     /// The quality byte length.
-    pub qual: usize,
+    qual: usize,
+}
+
+impl LengthMismatch {
+    /// Returns the sequence length in bytes.
+    pub fn seq(&self) -> usize {
+        self.seq
+    }
+
+    /// Returns the quality length in bytes.
+    pub fn qual(&self) -> usize {
+        self.qual
+    }
 }
 
 /// FASTQ fields could not be validated or converted to text.
@@ -1024,7 +1013,7 @@ mod tests {
     }
 
     #[test]
-    fn byte_view_and_from_fields_preserve_binary_fields_through_nested_storage() {
+    fn byte_view_and_into_byte_field_preserve_binary_fields_through_nested_storage() {
         fn check<T: StringBytes>(wrap: impl Fn(&'static [u8]) -> T) {
             for description in [None, Some(b"".as_slice()), Some(b"\xff".as_slice())] {
                 let expected = FastqParts {
@@ -1053,7 +1042,7 @@ mod tests {
                     source.description().map(|value| value.as_bytes().as_ptr()),
                     bytes.description().map(|value| value.as_ptr())
                 );
-                let owned = FastqField::<Vec<u8>>::from_fields(source);
+                let owned = source.into_byte_field();
                 assert_eq!(owned.byte_view().into_parts(), expected);
             }
         }
@@ -1219,7 +1208,7 @@ mod tests {
     }
 
     #[test]
-    fn try_from_fields_preserves_generic_support_and_reuses_nested_owned_storage() {
+    fn string_field_conversions_preserve_generic_support_and_reuse_nested_owned_storage() {
         fn check<T: StringBytes>(wrap: impl Fn(String) -> T) {
             let fields = FastqField::try_from(FastqParts::new(
                 wrap(String::from("read1")),
@@ -1253,7 +1242,7 @@ mod tests {
             {
                 assert_ne!(copied.as_ptr(), original);
             }
-            let owned = FastqField::<String>::try_from_fields(fields).unwrap();
+            let owned = fields.try_into_string_field().unwrap();
             assert_eq!(owned, copied);
             assert_eq!(
                 [
@@ -1316,7 +1305,8 @@ mod tests {
 
             for result in [
                 FastqField::<String>::try_from_fields(fields.as_ref()),
-                FastqField::<String>::try_from_fields(fields),
+                fields.as_ref().try_into_string_field(),
+                fields.try_into_string_field(),
             ] {
                 let error = result.unwrap_err();
                 let FastqFieldError::InvalidUtf8 { field, source } = &error else {

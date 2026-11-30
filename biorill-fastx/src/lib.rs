@@ -37,6 +37,14 @@
 //! # Ok::<(), biorill_fastx::Error>(())
 //! ```
 #![deny(unnameable_types, unreachable_pub)]
+#![cfg_attr(
+    target_arch = "arm",
+    feature(arm_target_feature, stdarch_arm_feature_detection)
+)]
+#![cfg_attr(
+    all(target_arch = "arm", target_feature = "v7"),
+    feature(stdarch_arm_neon_intrinsics)
+)]
 
 mod domain;
 mod error;

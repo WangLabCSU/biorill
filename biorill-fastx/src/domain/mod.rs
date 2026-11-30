@@ -1,5 +1,6 @@
 mod pair;
 mod parser;
+mod validation;
 mod vo;
 
 pub use self::pair::FastqPairError;
