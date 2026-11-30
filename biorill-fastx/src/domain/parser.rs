@@ -4,7 +4,7 @@ use leftover::LeftoverView;
 use memchr::{memchr, memchr2};
 use thiserror::Error;
 
-use super::vo::{FastqParts, FastqRecordError};
+use super::vo::FastqParts;
 
 /// Locate and validate FASTQ records in buffered input.
 ///
@@ -245,38 +245,6 @@ impl FastqParser {
         Ok(None)
     }
 
-    /// Check that input ended between records, leaving `state` unchanged.
-    /// The view must contain the preceding lines saved in `state`.
-    ///
-    /// # Errors
-    /// Returns `IncompleteRecord` if any record lines are still pending.
-    ///
-    /// # Panics
-    /// Panics if a saved line range is outside the view. May panic if a
-    /// previously accepted header has changed.
-    fn parse_eof(&self, view: &LeftoverView<'_>, state: &RecordState) -> Result<(), ParseError> {
-        let source = match state {
-            RecordState::Empty => return Ok(()),
-            RecordState::Header { header } => {
-                self.incomplete_record(view, header.clone(), None, None)
-            }
-            RecordState::Sequence { header, sequence } => {
-                self.incomplete_record(view, header.clone(), Some(sequence.clone()), None)
-            }
-            RecordState::Separator {
-                header,
-                sequence,
-                separator,
-            } => self.incomplete_record(
-                view,
-                header.clone(),
-                Some(sequence.clone()),
-                Some(separator.clone()),
-            ),
-        };
-        Err(source)
-    }
-
     // These checks take constant time on valid input and report invalid lines
     // while framing, before another read can fail.
     /// Check the header's leading `@` marker.
@@ -337,6 +305,38 @@ impl FastqParser {
             });
         }
         Ok(())
+    }
+
+    /// Check that input ended between records, leaving `state` unchanged.
+    /// The view must contain the preceding lines saved in `state`.
+    ///
+    /// # Errors
+    /// Returns `IncompleteRecord` if any record lines are still pending.
+    ///
+    /// # Panics
+    /// Panics if a saved line range is outside the view. May panic if a
+    /// previously accepted header has changed.
+    fn parse_eof(&self, view: &LeftoverView<'_>, state: &RecordState) -> Result<(), ParseError> {
+        let source = match state {
+            RecordState::Empty => return Ok(()),
+            RecordState::Header { header } => {
+                self.incomplete_record(view, header.clone(), None, None)
+            }
+            RecordState::Sequence { header, sequence } => {
+                self.incomplete_record(view, header.clone(), Some(sequence.clone()), None)
+            }
+            RecordState::Separator {
+                header,
+                sequence,
+                separator,
+            } => self.incomplete_record(
+                view,
+                header.clone(),
+                Some(sequence.clone()),
+                Some(separator.clone()),
+            ),
+        };
+        Err(source)
     }
 
     /// Format an incomplete-record error from the available record lines.
@@ -428,12 +428,6 @@ pub enum ParseError {
     /// The input ended before all four record lines were supplied.
     #[error("incomplete record\n{record}")]
     IncompleteRecord { record: String },
-    /// The completed buffer violates the record's field or range constraints.
-    #[error("invalid FASTQ record: {source}")]
-    InvalidRecord {
-        #[source]
-        source: FastqRecordError,
-    },
 }
 
 #[cfg(test)]
@@ -443,7 +437,7 @@ mod tests {
     use leftover::LeftoverReader;
 
     use super::{FastqParser, ParseError, ParsingStep, ReadingState, RecordState};
-    use crate::{FastqFieldError, FastqParts, FastqRecord, FastqRecordError};
+    use crate::FastqParts;
 
     #[test]
     fn parse_stops_at_the_first_record_without_consuming_the_view() {
@@ -470,13 +464,7 @@ mod tests {
             parts,
             FastqParts::new(1..2, Some(3..7), 8..10, 12..13, 14..16)
         );
-        let record = FastqRecord::try_from((view.take_view(consumed), parts)).unwrap();
-        assert_eq!(record.id(), b"r");
-        assert_eq!(record.description(), Some(b"note".as_slice()));
-        assert_eq!(record.sequence(), b"A\xff");
-        assert_eq!(record.separator(), b"r");
-        assert_eq!(record.quality(), b"12");
-        let (raw, _) = record.into_parts();
+        let raw = view.take_view(consumed);
         assert_eq!(raw.as_ptr(), ptr);
         assert_eq!(raw, first);
 
@@ -492,34 +480,38 @@ mod tests {
     #[test]
     fn record_ranges_are_independent_of_every_buffer_split() {
         let parser = FastqParser::new();
-        for input in [
-            b"@r note\nA\xff\n+r\n12\n".as_slice(),
-            b"@r note\r\nA\xff\r\n+r\r\n12\r\n",
-            b"@r note\r\nA\xff\r\n+r\r\n12",
+        for (input, expected) in [
+            (
+                b"@r note\nA\xff\n+r\n12\n".as_slice(),
+                FastqParts::new(1..2, Some(3..7), 8..10, 12..13, 14..16),
+            ),
+            (
+                b"@r note\r\nA\xff\r\n+r\r\n12\r\n",
+                FastqParts::new(1..2, Some(3..7), 9..11, 14..15, 17..19),
+            ),
+            (
+                b"@r note\r\nA\xff\r\n+r\r\n12",
+                FastqParts::new(1..2, Some(3..7), 9..11, 14..15, 17..19),
+            ),
         ] {
             for split in 0..=input.len() {
                 let (first, second) = input.split_at(split);
                 let mut reader = LeftoverReader::new(first.chain(second));
                 let mut state = ReadingState::new();
                 let mut start = 0;
-                let record = loop {
+                let (buffer, ranges) = loop {
                     let view = reader.fill_view().unwrap();
                     let eof = view.buffer().is_empty();
                     match parser.parse(&view, &mut state, &mut start, eof).unwrap() {
                         ParsingStep::NeedMore => view.accumulate(),
                         ParsingStep::Complete { parts, consumed } => {
-                            break FastqRecord::try_from((view.take_owned(consumed), parts))
-                                .unwrap();
+                            break (view.take_owned(consumed), parts);
                         }
                         _ => panic!("expected a record at split {split}"),
                     }
                 };
-                assert_eq!(record.id(), b"r");
-                assert_eq!(record.description(), Some(b"note".as_slice()));
-                assert_eq!(record.sequence(), b"A\xff");
-                assert_eq!(record.separator(), b"r");
-                assert_eq!(record.quality(), b"12");
-                assert_eq!(record.into_parts().0, input);
+                assert_eq!(ranges, expected, "split: {split}");
+                assert_eq!(buffer, input);
                 assert_eq!(state.offset, 4);
             }
         }
@@ -540,8 +532,8 @@ mod tests {
         };
         assert_eq!(consumed, input.len());
         assert_eq!(state.offset, 4);
-        let record = FastqRecord::try_from((view.take_view(consumed), parts)).unwrap();
-        assert_eq!(record.quality(), b"1\r");
+        let buffer = view.take_view(consumed);
+        assert_eq!(&buffer[parts.quality], b"1\r");
     }
 
     #[test]
@@ -638,8 +630,8 @@ mod tests {
             else {
                 panic!("expected a complete record");
             };
-            let record = FastqRecord::try_from((view.take_view(consumed), parts)).unwrap();
-            assert_eq!(record.id(), id);
+            let buffer = view.take_view(consumed);
+            assert_eq!(&buffer[parts.id], id);
             assert_eq!(state.offset, 4);
         }
     }
@@ -667,9 +659,9 @@ mod tests {
         else {
             panic!("expected whitespace sequence and quality fields");
         };
-        let record = FastqRecord::try_from((view.take_view(consumed), parts)).unwrap();
-        assert_eq!(record.sequence(), b" \t");
-        assert_eq!(record.quality(), b" \t");
+        let buffer = view.take_view(consumed);
+        assert_eq!(&buffer[parts.sequence], b" \t");
+        assert_eq!(&buffer[parts.quality], b" \t");
         assert_eq!(state.offset, 5);
         let view = reader.fill_view().unwrap();
         assert!(matches!(
@@ -727,31 +719,5 @@ mod tests {
                 ));
             }
         }
-    }
-
-    #[test]
-    fn record_construction_checks_field_ranges_and_contents() {
-        let parts = FastqParts::new(1..2, None, 3..5, 7..7, 8..10);
-        for input in [b"".as_slice(), b"@r\nAC\n+\n"] {
-            let FastqRecordError::InvalidRange { field } =
-                FastqRecord::try_from((input, parts.clone())).unwrap_err()
-            else {
-                panic!("expected an out-of-bounds field range");
-            };
-            assert_eq!(
-                field,
-                if input.is_empty() {
-                    "identifier"
-                } else {
-                    "quality"
-                }
-            );
-        }
-        assert!(matches!(
-            FastqRecord::try_from((b"@r\nA\n\n+\n12\n".as_slice(), parts)),
-            Err(FastqRecordError::InvalidFields(FastqFieldError::LineFeed {
-                field: "sequence"
-            }))
-        ));
     }
 }
