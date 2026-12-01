@@ -116,9 +116,9 @@ fn classify(bytes: uint8x16_t, lower: uint8x16_t, max: uint8x16_t) -> Option<usi
     //
     // Input                  | After subtracting b'!' (33)
     // -----------------------+---------------------------
-    // 0..=32 (below '!')     | 223..=255
-    // 33..=126 ('!'..='~')   | 0..=93
-    // 127..=255 (above '~')  | 94..=222
+    // 0..=32 (below '!')      | 223..=255
+    // 33..=126 ('!'..='~')    | 0..=93
+    // 127..=255 (above '~')   | 94..=222
     //
     // vcgtq_u8 compares these UNSIGNED values against max = 93. Each
     // invalid lane becomes byte 255 (all bits set), each valid lane 0.

@@ -9,9 +9,11 @@ mod wasm32;
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 mod x86_64;
 
-// Each compiled version calls its native kernel directly. multiversion handles
-// runtime detection and caches the selected version; match_target is resolved
-// at compile time. Wasm selects SIMD128 only through compilation target features.
+// match_target selects a kernel at compile time for each generated version.
+// When runtime dispatch is needed, multiversion selects the first supported
+// target in the list below and caches that choice. If the compilation target
+// already supports the first applicable target, runtime dispatch is unnecessary.
+// Wasm selects SIMD128 only through compilation target features.
 #[multiversion(
     targets(
         "x86_64+avx512bw", "x86+avx512bw",

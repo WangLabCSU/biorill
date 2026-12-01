@@ -78,9 +78,9 @@ fn classify_avx512(bytes: __m512i, lower: __m512i, max: __m512i) -> u64 {
     //
     // Input                  | After subtracting b'!' (33)
     // -----------------------+---------------------------
-    // 0..=32 (below '!')     | 223..=255
-    // 33..=126 ('!'..='~')   | 0..=93
-    // 127..=255 (above '~')  | 94..=222
+    // 0..=32 (below '!')      | 223..=255
+    // 33..=126 ('!'..='~')    | 0..=93
+    // 127..=255 (above '~')   | 94..=222
     //
     // All invalid bytes are now greater than max = b'~' - b'!' = 93.
     // cmpgt_epu8_mask returns a 64-bit integer directly: bit i is 1 when
@@ -248,9 +248,9 @@ fn classify_sse2(bytes: __m128i, bias: __m128i, max: __m128i) -> Option<usize> {
     //
     // Input                  | After adding 95, viewed as i8
     // -----------------------+-----------------------------
-    // 0..=32 (below '!')     | 95..=127
-    // 33..=126 ('!'..='~')   | -128..=-35
-    // 127..=255 (above '~')  | -34..=94
+    // 0..=32 (below '!')      | 95..=127
+    // 33..=126 ('!'..='~')    | -128..=-35
+    // 127..=255 (above '~')   | -34..=94
     //
     // The valid values now start at i8::MIN and end at
     // max = (b'~' - b'!') + i8::MIN = -35. Every invalid value is GREATER.
