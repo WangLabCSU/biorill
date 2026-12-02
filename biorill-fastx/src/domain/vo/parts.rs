@@ -17,13 +17,14 @@ use std::ops::Deref;
 /// parts.quality = "2";
 /// let field = FastqField::try_from(parts)?;
 /// assert_eq!(*field.sequence(), "C");
-/// # Ok::<(), biorill_fastx::FastqFieldError>(())
+/// # Ok::<(), biorill_fastx::FastqFieldError<_>>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FastqParts<T> {
     /// Identifier, excluding the leading `@` and description.
     pub id: T,
-    /// Description, excluding the whitespace that separates it from the identifier.
+    /// Description, excluding the first space or tab after the identifier.
+    /// Additional leading whitespace belongs to the description.
     pub description: Option<T>,
     /// Sequence.
     pub sequence: T,

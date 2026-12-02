@@ -59,18 +59,3 @@ pub use self::domain::{
 };
 pub use self::error::Error;
 pub use self::reader::FastqReader;
-
-#[cfg(test)]
-mod tests {
-    use super::FastqParts;
-
-    pub(crate) fn valid_parts() -> FastqParts<&'static [u8]> {
-        FastqParts {
-            id: b"read1",
-            description: Some(b"description"),
-            sequence: b"AC",
-            separator: b"read1",
-            quality: b"12",
-        }
-    }
-}

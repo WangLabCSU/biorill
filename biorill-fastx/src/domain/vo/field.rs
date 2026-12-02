@@ -1,13 +1,11 @@
 use std::fmt;
 use std::io::{self, Write};
 use std::ops::Deref;
-use std::str::Utf8Error;
-use std::string::FromUtf8Error;
 
 #[cfg(feature = "bytes")]
 use bytes::{BufMut, Bytes, BytesMut};
 use memchr::{memchr, memchr2};
-use stringbytes::StringBytes;
+use stringbytes::{FromUtf8Error, StringBytes, Utf8Error};
 use thiserror::Error;
 
 use super::parts::FastqParts;
@@ -17,8 +15,8 @@ use crate::domain::validation::{check_quality, check_sequence};
 /// A FASTQ record with individually editable fields.
 ///
 /// Create a record from [`FastqParts`] with [`Self::try_from`], then use the
-/// `set_*` methods to replace fields. Construction and updates check the FASTQ
-/// field constraints, including equal sequence and quality byte lengths.
+/// `set_*` methods to replace fields. These operations scan for forbidden
+/// delimiters and check that sequence and quality byte lengths match.
 /// Use [`Self::check_sequence`] and [`Self::check_quality`] for optional
 /// nucleotide and quality-character checks.
 ///
@@ -33,7 +31,7 @@ use crate::domain::validation::{check_quality, check_sequence};
 /// field.set_description(Some("UMI:AC"))?;
 /// field.set_sequence_and_quality("C", "2")?;
 /// assert_eq!(field.to_string(), "@read1 UMI:AC\nC\n+\n2\n");
-/// # Ok::<(), biorill_fastx::FastqFieldError>(())
+/// # Ok::<(), biorill_fastx::FastqFieldError<_>>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FastqField<T> {
@@ -50,7 +48,8 @@ impl<T> FastqField<T> {
         &self.id
     }
 
-    /// Returns the description, excluding the whitespace that separates it from the identifier.
+    /// Returns the description, excluding the first space or tab after the identifier.
+    /// Additional leading whitespace is part of the description.
     pub fn description(&self) -> Option<&T> {
         self.description.as_ref()
     }
@@ -84,7 +83,7 @@ impl<T> FastqField<T> {
     /// ))?;
     /// let borrowed: FastqField<&String> = field.as_ref();
     /// assert_eq!(*borrowed.id(), "read1");
-    /// # Ok::<(), biorill_fastx::FastqFieldError>(())
+    /// # Ok::<(), biorill_fastx::FastqFieldError<_>>(())
     /// ```
     pub fn as_ref(&self) -> FastqField<&T> {
         FastqField {
@@ -145,6 +144,7 @@ impl<T> FastqField<T> {
 
 impl<T: StringBytes> FastqField<T> {
     /// Checks the sequence against the IUPAC nucleotide alphabet `ACGTURYSWKMBDHVN`.
+    /// Scans the sequence without allocating.
     /// Accepts uppercase and lowercase letters. Empty sequences are accepted.
     ///
     /// # Errors
@@ -156,9 +156,9 @@ impl<T: StringBytes> FastqField<T> {
     ///
     /// let field = FastqField::try_from(FastqParts::new("r1", None, "AcUn", "", "!I~I"))?;
     /// field.check_sequence()?;
-    /// # Ok::<(), biorill_fastx::FastqFieldError>(())
+    /// # Ok::<(), biorill_fastx::FastqFieldError<_>>(())
     /// ```
-    pub fn check_sequence(&self) -> Result<(), FastqFieldError> {
+    pub fn check_sequence(&self) -> Result<(), FastqFieldError<T>> {
         let sequence = self.sequence.as_bytes();
         match check_sequence(sequence) {
             Some(offset) => Err(FastqFieldError::InvalidSequence {
@@ -189,9 +189,9 @@ impl<T: StringBytes> FastqField<T> {
     ///     field.check_quality(),
     ///     Err(FastqFieldError::InvalidQuality { index: 1, byte: b' ' })
     /// ));
-    /// # Ok::<(), FastqFieldError>(())
+    /// # Ok::<(), FastqFieldError<_>>(())
     /// ```
-    pub fn check_quality(&self) -> Result<(), FastqFieldError> {
+    pub fn check_quality(&self) -> Result<(), FastqFieldError<T>> {
         let quality = self.quality.as_bytes();
         match check_quality(quality) {
             Some(offset) => Err(FastqFieldError::InvalidQuality {
@@ -216,7 +216,7 @@ impl<T: StringBytes> FastqField<T> {
     /// ))?;
     /// let slices: FastqField<&[u8]> = field.as_deref();
     /// assert_eq!(*slices.sequence(), b"AC");
-    /// # Ok::<(), biorill_fastx::FastqFieldError>(())
+    /// # Ok::<(), biorill_fastx::FastqFieldError<_>>(())
     /// ```
     pub fn as_deref(&self) -> FastqField<&T::Target>
     where
@@ -237,7 +237,7 @@ impl<T: StringBytes> FastqField<T> {
     /// ))?;
     /// let view = field.byte_view();
     /// assert_eq!(*view.sequence(), b"AC");
-    /// # Ok::<(), biorill_fastx::FastqFieldError>(())
+    /// # Ok::<(), biorill_fastx::FastqFieldError<_>>(())
     /// ```
     pub fn byte_view(&self) -> FastqField<&[u8]> {
         // SAFETY: StringBytes::as_bytes exposes each component's validated bytes.
@@ -254,7 +254,7 @@ impl<T: StringBytes> FastqField<T> {
     /// let field = FastqField::try_from(FastqParts::new("r1", None, "AC", "", "12"))?;
     /// let bytes: FastqField<Vec<u8>> = field.into_byte_field();
     /// assert_eq!(bytes.sequence(), b"AC");
-    /// # Ok::<(), biorill_fastx::FastqFieldError>(())
+    /// # Ok::<(), biorill_fastx::FastqFieldError<_>>(())
     /// ```
     pub fn into_byte_field(self) -> FastqField<Vec<u8>> {
         // SAFETY: StringBytes::into_bytes preserves each component's bytes.
@@ -275,9 +275,9 @@ impl<T: StringBytes> FastqField<T> {
     /// ))?;
     /// let text = field.try_str_view()?;
     /// assert_eq!(*text.sequence(), "AC");
-    /// # Ok::<(), biorill_fastx::FastqFieldError>(())
+    /// # Ok::<(), biorill_fastx::FastqFieldError<_>>(())
     /// ```
-    pub fn try_str_view(&self) -> Result<FastqField<&str>, FastqFieldError> {
+    pub fn try_str_view(&self) -> Result<FastqField<&str>, FastqFieldError<T>> {
         // SAFETY: Successful StringBytes text views preserve the input bytes.
         unsafe {
             self.as_ref().try_map_fields(|field, value| {
@@ -293,7 +293,9 @@ impl<T: StringBytes> FastqField<T> {
     ///
     /// # Errors
     /// Returns [`FastqFieldError::FromUtf8Error`] for the first invalid field,
-    /// retaining its name and rejected bytes. The other components are dropped.
+    /// retaining its name and original storage without copying or converting it.
+    /// Recover that storage with [`FromUtf8Error::into_inner`]. The other fields
+    /// are dropped.
     ///
     /// ```
     /// use biorill_fastx::{FastqField, FastqParts};
@@ -303,9 +305,9 @@ impl<T: StringBytes> FastqField<T> {
     /// ))?;
     /// let text: FastqField<String> = field.try_into_string_field()?;
     /// assert_eq!(text.sequence(), "AC");
-    /// # Ok::<(), biorill_fastx::FastqFieldError>(())
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn try_into_string_field(self) -> Result<FastqField<String>, FastqFieldError> {
+    pub fn try_into_string_field(self) -> Result<FastqField<String>, FastqFieldError<T>> {
         // SAFETY: Successful StringBytes::try_into_string conversions preserve the input bytes.
         unsafe {
             self.try_map_fields(|field, value| {
@@ -321,7 +323,7 @@ impl<T: StringBytes> FastqField<T> {
     /// # Errors
     /// Returns [`FastqFieldError`] without changing the fields if `id` contains
     /// LF, a space, or a tab.
-    pub fn set_id(&mut self, id: T) -> Result<(), FastqFieldError> {
+    pub fn set_id(&mut self, id: T) -> Result<(), FastqFieldError<T>> {
         validate_line("identifier", id.as_bytes())?;
         validate_id_delimiters(id.as_bytes())?;
         self.id = id;
@@ -333,7 +335,7 @@ impl<T: StringBytes> FastqField<T> {
     /// # Errors
     /// Returns [`FastqFieldError::LineFeed`] without changing the fields if the
     /// description contains LF.
-    pub fn set_description(&mut self, description: Option<T>) -> Result<(), FastqFieldError> {
+    pub fn set_description(&mut self, description: Option<T>) -> Result<(), FastqFieldError<T>> {
         if let Some(description) = &description {
             validate_line("description", description.as_bytes())?;
         }
@@ -347,7 +349,7 @@ impl<T: StringBytes> FastqField<T> {
     /// # Errors
     /// Returns [`FastqFieldError::LineFeed`] without changing the fields if the
     /// separator content contains LF.
-    pub fn set_separator(&mut self, separator: T) -> Result<(), FastqFieldError> {
+    pub fn set_separator(&mut self, separator: T) -> Result<(), FastqFieldError<T>> {
         validate_line("separator", separator.as_bytes())?;
         self.separator = separator;
         Ok(())
@@ -359,7 +361,7 @@ impl<T: StringBytes> FastqField<T> {
     /// # Errors
     /// Returns [`FastqFieldError`] without changing the fields if the sequence
     /// contains LF or its byte length differs from the current quality length.
-    pub fn set_sequence(&mut self, sequence: T) -> Result<(), FastqFieldError> {
+    pub fn set_sequence(&mut self, sequence: T) -> Result<(), FastqFieldError<T>> {
         validate_line("sequence", sequence.as_bytes())?;
         validate_lengths(sequence.as_bytes(), self.quality.as_bytes())?;
         self.sequence = sequence;
@@ -372,7 +374,7 @@ impl<T: StringBytes> FastqField<T> {
     /// # Errors
     /// Returns [`FastqFieldError`] without changing the fields if the quality
     /// contains LF or its byte length differs from the current sequence length.
-    pub fn set_quality(&mut self, quality: T) -> Result<(), FastqFieldError> {
+    pub fn set_quality(&mut self, quality: T) -> Result<(), FastqFieldError<T>> {
         validate_line("quality", quality.as_bytes())?;
         validate_lengths(self.sequence.as_bytes(), quality.as_bytes())?;
         self.quality = quality;
@@ -389,7 +391,7 @@ impl<T: StringBytes> FastqField<T> {
         &mut self,
         sequence: T,
         quality: T,
-    ) -> Result<(), FastqFieldError> {
+    ) -> Result<(), FastqFieldError<T>> {
         validate_line("sequence", sequence.as_bytes())?;
         validate_line("quality", quality.as_bytes())?;
         validate_lengths(sequence.as_bytes(), quality.as_bytes())?;
@@ -488,7 +490,7 @@ impl FastqField<Vec<u8>> {
     /// ))?;
     /// let bytes = FastqField::<Vec<u8>>::from_field(field);
     /// assert_eq!(bytes.sequence(), b"AC");
-    /// # Ok::<(), biorill_fastx::FastqFieldError>(())
+    /// # Ok::<(), biorill_fastx::FastqFieldError<_>>(())
     /// ```
     pub fn from_field<T: StringBytes>(field: FastqField<T>) -> Self {
         field.into_byte_field()
@@ -502,7 +504,9 @@ impl FastqField<String> {
     ///
     /// # Errors
     /// Returns [`FastqFieldError::FromUtf8Error`] for the first invalid field,
-    /// retaining its name and rejected bytes. The other components are dropped.
+    /// retaining its name and original storage without copying or converting it.
+    /// Recover that storage with [`FromUtf8Error::into_inner`]. The other fields
+    /// are dropped.
     ///
     /// ```
     /// use biorill_fastx::{FastqField, FastqParts};
@@ -510,13 +514,15 @@ impl FastqField<String> {
     /// let field = FastqField::try_from(FastqParts::new(
     ///     b"r1".to_vec(), None, b"AC".to_vec(), Vec::new(), b"12".to_vec(),
     /// ))?;
-    /// let copied = FastqField::<String>::try_from_field(field.as_ref())?;
+    /// let copied = FastqField::<String>::try_from_field(field.as_ref()).unwrap();
     /// let owned = FastqField::<String>::try_from_field(field)?;
     /// assert_eq!(copied, owned);
     /// assert_eq!(owned.sequence(), "AC");
-    /// # Ok::<(), biorill_fastx::FastqFieldError>(())
+    /// # Ok::<(), biorill_fastx::FastqFieldError<_>>(())
     /// ```
-    pub fn try_from_field<T: StringBytes>(field: FastqField<T>) -> Result<Self, FastqFieldError> {
+    pub fn try_from_field<T: StringBytes>(
+        field: FastqField<T>,
+    ) -> Result<Self, FastqFieldError<T>> {
         field.try_into_string_field()
     }
 }
@@ -578,7 +584,7 @@ impl<'a> FastqField<&'a [u8]> {
     /// let view = FastqField::<&[u8]>::from_field(&field);
     /// assert_eq!(*view.sequence(), b"AC");
     /// assert_eq!(view.sequence().as_ptr(), field.sequence().as_ptr());
-    /// # Ok::<(), biorill_fastx::FastqFieldError>(())
+    /// # Ok::<(), biorill_fastx::FastqFieldError<_>>(())
     /// ```
     pub fn from_field<T: StringBytes>(field: &'a FastqField<T>) -> Self {
         field.byte_view()
@@ -596,7 +602,7 @@ impl<'a, T: StringBytes> From<&'a FastqField<T>> for FastqField<&'a [u8]> {
     /// let view: FastqField<&[u8]> = (&field).into();
     /// assert_eq!(*view.sequence(), b"AC");
     /// assert_eq!(view.sequence().as_ptr(), field.sequence().as_ptr());
-    /// # Ok::<(), biorill_fastx::FastqFieldError>(())
+    /// # Ok::<(), biorill_fastx::FastqFieldError<_>>(())
     /// ```
     fn from(field: &'a FastqField<T>) -> Self {
         Self::from_field(field)
@@ -710,7 +716,7 @@ impl<T: fmt::Display> fmt::Display for FastqField<T> {
 }
 
 impl<T: StringBytes> TryFrom<FastqParts<T>> for FastqField<T> {
-    type Error = FastqFieldError;
+    type Error = FastqFieldError<T>;
 
     /// Creates a record by checking the supplied fields.
     /// Scans their contents and takes ownership without copying them.
@@ -756,21 +762,27 @@ impl<T: StringBytes> TryFrom<FastqParts<T>> for FastqField<T> {
     }
 }
 
-fn validate_line(field: &'static str, bytes: &[u8]) -> Result<(), FastqFieldError> {
+fn validate_line<T: StringBytes>(
+    field: &'static str,
+    bytes: &[u8],
+) -> Result<(), FastqFieldError<T>> {
     if memchr(b'\n', bytes).is_some() {
         return Err(FastqFieldError::LineFeed { field });
     }
     Ok(())
 }
 
-fn validate_id_delimiters(id: &[u8]) -> Result<(), FastqFieldError> {
+fn validate_id_delimiters<T: StringBytes>(id: &[u8]) -> Result<(), FastqFieldError<T>> {
     if memchr2(b' ', b'\t', id).is_some() {
         return Err(FastqFieldError::InvalidId);
     }
     Ok(())
 }
 
-fn validate_lengths(sequence: &[u8], quality: &[u8]) -> Result<(), FastqFieldError> {
+fn validate_lengths<T: StringBytes>(
+    sequence: &[u8],
+    quality: &[u8],
+) -> Result<(), FastqFieldError<T>> {
     if sequence.len() != quality.len() {
         return Err(LengthMismatch {
             seq: sequence.len(),
@@ -804,19 +816,17 @@ impl LengthMismatch {
 }
 
 /// FASTQ fields could not be validated or converted to text.
-#[derive(Debug, Error)]
-pub enum FastqFieldError {
+///
+/// `T` is the original storage retained by an owned UTF-8 conversion error.
+/// Its error source is the UTF-8 validation error, including when `T` borrows data.
+pub enum FastqFieldError<T: StringBytes> {
     /// A field contains an LF byte that would introduce another record line.
-    #[error("FASTQ {field} contains a line feed")]
     LineFeed { field: &'static str },
     /// An identifier contains a FASTQ header delimiter.
-    #[error("FASTQ identifier contains a space or tab")]
     InvalidId,
     /// Sequence and quality byte lengths differ.
-    #[error(transparent)]
-    LengthMismatch(#[from] LengthMismatch),
+    LengthMismatch(LengthMismatch),
     /// The sequence contains a byte outside the accepted nucleotide alphabet.
-    #[error("invalid FASTQ sequence byte {byte:#04x} at position {index}")]
     InvalidSequence {
         /// Zero-based byte position in the sequence.
         index: usize,
@@ -824,7 +834,6 @@ pub enum FastqFieldError {
         byte: u8,
     },
     /// A quality byte is outside the Phred+33 range `!` through `~` (33–126).
-    #[error("invalid FASTQ quality byte {byte:#04x} at position {index}")]
     InvalidQuality {
         /// Zero-based byte position in the quality scores.
         index: usize,
@@ -832,23 +841,96 @@ pub enum FastqFieldError {
         byte: u8,
     },
     /// A field cannot be converted to UTF-8 text.
-    #[error("FASTQ {field} contains invalid UTF-8: {source}")]
     FromUtf8Error {
         /// The field containing invalid UTF-8.
         field: &'static str,
-        /// The UTF-8 error and the rejected field bytes.
-        #[source]
-        source: FromUtf8Error,
+        /// The UTF-8 error and the field's original storage.
+        source: FromUtf8Error<T>,
     },
     /// A borrowed field cannot be viewed as UTF-8 text.
-    #[error("FASTQ {field} contains invalid UTF-8: {source}")]
     Utf8Error {
         /// The field containing invalid UTF-8.
         field: &'static str,
         /// The UTF-8 validation error.
-        #[source]
         source: Utf8Error,
     },
+}
+
+impl<T: StringBytes> fmt::Debug for FastqFieldError<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::LineFeed { field } => f.debug_struct("LineFeed").field("field", field).finish(),
+            Self::InvalidId => f.write_str("InvalidId"),
+            Self::LengthMismatch(source) => f.debug_tuple("LengthMismatch").field(source).finish(),
+            Self::InvalidSequence { index, byte } => f
+                .debug_struct("InvalidSequence")
+                .field("index", index)
+                .field("byte", byte)
+                .finish(),
+            Self::InvalidQuality { index, byte } => f
+                .debug_struct("InvalidQuality")
+                .field("index", index)
+                .field("byte", byte)
+                .finish(),
+            Self::FromUtf8Error { field, source } => f
+                .debug_struct("FromUtf8Error")
+                .field("field", field)
+                .field("source", source)
+                .finish(),
+            Self::Utf8Error { field, source } => f
+                .debug_struct("Utf8Error")
+                .field("field", field)
+                .field("source", source)
+                .finish(),
+        }
+    }
+}
+
+impl<T: StringBytes> fmt::Display for FastqFieldError<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::LineFeed { field } => write!(f, "FASTQ {field} contains a line feed"),
+            Self::InvalidId => f.write_str("FASTQ identifier contains a space or tab"),
+            Self::LengthMismatch(source) => fmt::Display::fmt(source, f),
+            Self::InvalidSequence { index, byte } => {
+                write!(
+                    f,
+                    "invalid FASTQ sequence byte {byte:#04x} at position {index}"
+                )
+            }
+            Self::InvalidQuality { index, byte } => {
+                write!(
+                    f,
+                    "invalid FASTQ quality byte {byte:#04x} at position {index}"
+                )
+            }
+            Self::FromUtf8Error { field, source } => {
+                write!(f, "FASTQ {field} contains invalid UTF-8: {source}")
+            }
+            Self::Utf8Error { field, source } => {
+                write!(f, "FASTQ {field} contains invalid UTF-8: {source}")
+            }
+        }
+    }
+}
+
+impl<T: StringBytes> std::error::Error for FastqFieldError<T> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::LengthMismatch(source) => std::error::Error::source(source),
+            // The storage may borrow data, so the enclosing FromUtf8Error<T>
+            // need not be 'static. Its validation error contains no borrows.
+            Self::FromUtf8Error { source, .. } => std::error::Error::source(source),
+            Self::Utf8Error { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
+impl<T: StringBytes> From<LengthMismatch> for FastqFieldError<T> {
+    fn from(source: LengthMismatch) -> Self {
+        Self::LengthMismatch(source)
+    }
 }
 
 #[cfg(test)]
@@ -857,16 +939,13 @@ mod tests {
     use std::fmt::{self, Write};
     use std::io::{self, Write as _};
     use std::rc::Rc;
-    use std::str::Utf8Error;
-    use std::string::FromUtf8Error;
     use std::sync::Arc;
 
     #[cfg(feature = "bytes")]
     use bytes::{BufMut, Bytes, BytesMut};
-    use stringbytes::StringBytes;
+    use stringbytes::{StringBytes, Utf8Error};
 
     use super::{FastqField, FastqFieldError, LengthMismatch};
-    use crate::tests::valid_parts;
     use crate::FastqParts;
 
     #[test]
@@ -1109,13 +1188,61 @@ mod tests {
     fn try_from_field_retains_the_rejected_buffer() {
         let field = vectors(32);
         let pointer = field.sequence().as_ptr();
+        let capacity = field.sequence().capacity();
         let error = FastqField::<String>::try_from_field(field).unwrap_err();
         let FastqFieldError::FromUtf8Error { field, source } = error else {
             panic!("expected an owned UTF-8 error");
         };
         assert_eq!(field, "sequence");
-        assert_eq!(source.as_bytes(), b"A\xff");
-        assert_eq!(source.as_bytes().as_ptr(), pointer);
+        let bytes: Vec<u8> = source.into_inner();
+        assert_eq!(bytes, b"A\xff");
+        assert_eq!(bytes.as_ptr(), pointer);
+        assert_eq!(bytes.capacity(), capacity);
+    }
+
+    #[test]
+    fn try_from_field_retains_a_borrowed_slice_on_utf8_error() {
+        let field = vectors(0);
+        let error = FastqField::<String>::try_from_field(field.byte_view()).unwrap_err();
+        let details = error.source().unwrap().downcast_ref::<Utf8Error>().unwrap();
+        assert_eq!(details.valid_up_to(), 1);
+        assert_eq!(details.error_len(), Some(1));
+        let FastqFieldError::FromUtf8Error {
+            field: name,
+            source,
+        } = error
+        else {
+            panic!("expected an owned UTF-8 conversion error");
+        };
+        assert_eq!(name, "sequence");
+        let bytes: &[u8] = source.into_inner();
+        assert!(std::ptr::eq(bytes, field.sequence().as_slice()));
+    }
+
+    #[test]
+    fn try_into_string_field_retains_shared_nested_storage_on_utf8_error() {
+        let wrap = |bytes: &[u8]| Rc::new(Arc::new(bytes.to_vec()));
+        let original = wrap(&[255]);
+        let field = FastqField::try_from(FastqParts::new(
+            original.clone(),
+            None,
+            wrap(b"AC"),
+            wrap(b""),
+            wrap(b"12"),
+        ))
+        .unwrap();
+        let error = field.try_into_string_field().unwrap_err();
+        let FastqFieldError::FromUtf8Error {
+            field: name,
+            source,
+        } = error
+        else {
+            panic!("expected an owned UTF-8 conversion error");
+        };
+        assert_eq!(name, "identifier");
+        assert!(Rc::ptr_eq(source.get_ref(), &original));
+        let recovered: Rc<Arc<Vec<u8>>> = source.into_inner();
+        assert!(Rc::ptr_eq(&recovered, &original));
     }
 
     #[test]
@@ -1288,8 +1415,8 @@ mod tests {
             assert_eq!(source.utf8_error().valid_up_to(), valid_prefix);
             assert_eq!(source.utf8_error().error_len(), Some(1));
             assert_eq!(
-                error.source().unwrap().downcast_ref::<FromUtf8Error>(),
-                Some(source)
+                error.source().unwrap().downcast_ref::<Utf8Error>(),
+                Some(&source.utf8_error())
             );
         }
     }
@@ -1350,8 +1477,8 @@ mod tests {
     }
 
     #[test]
-    fn set_sequence_and_quality_accepts_trait_object_storage() {
-        let wrap = |text: &str| Box::new(String::from(text)) as Box<dyn StringBytes>;
+    fn set_sequence_and_quality_accepts_boxed_str_storage() {
+        let wrap = Box::<str>::from;
         let mut field = FastqField::try_from(FastqParts::new(
             wrap("read1"),
             None,
@@ -1368,8 +1495,8 @@ mod tests {
     }
 
     #[test]
-    fn encode_into_vec_reads_trait_object_storage() {
-        let wrap = |text: &str| Rc::new(String::from(text)) as Rc<dyn StringBytes>;
+    fn encode_into_vec_reads_shared_str_storage() {
+        let wrap = Rc::<str>::from;
         let field = FastqField::try_from(FastqParts::new(
             wrap("read1"),
             Some(wrap("note")),
@@ -1905,6 +2032,16 @@ mod tests {
             sequence: field.sequence().as_bytes().as_ptr(),
             separator: field.separator().as_bytes().as_ptr(),
             quality: field.quality().as_bytes().as_ptr(),
+        }
+    }
+
+    fn valid_parts() -> FastqParts<&'static [u8]> {
+        FastqParts {
+            id: b"read1",
+            description: Some(b"description"),
+            sequence: b"AC",
+            separator: b"read1",
+            quality: b"12",
         }
     }
 
