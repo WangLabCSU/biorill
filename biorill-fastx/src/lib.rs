@@ -6,8 +6,8 @@
 //! `check_quality` on a record or its fields to also check nucleotide and
 //! quality characters.
 //!
-//! Use [`FastqReader::read_view`] to borrow a record, or
-//! [`FastqReader::read_owned`] to copy it into an independent record.
+//! Use [`FastqReader::record_view`] to borrow a record, or
+//! [`FastqReader::record_vec`] to copy it into an independent record.
 //! Both methods retain the original line endings and header whitespace.
 //! [`FastqRecord`] stores the complete record, including its `@` and `+` markers.
 //! It can also be constructed from [`FastqField`] or [`FastqParts`], copying and
@@ -17,6 +17,8 @@
 //! fields in that value does not modify the source record. [`FastqField`] can
 //! also be constructed from [`FastqParts`]. Both record types support storage
 //! implementing [`stringbytes::StringBytes`].
+//! [`FastqReader::field_view`] borrows fields directly; [`FastqReader::field_vec`]
+//! copies them into independent byte vectors.
 //!
 //! [`FastqRecord::write`] and [`FastqField::write`] write FASTQ with LF endings
 //! and one space before a description. Separator values exclude the leading
@@ -28,7 +30,7 @@
 //!
 //! let input = b"@read1\tUMI:AC\r\nAC\r\n+\r\nII\r\n";
 //! let mut reader = FastqReader::new(input.as_slice());
-//! let record = reader.read_owned()?.unwrap();
+//! let record = reader.record_vec()?.unwrap();
 //! assert_eq!(record.id(), b"read1");
 //! assert_eq!(record.sequence(), b"AC");
 //! assert_eq!(record.separator(), b"");
@@ -36,7 +38,7 @@
 //! record.encode_into_vec(&mut encoded);
 //! assert_eq!(encoded, b"@read1 UMI:AC\nAC\n+\nII\n");
 //! assert_eq!(record.into_parts().0, input);
-//! assert!(reader.read_owned()?.is_none());
+//! assert!(reader.record_vec()?.is_none());
 //! # Ok::<(), biorill_fastx::Error>(())
 //! ```
 #![deny(unnameable_types, unreachable_pub)]

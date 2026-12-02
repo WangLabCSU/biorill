@@ -13,7 +13,7 @@
 /// use biorill::fastx::FastqReader;
 ///
 /// let mut reader = FastqReader::new(b"@read1\nAC\n+\n12\n".as_slice());
-/// let record = reader.read_view()?.unwrap();
+/// let record = reader.record_view()?.unwrap();
 /// assert_eq!(record.sequence(), b"AC");
 /// # Ok::<(), biorill::fastx::Error>(())
 /// ```

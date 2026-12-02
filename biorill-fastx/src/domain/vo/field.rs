@@ -256,9 +256,16 @@ impl<T: StringBytes> FastqField<T> {
     /// assert_eq!(bytes.sequence(), b"AC");
     /// # Ok::<(), biorill_fastx::FastqFieldError<_>>(())
     /// ```
+    #[inline(always)]
     pub fn into_field_vec(self) -> FastqField<Vec<u8>> {
-        // SAFETY: StringBytes::into_bytes preserves each component's bytes.
-        unsafe { self.map_fields(StringBytes::into_bytes) }
+        // Convert the two payloads together before handling the optional description.
+        FastqField {
+            sequence: self.sequence.into_bytes(),
+            quality: self.quality.into_bytes(),
+            id: self.id.into_bytes(),
+            description: self.description.map(StringBytes::into_bytes),
+            separator: self.separator.into_bytes(),
+        }
     }
 
     /// Converts the fields to boxed byte slices, consuming `self`.
