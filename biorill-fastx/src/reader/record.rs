@@ -48,10 +48,11 @@ impl<R: Read> FastqReader<R> {
     }
 
     /// Creates a reader with a buffer of at least `capacity` bytes.
-    /// A capacity of zero is treated as one byte. Records may exceed this size.
+    /// With a capacity of zero, the buffer is allocated on the first read.
+    /// Records may exceed this size.
     pub fn with_capacity(capacity: usize, source: R) -> Self {
         Self {
-            reader: BytesReader::with_capacity(capacity.max(1), source),
+            reader: BytesReader::with_capacity(capacity, source),
             parser: RecordParser::new(),
             state: ReadingState::new(),
         }
