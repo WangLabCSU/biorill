@@ -1,19 +1,20 @@
 //! Read, edit, and write four-line FASTQ records.
 //!
-//! [`FastqReader`] accepts LF and CRLF, skips blank lines, and checks the record
-//! format and sequence/quality lengths. Each sequence and quality must fit on
-//! one line. Use `check_sequence` and `check_quality` on a record or its fields
-//! to also check nucleotide and quality characters.
+//! [`FastqReader`] accepts LF and CRLF, skips whitespace-only lines between
+//! records, and checks the record format and sequence/quality lengths. Each
+//! sequence and quality must fit on one line. Use `check_sequence` and
+//! `check_quality` on a record or its fields to also check nucleotide and
+//! quality characters.
 //!
 //! Use [`FastqReader::read_view`] to borrow a record, or
 //! [`FastqReader::read_owned`] to copy it into an independent record.
-//! Borrowing avoids copying unless a record spans buffer refills.
 //! Both methods retain the original line endings and header whitespace.
 //! [`FastqRecord`] stores the complete record, including its `@` and `+` markers.
 //! It can also be constructed from [`FastqField`] or [`FastqParts`], copying and
 //! encoding the fields into a new buffer with LF endings.
 //!
-//! [`FastqRecord::field`] borrows the fields for editing. [`FastqField`] can
+//! [`FastqRecord::field`] borrows the fields into an editable value; replacing
+//! fields in that value does not modify the source record. [`FastqField`] can
 //! also be constructed from [`FastqParts`]. Both record types support storage
 //! implementing [`stringbytes::StringBytes`].
 //!

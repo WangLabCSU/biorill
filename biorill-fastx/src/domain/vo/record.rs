@@ -195,7 +195,8 @@ impl<T: StringBytes> FastqRecord<T> {
         unsafe { self.buf.as_bytes().get_unchecked(self.ranges.id.clone()) }
     }
 
-    /// Returns the description, excluding the whitespace that separates it from the identifier.
+    /// Returns the description, excluding the first space or tab after the identifier.
+    /// Additional leading whitespace is part of the description.
     pub fn description(&self) -> Option<&[u8]> {
         self.ranges.description.as_ref().map(|range| {
             // SAFETY: Parsing or field encoding supplies an in-bounds description range.
@@ -340,7 +341,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// Assembles a parsed record without rechecking its buffer or field ranges.
     ///
     /// # Safety
-    /// `buf` must contain exactly the complete record parsed by `FastqParser`
+    /// `buf` must contain exactly the complete record parsed by `RecordParser`
     /// to produce `ranges`. Every range must satisfy `start <= end <= buf.len()`
     /// in bytes and select its corresponding field, excluding markers and line
     /// endings. The fields must satisfy the `FastqField` constraints.

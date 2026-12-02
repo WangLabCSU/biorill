@@ -9,10 +9,10 @@ edition = "2021"
 bytes = ["dep:bytes", "stringbytes/bytes"]
 
 [dependencies]
-leftover.workspace = true
+bytesreader = "0.0.2"
 thiserror.workspace = true
 stringbytes = "0.0.*"
 bytes = { version = "1.12.*", optional = true }
-memchr = "2.7.*"
+memchr = "2.8.*"
 bytesetscan = "0.0.1"
 multiversion = "0.9.2"

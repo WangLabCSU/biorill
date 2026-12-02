@@ -5,8 +5,8 @@ use thiserror::Error;
 use crate::domain::ParseError;
 
 /// A FASTQ source could not be read or a record could not be parsed.
-/// Parse errors include the physical line number. I/O errors do not have a
-/// line number; inspect [`crate::FastqReader::offset`] for input progress.
+/// Parse errors include the count of completed physical lines. I/O errors do
+/// not include this count; use the reader's `offset()` method for input progress.
 /// Inspect the underlying cause with `std::error::Error::source()`.
 #[derive(Debug, Error)]
 pub enum Error {
@@ -17,13 +17,11 @@ pub enum Error {
         #[from]
         source: io::Error,
     },
-    /// The domain parser rejected the record or found an incomplete record at EOF.
-    #[error("FASTQ parse error (line: {line}): {source}")]
+    /// The record is invalid or incomplete.
+    #[error("FASTQ parse error (line: {}): {source}", .source.line())]
     Parse {
-        /// The rejected line, or the last line supplied for an incomplete record.
-        line: usize,
         /// The underlying record failure.
-        #[source]
+        #[from]
         source: ParseError,
     },
 }
@@ -37,8 +35,8 @@ mod tests {
     #[test]
     fn parse_errors_preserve_the_line_and_domain_cause() {
         let error = Error::Parse {
-            line: 42,
             source: ParseError::InvalidHead {
+                line: 42,
                 record: "SEQ_ID".into(),
             },
         };
@@ -48,8 +46,8 @@ mod tests {
         );
         assert!(error.source().unwrap().is::<ParseError>());
         let error = Error::Parse {
-            line: 100,
             source: ParseError::UnequalLength {
+                line: 100,
                 record: "SEQ\nQUAL".into(),
                 seq: 10,
                 qual: 8,
