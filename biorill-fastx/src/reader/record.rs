@@ -2,6 +2,7 @@ use std::io::{BufRead, Read};
 
 #[cfg(feature = "bytes")]
 use bytes::BytesMut;
+use bytesreader::policy::DefaultPolicy;
 use bytesreader::BytesReader;
 use stringbytes::StringBytes;
 
@@ -36,7 +37,7 @@ use crate::{Error, FastqRecord};
 /// # Ok::<(), biorill_fastx::Error>(())
 /// ```
 pub struct FastqReader<R: Read> {
-    reader: BytesReader<R>,
+    reader: BytesReader<R, DefaultPolicy>,
     parser: RecordParser,
     state: ReadingState,
 }
@@ -120,9 +121,9 @@ impl<R: Read> FastqReader<R> {
     #[inline(always)]
     fn read_with<'a, T: StringBytes>(
         &'a mut self,
-        take: impl FnOnce(&'a mut BytesReader<R>, usize) -> T,
+        take: impl FnOnce(&'a mut BytesReader<R, DefaultPolicy>, usize) -> T,
     ) -> Result<Option<FastqRecord<T>>, Error> {
-        let finish = |reader: &'a mut BytesReader<R>, record: ParsedRecord| {
+        let finish = |reader: &'a mut BytesReader<R, DefaultPolicy>, record: ParsedRecord| {
             let buf = take(reader, record.len());
             // SAFETY: each caller extracts exactly this many bytes from the same
             // buffer passed to the parser, preserving their contents and order.

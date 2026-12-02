@@ -47,28 +47,12 @@ checksum = "197041e1ca07e228c4281122c6ff130532151031891edd140cb6c8becd5368a7"
 
 [[package]]
 name = "bytesreader"
-version = "0.0.2"
+version = "0.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "51df535effa064d5fc59e09dddc9116b04a831ef971502efee77391646e16b6c"
+checksum = "21d7b879e3c9ea0ec463e5e657e437808825f2ba2c821941f3d43726536e6641"
 dependencies = [
  "bytes",
- "hotpath",
 ]
-
-[[package]]
-name = "hotpath"
-version = "0.30.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9632c1fd213e63c1b88d8f3e59543da4999b17f859cc1e1d67cf8f2207e8935"
-dependencies = [
- "hotpath-macros",
-]
-
-[[package]]
-name = "hotpath-macros"
-version = "0.30.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d92fdfec803932e5764ea93c201cf7c6c2d8cff1871da44f64f5094c9c3ef8a"
 
 [[package]]
 name = "memchr"

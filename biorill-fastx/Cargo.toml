@@ -9,7 +9,7 @@ edition = "2021"
 bytes = ["dep:bytes", "stringbytes/bytes"]
 
 [dependencies]
-bytesreader = "0.0.2"
+bytesreader = "0.0.4"
 thiserror.workspace = true
 stringbytes = "0.0.6"
 bytes = { version = "1.12.*", optional = true }
