@@ -252,13 +252,78 @@ impl<T: StringBytes> FastqField<T> {
     /// use biorill_fastx::{FastqField, FastqParts};
     ///
     /// let field = FastqField::try_from(FastqParts::new("r1", None, "AC", "", "12"))?;
-    /// let bytes: FastqField<Vec<u8>> = field.into_byte_field();
+    /// let bytes: FastqField<Vec<u8>> = field.into_field_vec();
     /// assert_eq!(bytes.sequence(), b"AC");
     /// # Ok::<(), biorill_fastx::FastqFieldError<_>>(())
     /// ```
-    pub fn into_byte_field(self) -> FastqField<Vec<u8>> {
+    pub fn into_field_vec(self) -> FastqField<Vec<u8>> {
         // SAFETY: StringBytes::into_bytes preserves each component's bytes.
         unsafe { self.map_fields(StringBytes::into_bytes) }
+    }
+
+    /// Converts the fields to boxed byte slices, consuming `self`.
+    /// Reuses storage where possible and copies otherwise. Allocations with
+    /// spare capacity may be shrunk to fit the fields.
+    ///
+    /// ```
+    /// use biorill_fastx::FastqReader;
+    ///
+    /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
+    /// let record = reader.record_view()?.unwrap();
+    /// let field = record.field().into_field_boxed();
+    /// assert_eq!(field.sequence().as_ref(), b"AC");
+    /// # Ok::<(), biorill_fastx::Error>(())
+    /// ```
+    pub fn into_field_boxed(self) -> FastqField<Box<[u8]>> {
+        // SAFETY: StringBytes::into_bytes and Vec::into_boxed_slice preserve
+        // each component's bytes while transferring ownership.
+        unsafe { self.map_fields(|value| value.into_bytes().into_boxed_slice()) }
+    }
+
+    /// Converts all fields to [`Bytes`], consuming `self`.
+    /// Reuses storage where possible and copies otherwise.
+    /// See [`StringBytes::into_bytes`] for the costs of each storage type.
+    /// Use [`FastqField::freeze`] to convert `BytesMut` fields without copying.
+    ///
+    /// Available with the `bytes` feature.
+    ///
+    /// ```
+    /// use biorill_fastx::{FastqField, FastqParts};
+    ///
+    /// let field = FastqField::try_from(FastqParts::new("r", None, "AC", "", "12"))?;
+    /// let field = field.into_field_bytes();
+    /// assert_eq!(field.sequence().as_ref(), b"AC");
+    /// # Ok::<(), biorill_fastx::FastqFieldError<_>>(())
+    /// ```
+    #[cfg(feature = "bytes")]
+    pub fn into_field_bytes(self) -> FastqField<Bytes> {
+        // SAFETY: StringBytes::into_bytes preserves each component's validated
+        // bytes, and Bytes::from takes the vector without changing its contents.
+        unsafe { self.map_fields(|value| Bytes::from(value.into_bytes())) }
+    }
+
+    /// Converts the fields to owned mutable byte buffers, consuming `self`.
+    /// Reuses storage where possible and copies otherwise.
+    /// See [`StringBytes::into_bytes`] for the costs of each storage type.
+    ///
+    /// Available with the `bytes` feature.
+    ///
+    /// ```
+    /// use biorill_fastx::FastqReader;
+    ///
+    /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
+    /// let record = reader.record_view()?.unwrap();
+    /// let field = record.field().into_field_bytes_mut();
+    /// assert_eq!(field.sequence().as_ref(), b"AC");
+    /// # Ok::<(), biorill_fastx::Error>(())
+    /// ```
+    #[cfg(feature = "bytes")]
+    pub fn into_field_bytes_mut(self) -> FastqField<BytesMut> {
+        // Bytes takes ownership of the vector; converting that unique Bytes
+        // into BytesMut transfers the allocation without copying its data.
+        // SAFETY: StringBytes::into_bytes and both bytes conversions preserve
+        // each component's validated byte sequence.
+        unsafe { self.map_fields(|value| BytesMut::from(Bytes::from(value.into_bytes()))) }
     }
 
     /// Borrows all fields as UTF-8 text.
@@ -303,11 +368,11 @@ impl<T: StringBytes> FastqField<T> {
     /// let field = FastqField::try_from(FastqParts::new(
     ///     b"r1".as_slice(), None, b"AC", b"", b"12",
     /// ))?;
-    /// let text: FastqField<String> = field.try_into_string_field()?;
+    /// let text: FastqField<String> = field.try_into_field_string()?;
     /// assert_eq!(text.sequence(), "AC");
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn try_into_string_field(self) -> Result<FastqField<String>, FastqFieldError<T>> {
+    pub fn try_into_field_string(self) -> Result<FastqField<String>, FastqFieldError<T>> {
         // SAFETY: Successful StringBytes::try_into_string conversions preserve the input bytes.
         unsafe {
             self.try_map_fields(|field, value| {
@@ -474,77 +539,58 @@ impl<T: StringBytes> FastqField<T> {
         buf.put_slice(self.quality.as_bytes());
         buf.put_slice(b"\n");
     }
+
+    /// Assembles validated field contents without scanning or copying them.
+    ///
+    /// # Safety
+    /// No component may contain LF, the identifier must contain neither a space
+    /// nor a tab, and the sequence and quality must have equal byte lengths.
+    pub(crate) unsafe fn from_parsed(parts: FastqParts<T>) -> Self {
+        Self {
+            id: parts.id,
+            description: parts.description,
+            sequence: parts.sequence,
+            separator: parts.separator,
+            quality: parts.quality,
+        }
+    }
 }
 
 impl FastqField<Vec<u8>> {
-    /// Converts the fields to owned byte vectors.
-    /// Consumes `field`, reusing storage where possible and copying otherwise.
-    /// See [`StringBytes::into_bytes`] for the costs of each storage type.
-    ///
-    /// ```
-    /// use biorill_fastx::{FastqField, FastqParts};
-    ///
-    /// let field = FastqField::try_from(FastqParts::new(
-    ///     String::from("r1"), None, String::from("AC"),
-    ///     String::new(), String::from("12"),
-    /// ))?;
-    /// let bytes = FastqField::<Vec<u8>>::from_field(field);
-    /// assert_eq!(bytes.sequence(), b"AC");
-    /// # Ok::<(), biorill_fastx::FastqFieldError<_>>(())
-    /// ```
-    pub fn from_field<T: StringBytes>(field: FastqField<T>) -> Self {
-        field.into_byte_field()
-    }
-}
-
-impl FastqField<String> {
-    /// Converts the fields to owned strings, checking UTF-8 where needed.
-    /// Consumes `field`, reusing storage where possible and copying otherwise.
-    /// See [`StringBytes::try_into_string`] for the costs of each storage type.
-    ///
-    /// # Errors
-    /// Returns [`FastqFieldError::FromUtf8Error`] for the first invalid field,
-    /// retaining its name and original storage without copying or converting it.
-    /// Recover that storage with [`FromUtf8Error::into_inner`]. The other fields
-    /// are dropped.
-    ///
-    /// ```
-    /// use biorill_fastx::{FastqField, FastqParts};
-    ///
-    /// let field = FastqField::try_from(FastqParts::new(
-    ///     b"r1".to_vec(), None, b"AC".to_vec(), Vec::new(), b"12".to_vec(),
-    /// ))?;
-    /// let copied = FastqField::<String>::try_from_field(field.as_ref()).unwrap();
-    /// let owned = FastqField::<String>::try_from_field(field)?;
-    /// assert_eq!(copied, owned);
-    /// assert_eq!(owned.sequence(), "AC");
-    /// # Ok::<(), biorill_fastx::FastqFieldError<_>>(())
-    /// ```
-    pub fn try_from_field<T: StringBytes>(
-        field: FastqField<T>,
-    ) -> Result<Self, FastqFieldError<T>> {
-        field.try_into_string_field()
-    }
-}
-
-impl FastqField<Box<[u8]>> {
-    /// Converts the fields to boxed byte slices, consuming `field`.
-    /// Reuses storage where possible and copies otherwise. Allocations with
-    /// spare capacity may be shrunk to fit the fields.
+    /// Consumes a record and copies its fields into separate byte vectors.
+    /// Excludes FASTQ markers and line endings without revalidating the fields.
     ///
     /// ```
     /// use biorill_fastx::{FastqField, FastqReader};
     ///
-    /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
-    /// let record = reader.read_view()?.unwrap();
-    /// let field = FastqField::<Box<[u8]>>::from_field(record.field());
-    /// assert_eq!(field.sequence().as_ref(), b"AC");
+    /// let mut reader = FastqReader::new(b"@r note\r\nAC\r\n+r\r\n12\r\n".as_slice());
+    /// let record = reader.record_view()?.unwrap();
+    /// let field = FastqField::<Vec<u8>>::from_record(record);
+    /// drop(reader);
+    /// assert_eq!(field.id(), b"r");
+    /// assert_eq!(field.sequence(), b"AC");
     /// # Ok::<(), biorill_fastx::Error>(())
     /// ```
-    pub fn from_field<T: StringBytes>(field: FastqField<T>) -> Self {
-        // SAFETY: StringBytes::into_bytes and Vec::into_boxed_slice preserve
-        // each component's bytes while transferring ownership.
-        unsafe { field.map_fields(|value| value.into_bytes().into_boxed_slice()) }
+    pub fn from_record<T: StringBytes>(record: FastqRecord<T>) -> Self {
+        record.field().into_field_vec()
+    }
+}
+
+impl<T: StringBytes> From<FastqRecord<T>> for FastqField<Vec<u8>> {
+    /// Consumes a record and copies its fields into separate byte vectors.
+    /// Uses the same conversion as [`Self::from_record`].
+    ///
+    /// ```
+    /// use biorill_fastx::{FastqField, FastqReader};
+    ///
+    /// let mut reader = FastqReader::new(b"@r note\nAC\n+r\n12\n".as_slice());
+    /// let field: FastqField<Vec<u8>> = reader.record_vec()?.unwrap().into();
+    /// assert_eq!(field.id(), b"r");
+    /// assert_eq!(field.sequence(), b"AC");
+    /// # Ok::<(), biorill_fastx::Error>(())
+    /// ```
+    fn from(record: FastqRecord<T>) -> Self {
+        Self::from_record(record)
     }
 }
 
@@ -556,7 +602,7 @@ impl<'a> FastqField<&'a [u8]> {
     /// use biorill_fastx::{FastqField, FastqReader};
     ///
     /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
-    /// let record = reader.read_owned()?.unwrap();
+    /// let record = reader.record_vec()?.unwrap();
     /// let field = FastqField::<&[u8]>::from_record(&record);
     /// assert_eq!(*field.sequence(), b"AC");
     /// assert_eq!(field.sequence().as_ptr(), record.sequence().as_ptr());
@@ -573,21 +619,13 @@ impl<'a> FastqField<&'a [u8]> {
             quality: record.quality(),
         }
     }
+}
 
-    /// Borrows all fields as byte slices without allocating or copying.
-    /// Replacing fields in the result does not change `field`.
-    ///
-    /// ```
-    /// use biorill_fastx::{FastqField, FastqParts};
-    ///
-    /// let field = FastqField::try_from(FastqParts::new("r", None, "AC", "", "12"))?;
-    /// let view = FastqField::<&[u8]>::from_field(&field);
-    /// assert_eq!(*view.sequence(), b"AC");
-    /// assert_eq!(view.sequence().as_ptr(), field.sequence().as_ptr());
-    /// # Ok::<(), biorill_fastx::FastqFieldError<_>>(())
-    /// ```
-    pub fn from_field<T: StringBytes>(field: &'a FastqField<T>) -> Self {
-        field.byte_view()
+impl<'a, T: StringBytes> From<&'a FastqRecord<T>> for FastqField<&'a [u8]> {
+    /// Borrows the record's fields as byte slices.
+    /// Replacing fields in the result does not change the source record.
+    fn from(record: &'a FastqRecord<T>) -> Self {
+        Self::from_record(record)
     }
 }
 
@@ -605,15 +643,25 @@ impl<'a, T: StringBytes> From<&'a FastqField<T>> for FastqField<&'a [u8]> {
     /// # Ok::<(), biorill_fastx::FastqFieldError<_>>(())
     /// ```
     fn from(field: &'a FastqField<T>) -> Self {
-        Self::from_field(field)
+        field.byte_view()
     }
 }
 
-impl<'a, T: StringBytes> From<&'a FastqRecord<T>> for FastqField<&'a [u8]> {
-    /// Borrows the record's fields as byte slices.
-    /// Replacing fields in the result does not change the source record.
-    fn from(record: &'a FastqRecord<T>) -> Self {
-        Self::from_record(record)
+impl<'a> From<FastqRecord<&'a [u8]>> for FastqField<&'a [u8]> {
+    /// Takes the fields from a borrowed record without copying or revalidating them.
+    /// The fields retain the lifetime of the original byte slice.
+    fn from(record: FastqRecord<&'a [u8]>) -> Self {
+        let (buf, ranges) = record.into_parts();
+        // SAFETY: the record's ranges are in bounds and select validated fields.
+        // Moving its borrowed buffer preserves both the bytes and their lifetime.
+        let slice = |range| unsafe { buf.get_unchecked(range) };
+        Self {
+            id: slice(ranges.id),
+            description: ranges.description.map(slice),
+            sequence: slice(ranges.sequence),
+            separator: slice(ranges.separator),
+            quality: slice(ranges.quality),
+        }
     }
 }
 
@@ -624,6 +672,8 @@ impl FastqField<Bytes> {
     /// Reuses a `Vec<u8>` or `String` buffer without copying its bytes. Other
     /// storage follows [`StringBytes::into_bytes`]. Sharing the storage may
     /// allocate; keeping any nonempty field keeps the complete buffer alive.
+    /// For a record already stored in [`Bytes`], use [`FastqRecord::slice_field`]
+    /// to share its bytes directly.
     ///
     /// Available with the `bytes` feature.
     ///
@@ -633,23 +683,13 @@ impl FastqField<Bytes> {
     ///
     /// let field = {
     ///     let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
-    ///     FastqField::<Bytes>::from_record(reader.read_owned()?.unwrap())
+    ///     FastqField::<Bytes>::from_record(reader.record_vec()?.unwrap())
     /// };
     /// assert_eq!(field.sequence().as_ref(), b"AC");
     /// # Ok::<(), biorill_fastx::Error>(())
     /// ```
     pub fn from_record<T: StringBytes>(record: FastqRecord<T>) -> Self {
-        let (buf, ranges) = record.into_parts();
-        // StringBytes preserves the record bytes when taking ownership. Bytes
-        // slices share that buffer, so the record's field constraints still hold.
-        let buf = Bytes::from(buf.into_bytes());
-        Self {
-            id: buf.slice(ranges.id),
-            description: ranges.description.map(|range| buf.slice(range)),
-            sequence: buf.slice(ranges.sequence),
-            separator: buf.slice(ranges.separator),
-            quality: buf.slice(ranges.quality),
-        }
+        record.into_record_bytes().slice_field()
     }
 }
 
@@ -663,7 +703,7 @@ impl<T: StringBytes> From<FastqRecord<T>> for FastqField<Bytes> {
     /// use bytes::Bytes;
     ///
     /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
-    /// let field: FastqField<Bytes> = reader.read_owned()?.unwrap().into();
+    /// let field: FastqField<Bytes> = reader.record_vec()?.unwrap().into();
     /// assert_eq!(field.sequence().as_ref(), b"AC");
     /// # Ok::<(), biorill_fastx::Error>(())
     /// ```
@@ -674,9 +714,29 @@ impl<T: StringBytes> From<FastqRecord<T>> for FastqField<Bytes> {
 
 #[cfg(feature = "bytes")]
 impl FastqField<BytesMut> {
-    /// Converts the fields to owned mutable byte buffers, consuming `field`.
-    /// Reuses storage where possible and copies otherwise.
-    /// See [`StringBytes::into_bytes`] for the costs of each storage type.
+    /// Consumes a record and splits its storage into mutable fields.
+    /// Does not copy field bytes or revalidate them. Splitting may allocate.
+    /// See [`FastqRecord::split_field`].
+    ///
+    /// Available with the `bytes` feature.
+    ///
+    /// ```
+    /// use biorill_fastx::{FastqField, FastqReader};
+    /// use bytes::BytesMut;
+    ///
+    /// let mut reader = FastqReader::new(b"@r note\nAC\n+r\n12\n".as_slice());
+    /// let field = FastqField::<BytesMut>::from_record(reader.record_bytes()?.unwrap());
+    /// drop(reader);
+    /// assert_eq!(field.id().as_ref(), b"r");
+    /// assert_eq!(field.sequence().as_ref(), b"AC");
+    /// # Ok::<(), biorill_fastx::Error>(())
+    /// ```
+    pub fn from_record(record: FastqRecord<BytesMut>) -> Self {
+        record.split_field()
+    }
+
+    /// Converts each field to [`Bytes`], consuming `self` without copying field
+    /// bytes or revalidating them.
     ///
     /// Available with the `bytes` feature.
     ///
@@ -685,17 +745,33 @@ impl FastqField<BytesMut> {
     /// use bytes::BytesMut;
     ///
     /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
-    /// let record = reader.read_view()?.unwrap();
-    /// let field = FastqField::<BytesMut>::from_field(record.field());
+    /// let field: FastqField<BytesMut> = reader.record_bytes()?.unwrap().into();
+    /// let field = field.freeze();
     /// assert_eq!(field.sequence().as_ref(), b"AC");
     /// # Ok::<(), biorill_fastx::Error>(())
     /// ```
-    pub fn from_field<T: StringBytes>(field: FastqField<T>) -> Self {
-        // Bytes takes ownership of the vector; converting that unique Bytes
-        // into BytesMut transfers the allocation without copying its data.
-        // SAFETY: StringBytes::into_bytes and both bytes conversions preserve
-        // each component's validated byte sequence.
-        unsafe { field.map_fields(|value| BytesMut::from(Bytes::from(value.into_bytes()))) }
+    pub fn freeze(self) -> FastqField<Bytes> {
+        // SAFETY: BytesMut::freeze preserves each field's validated bytes.
+        unsafe { self.map_fields(BytesMut::freeze) }
+    }
+}
+
+#[cfg(feature = "bytes")]
+impl From<FastqRecord<BytesMut>> for FastqField<BytesMut> {
+    /// Consumes a record and splits its storage into mutable fields.
+    /// Does not copy field bytes. Splitting may allocate.
+    /// See [`Self::from_record`].
+    fn from(record: FastqRecord<BytesMut>) -> Self {
+        Self::from_record(record)
+    }
+}
+
+#[cfg(feature = "bytes")]
+impl From<FastqField<BytesMut>> for FastqField<Bytes> {
+    /// Converts each field to `Bytes` without copying its bytes.
+    /// Equivalent to [`FastqField::freeze`].
+    fn from(field: FastqField<BytesMut>) -> Self {
+        field.freeze()
     }
 }
 
@@ -949,22 +1025,43 @@ mod tests {
     use crate::FastqParts;
 
     #[test]
-    fn boxed_from_field_reuses_exact_capacity_vectors() {
+    fn into_field_boxed_reuses_exact_capacity_vectors() {
         let field = vectors(0);
         let pointers = field_pointers(&field);
-        let boxed = FastqField::<Box<[u8]>>::from_field(field);
+        let boxed = field.into_field_boxed();
         assert_eq!(field_pointers(&boxed), pointers);
         assert_eq!(boxed.byte_view().into_parts(), parts());
     }
 
     #[cfg(feature = "bytes")]
     #[test]
-    fn bytes_mut_from_field_reuses_vectors_with_or_without_spare_capacity() {
+    fn into_field_bytes_reuses_vectors_with_or_without_spare_capacity() {
+        for spare in [0, 32] {
+            let field = vectors(spare);
+            let pointers = field_pointers(&field);
+            let shared = field.into_field_bytes();
+            assert_eq!(field_pointers(&shared), pointers);
+            assert_eq!(
+                shared.byte_view().into_parts(),
+                FastqParts::new(
+                    b"read1".as_slice(),
+                    Some(b"note".as_slice()),
+                    b"A\xff",
+                    b"read1",
+                    b"12"
+                )
+            );
+        }
+    }
+
+    #[cfg(feature = "bytes")]
+    #[test]
+    fn into_field_bytes_mut_reuses_vectors_with_or_without_spare_capacity() {
         for spare in [0, 32] {
             let field = vectors(spare);
             let pointers = field_pointers(&field);
             let capacity = field.sequence().capacity();
-            let mutable = FastqField::<BytesMut>::from_field(field);
+            let mutable = field.into_field_bytes_mut();
             assert_eq!(field_pointers(&mutable), pointers);
             assert_eq!(mutable.sequence().capacity(), capacity);
             assert_eq!(mutable.byte_view().into_parts(), parts());
@@ -973,10 +1070,33 @@ mod tests {
 
     #[cfg(feature = "bytes")]
     #[test]
+    fn freeze_reuses_split_field_storage() {
+        let input = b"@read1 note\r\nA\xff\r\n+read1\r\n12";
+        let mut reader = crate::FastqReader::new(input.as_slice());
+        let record = reader.record_bytes().unwrap().unwrap();
+        let field: FastqField<BytesMut> = record.into();
+        let pointers = field_pointers(&field);
+        let frozen: FastqField<Bytes> = field.into();
+        drop(reader);
+        assert_eq!(field_pointers(&frozen), pointers);
+        assert_eq!(
+            frozen.byte_view().into_parts(),
+            FastqParts::new(
+                b"read1".as_slice(),
+                Some(b"note".as_slice()),
+                b"A\xff",
+                b"read1",
+                b"12"
+            )
+        );
+    }
+
+    #[cfg(feature = "bytes")]
+    #[test]
     fn from_record_reuses_the_owned_buffer_for_all_fields() {
         let input = b"@read1 description\r\nA\xff\r\n+read1\r\n12";
         let record = crate::FastqReader::new(input.as_slice())
-            .read_owned()
+            .record_vec()
             .unwrap()
             .unwrap();
         let pointer = record.byte_view().into_parts().0.as_ptr();
@@ -1009,7 +1129,7 @@ mod tests {
     fn from_record_copies_borrowed_storage_and_outlives_the_reader() {
         let field = {
             let mut reader = crate::FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
-            let record = reader.read_view().unwrap().unwrap();
+            let record = reader.record_view().unwrap().unwrap();
             let pointer = record.sequence().as_ptr();
             let field = FastqField::<Bytes>::from_record(record);
             assert_ne!(field.sequence().as_ptr(), pointer);
@@ -1025,7 +1145,7 @@ mod tests {
     #[test]
     fn from_record_preserves_empty_fields() {
         let record = crate::FastqReader::new(b"@\n\n+\n\n".as_slice())
-            .read_owned()
+            .record_vec()
             .unwrap()
             .unwrap();
         let field = FastqField::<Bytes>::from_record(record);
@@ -1164,12 +1284,12 @@ mod tests {
     }
 
     #[test]
-    fn from_field_copies_borrowed_storage_and_preserves_optional_descriptions() {
+    fn into_field_vec_copies_borrowed_storage_and_preserves_optional_descriptions() {
         for description in [None, Some(b"".as_slice()), Some(b"\xff".as_slice())] {
             let field = {
                 let mut source = vectors(0);
                 source.set_description(description.map(Vec::from)).unwrap();
-                let field = FastqField::<Vec<u8>>::from_field(source.as_deref());
+                let field = source.as_deref().into_field_vec();
                 assert_eq!(field.as_deref(), source.as_deref());
                 assert_ne!(field.id().as_ptr(), source.id().as_ptr());
                 field
@@ -1185,11 +1305,11 @@ mod tests {
     }
 
     #[test]
-    fn try_from_field_retains_the_rejected_buffer() {
+    fn try_into_field_string_retains_the_rejected_buffer() {
         let field = vectors(32);
         let pointer = field.sequence().as_ptr();
         let capacity = field.sequence().capacity();
-        let error = FastqField::<String>::try_from_field(field).unwrap_err();
+        let error = field.try_into_field_string().unwrap_err();
         let FastqFieldError::FromUtf8Error { field, source } = error else {
             panic!("expected an owned UTF-8 error");
         };
@@ -1201,9 +1321,9 @@ mod tests {
     }
 
     #[test]
-    fn try_from_field_retains_a_borrowed_slice_on_utf8_error() {
+    fn try_into_field_string_retains_a_borrowed_slice_on_utf8_error() {
         let field = vectors(0);
-        let error = FastqField::<String>::try_from_field(field.byte_view()).unwrap_err();
+        let error = field.byte_view().try_into_field_string().unwrap_err();
         let details = error.source().unwrap().downcast_ref::<Utf8Error>().unwrap();
         assert_eq!(details.valid_up_to(), 1);
         assert_eq!(details.error_len(), Some(1));
@@ -1220,7 +1340,7 @@ mod tests {
     }
 
     #[test]
-    fn try_into_string_field_retains_shared_nested_storage_on_utf8_error() {
+    fn try_into_field_string_retains_shared_nested_storage_on_utf8_error() {
         let wrap = |bytes: &[u8]| Rc::new(Arc::new(bytes.to_vec()));
         let original = wrap(&[255]);
         let field = FastqField::try_from(FastqParts::new(
@@ -1231,7 +1351,7 @@ mod tests {
             wrap(b"12"),
         ))
         .unwrap();
-        let error = field.try_into_string_field().unwrap_err();
+        let error = field.try_into_field_string().unwrap_err();
         let FastqFieldError::FromUtf8Error {
             field: name,
             source,
@@ -1285,7 +1405,7 @@ mod tests {
     }
 
     #[test]
-    fn try_from_field_copies_nonstatic_slices_and_outlives_the_source() {
+    fn try_into_field_string_copies_nonstatic_slices_and_outlives_the_source() {
         for description in [None, Some(""), Some("说明")] {
             for (sequence, quality) in [("AC", "12"), ("", ""), ("é", "12")] {
                 let expected = FastqParts {
@@ -1298,7 +1418,7 @@ mod tests {
                 let owned = {
                     let source = FastqField::try_from(expected.clone()).unwrap();
                     let slices = source.byte_view();
-                    let owned = FastqField::<String>::try_from_field(slices).unwrap();
+                    let owned = slices.try_into_field_string().unwrap();
                     assert_eq!(owned.byte_view(), source.byte_view());
                     for (copied, original) in [
                         (owned.id(), source.id()),
@@ -1321,7 +1441,7 @@ mod tests {
     }
 
     #[test]
-    fn try_into_string_field_reuses_uniquely_owned_nested_buffers() {
+    fn try_into_field_string_reuses_uniquely_owned_nested_buffers() {
         let wrap = |text: &str| Rc::new(Arc::new(text.as_bytes().to_vec()));
         let field = FastqField::try_from(FastqParts::new(
             wrap("read1"),
@@ -1332,7 +1452,7 @@ mod tests {
         ))
         .unwrap();
         let original = field_pointers(&field);
-        let strings = field.try_into_string_field().unwrap();
+        let strings = field.try_into_field_string().unwrap();
         assert_eq!(
             strings.as_deref().into_parts(),
             FastqParts::new("read1", Some("note"), "AC", "read1", "12")
@@ -1361,8 +1481,9 @@ mod tests {
                 "quality" => input.quality = invalid,
                 _ => unreachable!(),
             }
-            let field =
-                FastqField::<Vec<u8>>::from_field(FastqField::try_from(input.clone()).unwrap());
+            let field = FastqField::try_from(input.clone())
+                .unwrap()
+                .into_field_vec();
             let error = field.try_str_view().unwrap_err();
             let FastqFieldError::Utf8Error {
                 field: field_name,
@@ -1403,9 +1524,10 @@ mod tests {
                 "quality" => input.quality = invalid,
                 _ => unreachable!(),
             }
-            let field =
-                FastqField::<Vec<u8>>::from_field(FastqField::try_from(input.clone()).unwrap());
-            let result = field.try_into_string_field();
+            let field = FastqField::try_from(input.clone())
+                .unwrap()
+                .into_field_vec();
+            let result = field.try_into_field_string();
             let error = result.unwrap_err();
             let FastqFieldError::FromUtf8Error { field, source } = &error else {
                 panic!("expected an owned UTF-8 error");
@@ -1699,7 +1821,7 @@ mod tests {
             let field = FastqField::try_from(input).unwrap();
             assert_eq!(field.to_string(), expected);
             assert_eq!(format!("{field:#}"), expected);
-            let owned = field.try_into_string_field().unwrap();
+            let owned = field.try_into_field_string().unwrap();
             assert_eq!(owned.to_string(), expected);
             assert_eq!(format!("{owned:#}"), expected);
         }
@@ -1736,7 +1858,7 @@ mod tests {
             quality: "12",
         })
         .unwrap();
-        let owned = FastqField::<String>::try_from_field(field.clone()).unwrap();
+        let owned = field.clone().try_into_field_string().unwrap();
         for value in [&field as &dyn fmt::Display, &owned] {
             let expected = value.to_string();
             for remaining in 0..=expected.len() {
@@ -2000,7 +2122,7 @@ mod tests {
     }
 
     #[test]
-    fn into_byte_field_reuses_uniquely_owned_nested_buffers() {
+    fn into_field_vec_reuses_uniquely_owned_nested_buffers() {
         let wrap = |bytes: &[u8]| Rc::new(Arc::new(bytes.to_vec()));
         let field = FastqField::try_from(FastqParts::new(
             wrap(b"read1"),
@@ -2011,7 +2133,7 @@ mod tests {
         ))
         .unwrap();
         let pointers = field_pointers(&field);
-        let owned = field.into_byte_field();
+        let owned = field.into_field_vec();
         assert_eq!(field_pointers(&owned), pointers);
         assert_eq!(
             owned.byte_view().into_parts(),
