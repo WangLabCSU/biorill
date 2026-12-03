@@ -354,10 +354,7 @@ impl<T: StringBytes> FastqRecord<T> {
         if let Some(line_bytes) = self.lf_terminated_bytes() {
             return writer.write_all(line_bytes);
         }
-        for segment in self.lf_segments() {
-            writer.write_all(segment)?;
-        }
-        writer.write_all(b"\n")
+        self.field().write(writer)
     }
 
     /// Appends the record to `buf` in the same FASTQ format as [`Self::write`].
@@ -369,36 +366,26 @@ impl<T: StringBytes> FastqRecord<T> {
     /// Panics if `buf` cannot accept the record. A prefix may already have been appended.
     #[cfg(feature = "bytes")]
     pub fn encode_into_buf<B: BufMut + ?Sized>(&self, buf: &mut B) {
-        // An unterminated quality line can grow by one LF. With a bounded
-        // destination, preserve the field writer's partial output on overflow.
-        if buf.remaining_mut() <= self.buf.as_bytes().len() {
-            self.field().encode_into_buf(buf);
-            return;
-        }
         if let Some(line_bytes) = self.lf_terminated_bytes() {
-            buf.put_slice(line_bytes);
-            return;
+            // On a short fixed slice, putting the whole record would panic before
+            // copying anything. Fall through so the field encoder can still write
+            // a prefix, e.g. b"@r\n" into three bytes before b"AC" no longer fits.
+            if buf.remaining_mut() >= line_bytes.len() {
+                buf.put_slice(line_bytes);
+                return;
+            }
         }
-        let [header, sequence, separator, quality] = self.lf_segments();
-        buf.put_slice(header);
-        buf.put_slice(sequence);
-        buf.put_slice(separator);
-        buf.put_slice(quality);
-        buf.put_u8(b'\n');
+        self.field().encode_into_buf(buf);
     }
 
     /// Appends the record to `buf` in the same FASTQ format as [`Self::write`].
     /// Copies the field contents and grows the vector if needed.
+    #[inline(always)]
     pub fn encode_into_vec(&self, buf: &mut Vec<u8>) {
         if let Some(line_bytes) = self.lf_terminated_bytes() {
             buf.extend_from_slice(line_bytes);
         } else {
-            let segments = self.lf_segments();
-            buf.reserve(1 + segments.iter().map(|s| s.len()).sum::<usize>());
-            for segment in segments {
-                buf.extend_from_slice(segment);
-            }
-            buf.push(b'\n');
+            self.field().encode_into_vec(buf);
         }
     }
 
@@ -413,23 +400,6 @@ impl<T: StringBytes> FastqRecord<T> {
             && ranges.quality.start - ranges.separator.end == 1
             && bytes.len() - ranges.quality.end == 1)
             .then_some(bytes)
-    }
-
-    fn lf_segments(&self) -> [&[u8]; 4] {
-        let bytes = self.buf.as_bytes();
-        let ranges = &self.ranges;
-        // Each field after the header follows an LF. Include that LF and the
-        // separator's '+' with the next field, leaving each original ending out.
-        // SAFETY: the validated ranges exclude framing, so the LF immediately
-        // precedes sequence and quality; LF and '+' precede separator contents.
-        unsafe {
-            [
-                bytes.get_unchecked(..ranges.header.end),
-                bytes.get_unchecked(ranges.sequence.start - 1..ranges.sequence.end),
-                bytes.get_unchecked(ranges.separator.start - 2..ranges.separator.end),
-                bytes.get_unchecked(ranges.quality.start - 1..ranges.quality.end),
-            ]
-        }
     }
 
     /// Borrows the fields as byte slices.
@@ -1344,6 +1314,18 @@ mod tests {
         let mut bytes = BytesMut::from(b"prefix".as_slice());
         record.encode_into_buf(&mut bytes);
         assert_eq!(bytes.as_ref(), b"prefix@read1\tnote\nAC\n+read1\n12\n");
+    }
+
+    #[cfg(feature = "bytes")]
+    #[test]
+    fn encode_into_buf_keeps_the_header_when_a_fixed_buffer_ends_after_it() {
+        let record = read_record(b"@r\nAC\n+\n12\n");
+        let mut bytes = [0; 3];
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            record.encode_into_buf(&mut bytes.as_mut_slice());
+        }));
+        assert!(result.is_err());
+        assert_eq!(&bytes, b"@r\n");
     }
 
     #[test]

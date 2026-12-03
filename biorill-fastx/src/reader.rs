@@ -80,6 +80,7 @@ impl<R: Read> FastqReader<R> {
     /// Returns input errors, including interruptions, or a parse error for an
     /// invalid or incomplete record. A parse error leaves the input available
     /// for retry without skipping the record.
+    #[inline(always)]
     pub fn slice_record(&mut self) -> Result<Option<FastqRecord<&[u8]>>, Error> {
         self.read_with(|reader, consumed| reader.take_view(..consumed, None))
     }
@@ -89,6 +90,7 @@ impl<R: Read> FastqReader<R> {
     ///
     /// # Errors
     /// Returns the same input and parse errors as [`Self::slice_record`].
+    #[inline(always)]
     pub fn vec_record(&mut self) -> Result<Option<FastqRecord<Vec<u8>>>, Error> {
         self.read_with(|reader, consumed| reader.take_view(..consumed, None).to_vec())
     }
@@ -114,6 +116,7 @@ impl<R: Read> FastqReader<R> {
     /// # Ok::<(), biorill_fastx::Error>(())
     /// ```
     #[cfg(feature = "bytes")]
+    #[inline(always)]
     pub fn bytes_mut_record(&mut self) -> Result<Option<FastqRecord<BytesMut>>, Error> {
         self.read_with(|reader, consumed| reader.take_bytes(..consumed, None))
     }

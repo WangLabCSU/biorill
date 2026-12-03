@@ -480,6 +480,9 @@ impl<T: StringBytes> FastqField<T> {
     /// If a line's contents end in a carriage return, [`crate::FastqReader`]
     /// reads that byte and the following LF as a single line ending.
     ///
+    /// When writing many records to a file, reuse one [`io::BufWriter`] and
+    /// flush it after the last record.
+    ///
     /// # Errors
     /// Returns the writer's error if the fields cannot be written in full.
     /// A prefix may already have been written.
@@ -507,28 +510,28 @@ impl<T: StringBytes> FastqField<T> {
     /// Appends the record to `buf` in the same FASTQ format as [`Self::write`].
     /// Copies the field contents and grows the vector if needed.
     pub fn encode_into_vec(&self, buf: &mut Vec<u8>) {
-        let (header, description): (&[u8], &[u8]) = match self.header.as_slice_header().into_parts()
-        {
-            HeaderParts::Full(header) => (header, &[]),
-            HeaderParts::Split { id, description } => (id, description),
-        };
+        let (maybe_id, maybe_desc): (&[u8], &[u8]) =
+            match self.header.as_slice_header().into_parts() {
+                HeaderParts::Full(header) => (header, &[]),
+                HeaderParts::Split { id, description } => (id, description),
+            };
         let sequence = self.sequence.as_bytes();
         let separator = self.separator.as_bytes();
         let quality = self.quality.as_bytes();
         // '@', '+', and the four line endings take six bytes.
         let record_len = 6
-            + header.len()
-            + usize::from(!description.is_empty())
-            + description.len()
+            + maybe_id.len()
+            + if maybe_desc.is_empty() { 0 } else { 1 }
+            + maybe_desc.len()
             + sequence.len()
             + separator.len()
             + quality.len();
         buf.reserve(record_len);
         buf.push(b'@');
-        buf.extend_from_slice(header);
-        if !description.is_empty() {
+        buf.extend_from_slice(maybe_id);
+        if !maybe_desc.is_empty() {
             buf.push(b' ');
-            buf.extend_from_slice(description);
+            buf.extend_from_slice(maybe_desc);
         }
         buf.push(b'\n');
         buf.extend_from_slice(sequence);
@@ -1718,7 +1721,7 @@ mod tests {
                     self.interrupted = true;
                     return Err(io::ErrorKind::Interrupted.into());
                 }
-                let count = bytes.len().min(2);
+                let count = bytes.len().min(1);
                 self.output.extend_from_slice(&bytes[..count]);
                 Ok(count)
             }
