@@ -433,7 +433,7 @@ impl<T: StringBytes> FastqRecord<T> {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn header_parts(&self) -> HeaderParts<&[u8]> {
         // SAFETY: the range selects the full header contents within this record.
         HeaderParts::Full(unsafe {
