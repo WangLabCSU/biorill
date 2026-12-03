@@ -351,8 +351,8 @@ impl<T: StringBytes> FastqRecord<T> {
     /// Returns the writer's error if the record cannot be written in full.
     /// A prefix of the record may already have been written.
     pub fn write<W: Write + ?Sized>(&self, writer: &mut W) -> io::Result<()> {
-        if let Some(line_bytes) = self.lf_terminated_bytes() {
-            return writer.write_all(line_bytes);
+        if let Some(record) = self.lf_terminated_bytes() {
+            return writer.write_all(record);
         }
         self.field().write(writer)
     }
@@ -366,12 +366,12 @@ impl<T: StringBytes> FastqRecord<T> {
     /// Panics if `buf` cannot accept the record. A prefix may already have been appended.
     #[cfg(feature = "bytes")]
     pub fn encode_into_buf<B: BufMut + ?Sized>(&self, buf: &mut B) {
-        if let Some(line_bytes) = self.lf_terminated_bytes() {
+        if let Some(record) = self.lf_terminated_bytes() {
             // On a short fixed slice, putting the whole record would panic before
             // copying anything. Fall through so the field encoder can still write
             // a prefix, e.g. b"@r\n" into three bytes before b"AC" no longer fits.
-            if buf.remaining_mut() >= line_bytes.len() {
-                buf.put_slice(line_bytes);
+            if buf.remaining_mut() >= record.len() {
+                buf.put_slice(record);
                 return;
             }
         }
@@ -382,8 +382,8 @@ impl<T: StringBytes> FastqRecord<T> {
     /// Copies the field contents and grows the vector if needed.
     #[inline(always)]
     pub fn encode_into_vec(&self, buf: &mut Vec<u8>) {
-        if let Some(line_bytes) = self.lf_terminated_bytes() {
-            buf.extend_from_slice(line_bytes);
+        if let Some(record) = self.lf_terminated_bytes() {
+            buf.extend_from_slice(record);
         } else {
             self.field().encode_into_vec(buf);
         }
