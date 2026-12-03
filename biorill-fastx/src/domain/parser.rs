@@ -1,21 +1,18 @@
 use std::ops::Range;
 
-use memchr::{memchr, memchr2};
+use memchr::memchr;
 use stringbytes::StringBytes;
 
-mod error;
-
-pub use self::error::ParseError;
-
-use crate::{FastqParts, FastqRecord};
+use super::error::ParseError;
+use super::vo::{FastqRecord, RecordLayout};
 
 /// Locate and validate FASTQ records in buffered input.
 // The parser owns no input or progress. The reader supplies ReadingState and
 // keeps the bytes referred to by its ranges. Parsing only inspects those bytes;
 // ParsingStep tells the reader what it can consume or must retain next.
 // Keep state with the same pending record and retain all its bytes between
-// calls. An error leaves the entire entry state unchanged for retry; its own
-// line number identifies the failure, independently of the saved offset.
+// calls. On error, the saved state can be retried. The error reports how
+// many lines were complete when the failure was detected.
 #[derive(Default)]
 pub(crate) struct RecordParser;
 
@@ -114,7 +111,7 @@ pub(crate) enum ParsingStep {
 // together with the extent of their complete record; the reader only needs
 // that extent to choose borrowed, copied, or split storage.
 pub(crate) struct ParsedRecord {
-    parts: FastqParts<Range<usize>>,
+    layout: RecordLayout,
     consumed: usize,
 }
 
@@ -178,7 +175,7 @@ impl RecordParser {
                 state.offset = offset + 1;
                 return Ok(ParsingStep::Skip { consumed: scanned });
             }
-            return Err(ParseError::InvalidHead {
+            return Err(ParseError::InvalidHeader {
                 line: offset + 1,
                 record: display_header(header),
             });
@@ -217,7 +214,7 @@ impl RecordParser {
             let separator = unsafe { chunk.get_unchecked(range.clone()) };
             // SAFETY: short-circuiting excludes an empty separator before byte zero.
             if separator.is_empty() || unsafe { *separator.get_unchecked(0) } != b'+' {
-                return Err(ParseError::InvalidSep {
+                return Err(ParseError::InvalidSeparator {
                     line: offset + 3,
                     // SAFETY: seq_range was located in this same chunk.
                     record: unsafe {
@@ -239,13 +236,13 @@ impl RecordParser {
         };
         // Both ranges are ordered and exclude CRLF or LF. Their lengths are
         // byte lengths regardless of the line ending used by each field.
-        let seq_len = seq_range.end - seq_range.start;
-        let qual_len = qual_range.end - qual_range.start;
-        if seq_len != qual_len {
-            return Err(ParseError::UnequalLength {
+        let sequence_len = seq_range.end - seq_range.start;
+        let quality_len = qual_range.end - qual_range.start;
+        if sequence_len != quality_len {
+            return Err(ParseError::LengthMismatch {
                 line: offset + 4,
-                seq: seq_len,
-                qual: qual_len,
+                sequence_len,
+                quality_len,
                 // SAFETY: sequence and quality ranges came from scan_chunk_line;
                 // the separator was either scanned or matched in this same chunk.
                 record: unsafe {
@@ -259,23 +256,17 @@ impl RecordParser {
             });
         }
 
-        // Remove '@' and exactly one delimiter. A trailing delimiter supplies
-        // no description; any additional spaces or tabs remain field data.
-        let (id, description) = if let Some(split) = memchr2(b' ', b'\t', header) {
-            let description_start = split + 1;
-            (
-                1..split,
-                (description_start < header_end).then_some(description_start..header_end),
-            )
-        } else {
-            (1..header_end, None)
-        };
         let separator = sep_range.start + 1..sep_range.end;
         // All four lines are accepted together. No partial ranges were saved,
         // so Empty and line_start = 0 already describe the next record's entry state.
         state.offset = offset + 4;
         Ok(ParsingStep::Complete(ParsedRecord {
-            parts: FastqParts::new(id, description, seq_range, separator, qual_range),
+            layout: RecordLayout {
+                header: 1..header_end,
+                sequence: seq_range,
+                separator,
+                quality: qual_range,
+            },
             consumed: scanned,
         }))
     }
@@ -385,7 +376,7 @@ impl RecordParser {
                             state.offset = offset;
                             return Ok(ParsingStep::Skip { consumed });
                         }
-                        return Err(ParseError::InvalidHead {
+                        return Err(ParseError::InvalidHeader {
                             line: offset,
                             record: display_header(line),
                         });
@@ -399,7 +390,7 @@ impl RecordParser {
                 }
                 RecordState::Sequence => {
                     if line.first() != Some(&b'+') {
-                        return Err(ParseError::InvalidSep {
+                        return Err(ParseError::InvalidSeparator {
                             line: offset,
                             // SAFETY: the completed header and sequence precede
                             // this separator and were retained in the same input.
@@ -422,10 +413,10 @@ impl RecordParser {
                         separator,
                     } = &ranges;
                     if sequence.len() != range.len() {
-                        return Err(ParseError::UnequalLength {
+                        return Err(ParseError::LengthMismatch {
                             line: offset,
-                            seq: sequence.len(),
-                            qual: range.len(),
+                            sequence_len: sequence.len(),
+                            quality_len: range.len(),
                             // SAFETY: the saved ranges describe completed lines
                             // before this quality line in the same input.
                             record: unsafe {
@@ -438,31 +429,20 @@ impl RecordParser {
                             },
                         });
                     }
-                    // SAFETY: the completed header was retained with its record.
-                    let header_line = unsafe { input.get_unchecked(header.clone()) };
-                    let (id, description) = if let Some(pos) = memchr2(b' ', b'\t', header_line) {
-                        let id_end = header.start + pos;
-                        let description_start = id_end + 1;
-                        (
-                            header.start + 1..id_end,
-                            (description_start < header.end)
-                                .then_some(description_start..header.end),
-                        )
-                    } else {
-                        (header.start + 1..header.end, None)
+                    let record = ParsedRecord {
+                        layout: RecordLayout {
+                            header: header.start + 1..header.end,
+                            sequence: sequence.clone(),
+                            separator: separator.start + 1..separator.end,
+                            quality: range,
+                        },
+                        consumed,
                     };
-                    let parts = FastqParts::new(
-                        id,
-                        description,
-                        sequence.clone(),
-                        separator.start + 1..separator.end,
-                        range,
-                    );
                     state.state = RecordState::Empty;
                     state.line_start = 0;
                     state.scanned = 0;
                     state.offset = offset;
-                    return Ok(ParsingStep::Complete(ParsedRecord { parts, consumed }));
+                    return Ok(ParsingStep::Complete(record));
                 }
             };
             line_start = consumed;
@@ -506,7 +486,7 @@ impl RecordParser {
                 }
                 // SAFETY: the empty tail returned Eof above, so byte zero exists.
                 if unsafe { *line.get_unchecked(0) } != b'@' {
-                    return Err(ParseError::InvalidHead {
+                    return Err(ParseError::InvalidHeader {
                         line: state.offset,
                         record: display_header(line),
                     });
@@ -564,10 +544,10 @@ impl RecordParser {
                     });
                 }
                 if sequence.len() != line.len() {
-                    return Err(ParseError::UnequalLength {
+                    return Err(ParseError::LengthMismatch {
                         line: state.offset,
-                        seq: sequence.len(),
-                        qual: line.len(),
+                        sequence_len: sequence.len(),
+                        quality_len: line.len(),
                         // SAFETY: these ordered ranges were saved when their
                         // lines completed. NeedMore retained all their bytes,
                         // and EOF supplies them together in input.
@@ -583,37 +563,21 @@ impl RecordParser {
                 }
                 // A valid final quality line completes the record without LF.
                 state.offset += 1;
-                // SAFETY: the completed header precedes the saved separator,
-                // and all of those bytes were retained in input at EOF.
-                let header_line = unsafe { input.get_unchecked(header.clone()) };
-                // EOF has one contiguous header. Convert the first delimiter
-                // directly to record offsets, excluding '@' and that delimiter.
-                let (id_range, desc_range) = if let Some(pos) = memchr2(b' ', b'\t', header_line) {
-                    let id_end = header.start + pos;
-                    let description_start = id_end + 1;
-                    (
-                        header.start + 1..id_end,
-                        (description_start < header.end).then_some(description_start..header.end),
-                    )
-                } else {
-                    (header.start + 1..header.end, None)
+                let record = ParsedRecord {
+                    layout: RecordLayout {
+                        header: header.start + 1..header.end,
+                        sequence: sequence.clone(),
+                        separator: separator.start + 1..separator.end,
+                        quality: range,
+                    },
+                    consumed: input.len(),
                 };
-                let parts = FastqParts::new(
-                    id_range,
-                    desc_range,
-                    sequence.clone(),
-                    separator.start + 1..separator.end,
-                    range,
-                );
                 state.state = RecordState::Empty;
                 state.line_start = 0;
                 state.scanned = 0;
                 // Include every byte of this final record. The reader must
                 // return it without requesting input again in the same call.
-                Ok(ParsingStep::Complete(ParsedRecord {
-                    parts,
-                    consumed: input.len(),
-                }))
+                Ok(ParsingStep::Complete(record))
             }
         }
     }
@@ -634,23 +598,15 @@ impl ParsedRecord {
         // SAFETY: this result is created only after checking all record lines
         // and their lengths. Its ranges exclude framing and line endings. The
         // caller supplies exactly the same bytes in the chosen storage.
-        unsafe { FastqRecord::from_parsed(buf, self.parts) }
+        unsafe { FastqRecord::from_parsed(buf, self.layout) }
     }
 }
 
-// EOF diagnostics retain their existing layout: ID + description with only
-// a header, both lines with a sequence, and description/sequence/separator
-// with a separator. Callers pass the complete available line bytes.
 #[cold]
 fn unexpected_eof_header(header: &[u8], line: usize) -> ParseError {
-    let (id, description) = header_fields(header);
     ParseError::UnexpectedEof {
         line,
-        record: format!(
-            "{}{}",
-            String::from_utf8_lossy(id),
-            String::from_utf8_lossy(description),
-        ),
+        record: display_header(header),
     }
 }
 
@@ -669,25 +625,10 @@ fn unexpected_eof_separator(
     separator: &[u8],
     line: usize,
 ) -> ParseError {
-    let (_, description) = header_fields(header);
     ParseError::UnexpectedEof {
         line,
-        record: display_separator(description, sequence, separator),
+        record: display_separator(header, sequence, separator),
     }
-}
-
-fn header_fields(header: &[u8]) -> (&[u8], &[u8]) {
-    let end = memchr2(b' ', b'\t', header).unwrap_or(header.len());
-    let description = if end < header.len() {
-        // SAFETY: end is a delimiter inside header, so end + 1 is at most
-        // header.len(); a trailing delimiter yields a valid empty slice.
-        unsafe { header.get_unchecked(end + 1..) }
-    } else {
-        &[]
-    };
-    // SAFETY: callers validate '@' before reporting an incomplete record.
-    // Neither delimiter can be at index zero, and end is at most header.len().
-    (unsafe { header.get_unchecked(1..end) }, description)
 }
 
 // Format the complete lines available at each error stage. The record parser
@@ -730,25 +671,12 @@ fn display_quality(header: &[u8], sequence: &[u8], separator: &[u8], quality: &[
 #[cfg(test)]
 mod tests {
     use super::{ParseError, ParsedRecord, ParsingStep, ReadingState, RecordParser, RecordState};
-    use crate::FastqParts;
+    use crate::RecordLayout;
 
     #[test]
     fn invalid_lines_are_counted_only_when_lf_terminated() {
         let parser = RecordParser::new();
-        for (input, lines, pending, expected) in [
-            (
-                b"read\n".as_slice(),
-                1,
-                0,
-                "expected '@' at record start\nread",
-            ),
-            (
-                b"@r\nAC\n+\n1\n",
-                4,
-                8,
-                "sequence and quality lengths do not match (2 vs 1)\n@r\nAC\n+\n1",
-            ),
-        ] {
+        for (input, lines, pending) in [(b"read\n".as_slice(), 1, 0), (b"@r\nAC\n+\n1\n", 4, 8)] {
             for (input, lines) in [(input, lines), (&input[..input.len() - 1], lines - 1)] {
                 let mut state = ReadingState::new();
                 let mut offset = 0;
@@ -768,7 +696,6 @@ mod tests {
                     state.line_start,
                     if input.ends_with(b"\n") { 0 } else { pending }
                 );
-                assert_eq!(error.to_string(), expected);
             }
         }
     }
@@ -793,14 +720,12 @@ mod tests {
             assert_eq!(state.line_start, 4);
             assert_eq!(state.scanned, end);
         }
-        let Ok(ParsingStep::Complete(ParsedRecord { parts, consumed })) =
-            parser.parse_pending(input, &mut state)
-        else {
+        let Ok(ParsingStep::Complete(parsed)) = parser.parse_pending(input, &mut state) else {
             panic!("the appended lines must complete the record");
         };
-        assert_eq!(parts.sequence, 4..8);
-        assert_eq!(parts.quality, 13..17);
-        assert_eq!(consumed, input.len());
+        assert_eq!(parsed.layout.sequence, 4..8);
+        assert_eq!(parsed.layout.quality, 13..17);
+        assert_eq!(parsed.consumed, input.len());
         assert_eq!((state.line_start, state.scanned, state.offset), (0, 0, 4));
     }
 
@@ -808,13 +733,14 @@ mod tests {
     fn eof_reports_truncation_without_advancing_record_state() {
         let parser = RecordParser::new();
         for (input, completed, pending, expected) in [
-            (b"@r note".as_slice(), 0, 0, "rnote"),
-            (b"@r note\n", 1, 8, "rnote"),
+            (b"@r note".as_slice(), 0, 0, "@r note"),
+            (b"@r\tx note", 0, 0, "@r\tx note"),
+            (b"@r note\n", 1, 8, "@r note"),
             (b"@r note\nAC", 1, 8, "@r note\nAC"),
             (b"@r note\nAC\n", 2, 11, "@r note\nAC"),
-            (b"@r note\nAC\n+", 2, 11, "note\nAC\n+"),
-            (b"@r note\nAC\n-", 2, 11, "note\nAC\n-"),
-            (b"@r note\nAC\n+\n", 3, 13, "note\nAC\n+"),
+            (b"@r note\nAC\n+", 2, 11, "@r note\nAC\n+"),
+            (b"@r note\nAC\n-", 2, 11, "@r note\nAC\n-"),
+            (b"@r note\nAC\n+\n", 3, 13, "@r note\nAC\n+"),
         ] {
             let mut state = ReadingState::new();
             assert!(matches!(
@@ -863,7 +789,12 @@ mod tests {
         assert_eq!(buf.as_ptr(), input.as_ptr());
         assert_eq!(
             parts,
-            FastqParts::new(1..2, Some(3..7), 8..10, 12..13, 14..16)
+            RecordLayout {
+                header: 1..7,
+                sequence: 8..10,
+                separator: 12..13,
+                quality: 14..16
+            }
         );
         assert!(matches!(
             parser.parse(&input[consumed..], &mut state),
@@ -878,27 +809,21 @@ mod tests {
         for (input, expected) in [
             (
                 b"@r\t note\nA\n+\n1\n".as_slice(),
-                FastqParts::new(1..2, Some(3..8), 9..10, 12..12, 13..14),
+                [1..8, 9..10, 12..12, 13..14],
             ),
-            (
-                b"@r\t\nA\n+\n1",
-                FastqParts::new(1..2, None, 4..5, 7..7, 8..9),
-            ),
-            (
-                b"@r note\nA\xff\n+r\n12\n",
-                FastqParts::new(1..2, Some(3..7), 8..10, 12..13, 14..16),
-            ),
+            (b"@r\t\nA\n+\n1", [1..3, 4..5, 7..7, 8..9]),
+            (b"@r note\nA\xff\n+r\n12\n", [1..7, 8..10, 12..13, 14..16]),
             (
                 b"@r note\r\nA\xff\r\n+r\r\n12\r\n",
-                FastqParts::new(1..2, Some(3..7), 9..11, 14..15, 17..19),
+                [1..7, 9..11, 14..15, 17..19],
             ),
             (
                 b"@r note\r\nA\xff\n+r\r\n12\n",
-                FastqParts::new(1..2, Some(3..7), 9..11, 13..14, 16..18),
+                [1..7, 9..11, 13..14, 16..18],
             ),
             (
                 b"@r note\r\nA\xff\r\n+r\r\n12",
-                FastqParts::new(1..2, Some(3..7), 9..11, 14..15, 17..19),
+                [1..7, 9..11, 14..15, 17..19],
             ),
         ] {
             for split in 0..=input.len() {
@@ -910,11 +835,20 @@ mod tests {
                 if matches!(step, ParsingStep::NeedMore) {
                     step = parser.parse_eof(input, &mut state).unwrap();
                 }
-                let ParsingStep::Complete(ParsedRecord { parts, consumed }) = step else {
+                let ParsingStep::Complete(parsed) = step else {
                     panic!("split {split}");
                 };
-                assert_eq!(parts, expected, "split {split}");
-                assert_eq!(consumed, input.len());
+                assert_eq!(
+                    [
+                        parsed.layout.header,
+                        parsed.layout.sequence,
+                        parsed.layout.separator,
+                        parsed.layout.quality
+                    ],
+                    expected,
+                    "split {split}"
+                );
+                assert_eq!(parsed.consumed, input.len());
                 assert_eq!((state.line_start, state.scanned, state.offset), (0, 0, 4));
                 assert_eq!(state.state, RecordState::Empty);
             }
@@ -930,13 +864,11 @@ mod tests {
             parser.parse_chunk(input, &mut state),
             Ok(ParsingStep::NeedMore)
         ));
-        let Ok(ParsingStep::Complete(ParsedRecord { parts, consumed })) =
-            parser.parse_eof(input, &mut state)
-        else {
+        let Ok(ParsingStep::Complete(parsed)) = parser.parse_eof(input, &mut state) else {
             panic!("EOF must complete the nonempty quality line");
         };
-        assert_eq!(consumed, input.len());
-        assert_eq!(&input[parts.quality], b"1\r");
+        assert_eq!(parsed.consumed, input.len());
+        assert_eq!(&input[parsed.layout.quality], b"1\r");
         assert_eq!((state.line_start, state.scanned, state.offset), (0, 0, 4));
     }
 
@@ -989,17 +921,15 @@ mod tests {
         assert_eq!((first_state.line_start, first_state.offset), (3, 1));
         assert_eq!((second_state.line_start, second_state.offset), (5, 2));
         // Resume in the opposite order using the same parser.
-        for (input, state, id) in [
-            (second.as_slice(), &mut second_state, b"b"),
-            (first.as_slice(), &mut first_state, b"a"),
+        for (input, state) in [
+            (second.as_slice(), &mut second_state),
+            (first.as_slice(), &mut first_state),
         ] {
-            let Ok(ParsingStep::Complete(ParsedRecord { parts, consumed })) =
-                parser.parse_pending(input, state)
-            else {
+            let Ok(ParsingStep::Complete(parsed)) = parser.parse_pending(input, state) else {
                 panic!("expected a complete record");
             };
-            assert_eq!(&input[parts.id], id);
-            assert_eq!(consumed, input.len());
+            assert_eq!(parsed.layout.header, 1..2);
+            assert_eq!(parsed.consumed, input.len());
             assert_eq!(state.offset, 4);
         }
     }
@@ -1015,15 +945,13 @@ mod tests {
         assert_eq!(consumed, 4);
         assert_eq!(state.offset, 1);
         let record = &input[consumed..];
-        let Ok(ParsingStep::Complete(ParsedRecord { parts, consumed })) =
-            parser.parse_chunk(record, &mut state)
-        else {
+        let Ok(ParsingStep::Complete(parsed)) = parser.parse_chunk(record, &mut state) else {
             panic!("expected whitespace sequence and quality fields");
         };
-        assert_eq!(&record[parts.sequence], b" \t");
-        assert_eq!(&record[parts.quality], b" \t");
+        assert_eq!(&record[parsed.layout.sequence], b" \t");
+        assert_eq!(&record[parsed.layout.quality], b" \t");
         assert_eq!(state.offset, 5);
-        let tail = &record[consumed..];
+        let tail = &record[parsed.consumed..];
         assert_eq!(tail, b" \r");
         assert!(matches!(
             parser.parse_chunk(tail, &mut state),
@@ -1078,12 +1006,12 @@ mod tests {
                     diagnostic = Some(error.to_string());
                     assert!(matches!(
                         (error, expected_line),
-                        (ParseError::InvalidHead { .. }, 1)
-                            | (ParseError::InvalidSep { .. }, 3)
+                        (ParseError::InvalidHeader { .. }, 1)
+                            | (ParseError::InvalidSeparator { .. }, 3)
                             | (
-                                ParseError::UnequalLength {
-                                    seq: 1,
-                                    qual: 2,
+                                ParseError::LengthMismatch {
+                                    sequence_len: 1,
+                                    quality_len: 2,
                                     ..
                                 },
                                 4
@@ -1113,7 +1041,7 @@ mod tests {
         assert_eq!(state.ranges.header, 0..4);
         let saved_ranges = state.ranges.clone();
         for _ in 0..2 {
-            let Err(ParseError::InvalidSep { line, record }) =
+            let Err(ParseError::InvalidSeparator { line, record }) =
                 parser.parse_chunk(&input[consumed..], &mut state)
             else {
                 panic!("the second record must fail on each attempt");

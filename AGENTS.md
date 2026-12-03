@@ -1,3 +1,13 @@
+# Module Design
+
+- Design each module solely from its own domain concepts, responsibilities,
+  and invariants. Every type, method, conversion, storage specialization, and
+  visibility change must have a purpose that can be explained in those terms
+  without referring to a particular caller.
+- Keep caller-specific adaptation in the calling module. For example, the
+  FASTQ reader's buffer layout and borrow lifetimes belong to the reader.
+  They do not justify adding a method to `Header` or exposing its fields.
+
 # Rust Import and Module Declaration Order
 
 Organize the top of each file in this order:

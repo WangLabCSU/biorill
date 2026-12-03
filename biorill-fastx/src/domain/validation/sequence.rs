@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 use bytesetscan::shufti::Shufti;
 
 #[inline]
-pub(in crate::domain) fn check_sequence(sequence: &[u8]) -> Option<usize> {
+pub(super) fn check_sequence(sequence: &[u8]) -> Option<usize> {
     static IUPAC_SHUFTI: LazyLock<Shufti> = LazyLock::new(|| {
         Shufti::with_case(true, b"ACGTURYSWKMBDHVN")
             .expect("IUPAC alphabet fits in Shufti's ASCII groups")

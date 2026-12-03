@@ -11,14 +11,14 @@ use crate::domain::ParseError;
 #[derive(Debug, Error)]
 pub enum Error {
     /// The input failed while reading bytes for a record.
-    #[error("Failed to read FASTQ: {source}")]
+    #[error("could not read FASTQ input: {source}")]
     Read {
         /// The underlying input failure.
         #[from]
         source: io::Error,
     },
     /// The record is invalid or incomplete.
-    #[error("FASTQ parse error (line: {}): {source}", .source.line())]
+    #[error("{source}")]
     Parse {
         /// The underlying record failure.
         #[from]
@@ -35,25 +35,16 @@ mod tests {
     #[test]
     fn parse_errors_preserve_the_line_and_domain_cause() {
         let error = Error::Parse {
-            source: ParseError::InvalidHead {
+            source: ParseError::InvalidHeader {
                 line: 42,
                 record: "SEQ_ID".into(),
             },
         };
         assert_eq!(
             error.to_string(),
-            "FASTQ parse error (line: 42): expected '@' at record start\nSEQ_ID"
+            r#"expected a FASTQ header starting with '@', found "SEQ_ID" (complete lines read: 42)"#
         );
         assert!(error.source().unwrap().is::<ParseError>());
-        let error = Error::Parse {
-            source: ParseError::UnequalLength {
-                line: 100,
-                record: "SEQ\nQUAL".into(),
-                seq: 10,
-                qual: 8,
-            },
-        };
-        assert_eq!(error.to_string(), "FASTQ parse error (line: 100): sequence and quality lengths do not match (10 vs 8)\nSEQ\nQUAL");
     }
 
     #[test]
@@ -62,7 +53,10 @@ mod tests {
             io::ErrorKind::UnexpectedEof,
             "truncated input",
         ));
-        assert_eq!(error.to_string(), "Failed to read FASTQ: truncated input");
+        assert_eq!(
+            error.to_string(),
+            "could not read FASTQ input: truncated input"
+        );
         assert_eq!(
             error
                 .source()

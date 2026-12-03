@@ -6,8 +6,8 @@
 //! `check_quality` on a record or its fields to also check nucleotide and
 //! quality characters.
 //!
-//! Use [`FastqReader::record_view`] to borrow a record, or
-//! [`FastqReader::record_vec`] to copy it into an independent record.
+//! Use [`FastqReader::slice_record`] to borrow a record, or
+//! [`FastqReader::vec_record`] to copy it into an independent record.
 //! Both methods retain the original line endings and header whitespace.
 //! [`FastqRecord`] stores the complete record, including its `@` and `+` markers.
 //! It can also be constructed from [`FastqField`] or [`FastqParts`], copying and
@@ -17,28 +17,32 @@
 //! fields in that value does not modify the source record. [`FastqField`] can
 //! also be constructed from [`FastqParts`]. Both record types support storage
 //! implementing [`stringbytes::StringBytes`].
-//! [`FastqReader::field_view`] borrows fields directly; [`FastqReader::field_vec`]
+//! [`FastqReader::slice_field`] borrows fields directly; [`FastqReader::vec_field`]
 //! copies them into independent byte vectors.
 //!
 //! [`FastqRecord::write`] and [`FastqField::write`] write FASTQ with LF endings
-//! and one space before a description. Separator values exclude the leading
+//! and preserve full header bytes. A nonempty separate description follows one space.
+//! Separator values exclude the leading
 //! `+`; an empty value produces a bare `+` line. Use `encode_into_vec` to append
 //! FASTQ to a vector. The optional `bytes` feature adds `encode_into_buf`.
 //!
 //! ```
 //! use biorill_fastx::FastqReader;
 //!
-//! let input = b"@read1\tUMI:AC\r\nAC\r\n+\r\nII\r\n";
+//! let input = b"@read1 UMI:AC\r\nAC\r\n+\r\nII\r\n";
 //! let mut reader = FastqReader::new(input.as_slice());
-//! let record = reader.record_vec()?.unwrap();
-//! assert_eq!(record.id(), b"read1");
+//! let record = reader.vec_record()?.unwrap();
+//! let header = record.header();
+//! let (id, description) = header.components();
+//! assert_eq!(id, b"read1");
+//! assert_eq!(description, b"UMI:AC".as_slice());
 //! assert_eq!(record.sequence(), b"AC");
 //! assert_eq!(record.separator(), b"");
 //! let mut encoded = Vec::new();
 //! record.encode_into_vec(&mut encoded);
 //! assert_eq!(encoded, b"@read1 UMI:AC\nAC\n+\nII\n");
 //! assert_eq!(record.into_parts().0, input);
-//! assert!(reader.record_vec()?.is_none());
+//! assert!(reader.vec_record()?.is_none());
 //! # Ok::<(), biorill_fastx::Error>(())
 //! ```
 #![deny(unnameable_types, unreachable_pub)]
@@ -56,8 +60,9 @@ mod error;
 mod reader;
 
 pub use self::domain::{
-    FastqField, FastqFieldError, FastqPairError, FastqParts, FastqRecord, FastqRecordError,
-    LengthMismatch, ParseError,
+    FastqError, FastqField, FastqParts, FastqRecord, FieldFromUtf8Error, FieldUtf8Error, Header,
+    HeaderBytesView, HeaderError, HeaderParts, HeaderStrView, LengthMismatch, ParseError,
+    RecordLayout,
 };
 pub use self::error::Error;
 pub use self::reader::FastqReader;

@@ -1,10 +1,12 @@
-mod pair;
+mod error;
 pub(crate) mod parser;
 mod validation;
 mod vo;
 
-pub use self::pair::FastqPairError;
-pub use self::parser::ParseError;
+pub use self::error::{
+    FastqError, FieldFromUtf8Error, FieldUtf8Error, HeaderError, LengthMismatch, ParseError,
+};
 pub use self::vo::{
-    FastqField, FastqFieldError, FastqParts, FastqRecord, FastqRecordError, LengthMismatch,
+    FastqField, FastqParts, FastqRecord, Header, HeaderBytesView, HeaderParts, HeaderStrView,
+    RecordLayout,
 };

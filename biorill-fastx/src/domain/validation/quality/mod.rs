@@ -25,7 +25,7 @@ mod x86_64;
     // can disappear while leaving an unused target clone.
     attrs(allow(dead_code))
 )]
-pub(in crate::domain) fn check_quality(quality: &[u8]) -> Option<usize> {
+pub(super) fn check_quality(quality: &[u8]) -> Option<usize> {
     match_target! {
         "x86_64+avx512bw" | "x86+avx512bw" => {
             // SAFETY: this version enables AVX-512BW, which implies AVX-512F.
@@ -131,7 +131,8 @@ fn check_quality_fallback(quality: &[u8]) -> Option<usize> {
 mod tests {
     #[test]
     fn every_byte_is_classified_across_block_boundaries_and_alignments() {
-        let checks: [(&str, fn(&[u8]) -> Option<usize>); 3] = [
+        type Check = fn(&[u8]) -> Option<usize>;
+        let checks: [(&str, Check); 3] = [
             ("automatic", super::check_quality),
             ("SWAR", super::check_quality_swar),
             ("scalar", super::check_quality_fallback),
@@ -163,7 +164,7 @@ mod tests {
     fn swar_reports_the_first_error_despite_borrows_and_carries() {
         const LENGTH: usize = 2 * size_of::<usize>() + 1;
         let invalid = [0, b' ', 127, 128, 255];
-        for fill in [b'!', b'~'] {
+        for fill in *b"!~" {
             for first in 0..LENGTH {
                 for second in first + 1..LENGTH {
                     for first_byte in invalid {
