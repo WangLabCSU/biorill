@@ -608,13 +608,13 @@ impl FastqRecord<BytesMut> {
     /// use biorill_fastx::FastqReader;
     ///
     /// let mut reader = FastqReader::new(b"@r note\nAC\n+r\n12\n".as_slice());
-    /// let field = reader.bytes_mut_record()?.unwrap().split_field();
+    /// let field = reader.bytes_mut_record()?.unwrap().split_bytes_mut_field();
     /// drop(reader);
     /// assert_eq!(field.id(), b"r");
     /// assert_eq!(field.sequence().as_ref(), b"AC");
     /// # Ok::<(), biorill_fastx::Error>(())
     /// ```
-    pub fn split_field(self) -> FastqField<BytesMut> {
+    pub fn split_bytes_mut_field(self) -> FastqField<BytesMut> {
         let Self { mut buf, ranges } = self;
 
         // Take fields from the end so the remaining prefix keeps its original
@@ -883,11 +883,11 @@ mod tests {
 
     #[cfg(feature = "bytes")]
     #[test]
-    fn split_field_preserves_the_original_field_addresses() {
+    fn split_bytes_mut_field_preserves_the_original_field_addresses() {
         let input = b"@read1 note\r\nA\xff\r\n+read1\r\n12";
         let record = read_record(input).into_bytes_mut_record();
         let pointer = record.buf.as_ptr();
-        let field = record.split_field();
+        let field = record.split_bytes_mut_field();
         for (bytes, offset) in [
             (field.id(), 1),
             (field.desc(), 7),
@@ -910,9 +910,9 @@ mod tests {
 
     #[cfg(feature = "bytes")]
     #[test]
-    fn split_field_keeps_mutable_regions_disjoint() {
+    fn split_bytes_mut_field_keeps_mutable_regions_disjoint() {
         let record = read_record(DATA).into_bytes_mut_record();
-        let mut parts = record.split_field().into_parts();
+        let mut parts = record.split_bytes_mut_field().into_parts();
         let HeaderParts::Full(header) = &mut parts.header else {
             panic!("expected the complete record header");
         };
@@ -939,7 +939,7 @@ mod tests {
 
     #[cfg(feature = "bytes")]
     #[test]
-    fn split_field_preserves_empty_fields_and_descriptions() {
+    fn split_bytes_mut_field_preserves_empty_fields_and_descriptions() {
         let field = FastqField::try_from(FastqParts::new(
             HeaderParts::from_components(b"".as_slice(), b""),
             b"",
@@ -949,7 +949,7 @@ mod tests {
         .unwrap();
         let record = FastqRecord::from_field(field).into_bytes_mut_record();
         assert_eq!(
-            record.split_field().as_deref().into_parts(),
+            record.split_bytes_mut_field().as_deref().into_parts(),
             FastqParts::new(HeaderParts::Full(b"".as_slice()), b"", b"", b"")
         );
     }

@@ -163,7 +163,7 @@ impl<T: StringBytes> From<FastqRecord<T>> for FastqField<Bytes> {
 impl FastqField<BytesMut> {
     /// Consumes a record and splits its storage into mutable fields.
     /// Does not copy field bytes or revalidate them. Splitting may allocate.
-    /// See [`FastqRecord::split_field`].
+    /// See [`FastqRecord::split_bytes_mut_field`].
     ///
     /// Available with the `bytes` feature.
     ///
@@ -179,7 +179,7 @@ impl FastqField<BytesMut> {
     /// # Ok::<(), biorill_fastx::Error>(())
     /// ```
     pub fn from_record(record: FastqRecord<BytesMut>) -> Self {
-        record.split_field()
+        record.split_bytes_mut_field()
     }
 }
 
