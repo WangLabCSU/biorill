@@ -316,9 +316,6 @@ impl RecordParser {
         // SAFETY: line_end is the LF index in chunk. The check for zero
         // excludes the only LF with no preceding byte.
         if line_end > 0 && unsafe { *chunk.get_unchecked(line_end - 1) } == b'\r' {
-            // Keep the LF path independent of the CR adjustment. Both line
-            // endings are accepted; the hint only guides generated code.
-            std::hint::cold_path();
             line_end -= 1;
         }
         Some(line_start..line_end)
