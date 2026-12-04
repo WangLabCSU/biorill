@@ -1,5 +1,5 @@
-//! Header validation and UTF-8 conversion errors.
-//! For FASTQ reading and validation errors, see [`crate::fastq::error`].
+//! Header validation and UTF-8 conversion errors shared by FASTA and FASTQ.
+//! For format-specific errors, see [`crate::fasta::error`] and [`crate::fastq::error`].
 
 mod header;
 mod utf8;

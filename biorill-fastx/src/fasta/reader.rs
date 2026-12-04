@@ -1,0 +1,217 @@
+use std::io::{BufRead, Read};
+
+#[cfg(feature = "bytes")]
+use bytes::BytesMut;
+use bytesreader::policy::DefaultPolicy;
+use bytesreader::BytesReader;
+use stringbytes::StringBytes;
+
+use super::domain::parser::{FastaParser, ParsingStep};
+use crate::fasta::error::FastaReadError;
+use crate::fasta::{FastaField, FastaRecord};
+
+/// A buffered FASTA reader for single-line and wrapped sequences.
+///
+/// A `>` at the beginning of a line starts a record. Whitespace-only lines before
+/// the first header are skipped. Sequence bytes, including spaces, are retained.
+/// Consecutive headers produce an empty sequence. Both LF and CRLF are accepted,
+/// and the final line can end at EOF. Reading leaves the sequence alphabet unchecked.
+///
+/// ```
+/// use biorill_fastx::fasta::FastaReader;
+///
+/// let mut reader = FastaReader::new(b">r1 sample\r\nAC\r\nGU\n>r2\nMELK".as_slice());
+/// let record = reader.slice_record()?.unwrap();
+/// assert_eq!(record.desc(), b"sample");
+/// for line in record.sequence().lines() {
+///     line.check()?;
+/// }
+/// let protein = reader.vec_field()?.unwrap();
+/// assert_eq!(protein.sequence().as_bytes(), b"MELK");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub struct FastaReader<R: Read> {
+    reader: BytesReader<R, DefaultPolicy>,
+    parser: FastaParser,
+}
+
+impl<R: Read> FastaReader<R> {
+    /// Creates a reader with the default buffer capacity.
+    pub fn new(source: R) -> Self {
+        Self::with_capacity(8 << 10, source)
+    }
+
+    /// Creates a reader with room for at least `capacity` bytes.
+    /// The buffer grows to fit the longest record. Zero defers the first allocation.
+    pub fn with_capacity(capacity: usize, source: R) -> Self {
+        Self {
+            reader: BytesReader::with_capacity(capacity, source),
+            parser: FastaParser::default(),
+        }
+    }
+
+    /// Returns the number of accepted physical lines, including leading blank
+    /// lines and a final line without a terminator. A rejected header is excluded.
+    pub fn offset(&self) -> usize {
+        self.parser.offset()
+    }
+
+    /// Borrows the next complete record, or returns `None` at EOF.
+    /// Buffer growth can allocate and copy while reading a record.
+    ///
+    /// # Errors
+    /// Returns input errors or the first nonblank line if it lacks a `>` marker.
+    /// Reading again after a parse error retries that same line.
+    pub fn slice_record(&mut self) -> Result<Option<FastaRecord<&[u8]>>, FastaReadError> {
+        self.read_with(|reader, len| reader.take_view(..len, None))
+    }
+
+    /// Copies the next complete record into its own vector. Returns `None` at EOF.
+    pub fn vec_record(&mut self) -> Result<Option<FastaRecord<Vec<u8>>>, FastaReadError> {
+        self.read_with(|reader, len| reader.take_view(..len, None).to_vec())
+    }
+
+    /// Takes ownership of the next record without copying its completed bytes.
+    /// Returns `None` at EOF. Reading may allocate or move buffered data.
+    #[cfg(feature = "bytes")]
+    pub fn bytes_mut_record(&mut self) -> Result<Option<FastaRecord<BytesMut>>, FastaReadError> {
+        self.read_with(|reader, len| reader.take_bytes(..len, None))
+    }
+
+    /// Copies the next header and joins its sequence lines into one byte vector.
+    /// Both fields can outlive the reader. Returns `None` at EOF.
+    pub fn vec_field(&mut self) -> Result<Option<FastaField<Vec<u8>>>, FastaReadError> {
+        Ok(self.slice_record()?.as_ref().map(FastaField::from_record))
+    }
+
+    fn read_with<'a, T: StringBytes>(
+        &'a mut self,
+        take: impl FnOnce(&'a mut BytesReader<R, DefaultPolicy>, usize) -> T,
+    ) -> Result<Option<FastaRecord<T>>, FastaReadError> {
+        let mut eof = false;
+        loop {
+            let buf = if eof {
+                self.reader.buffer()
+            } else {
+                self.reader.fill_buf()?
+            };
+            if buf.is_empty() {
+                return Ok(None);
+            }
+            match self.parser.parse(buf, eof)? {
+                ParsingStep::Complete {
+                    len,
+                    sequence_start,
+                } => {
+                    // SAFETY: each caller takes exactly this prefix of the buffer just parsed.
+                    return Ok(Some(unsafe {
+                        FastaRecord::from_parsed(take(&mut self.reader, len), sequence_start)
+                    }));
+                }
+                ParsingStep::Skip(len) => self.reader.consume(len),
+                ParsingStep::NeedMore => eof = self.reader.read_more()? == 0,
+                ParsingStep::Eof => return Ok(None),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{self, Read};
+
+    use super::FastaReader;
+    use crate::fasta::error::FastaReadError;
+
+    #[test]
+    fn short_reads_preserve_wrapping_and_leave_the_next_marker_in_place() {
+        let first = b">a  note\r\nAC\r\n\nG>T\n";
+        let input = [b" \t\n".as_slice(), first, b">b\n>last"].concat();
+        struct ShortReads<'a> {
+            bytes: &'a [u8],
+            limit: usize,
+        }
+        impl Read for ShortReads<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let count = buf.len().min(self.limit);
+                self.bytes.read(&mut buf[..count])
+            }
+        }
+        for limit in 1..=input.len() {
+            let mut reader = FastaReader::with_capacity(
+                0,
+                ShortReads {
+                    bytes: &input,
+                    limit,
+                },
+            );
+            let record = reader.slice_record().unwrap().unwrap();
+            assert_eq!(record.as_bytes(), first);
+            assert_eq!(record.id(), b"a");
+            assert_eq!(record.desc(), b" note");
+            assert!(record.sequence_lines().eq([b"AC".as_slice(), b"", b"G>T"]));
+            assert_eq!(reader.offset(), 5);
+            assert_eq!(reader.vec_record().unwrap().unwrap().into_inner(), b">b\n");
+            assert_eq!(reader.vec_record().unwrap().unwrap().into_inner(), b">last");
+            assert_eq!(reader.offset(), 7);
+            assert!(reader.slice_record().unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn invalid_first_line_can_be_retried_with_the_same_position() {
+        let mut reader = FastaReader::with_capacity(1, b"\r\nno header".as_slice());
+        for _ in 0..2 {
+            let err = reader.slice_record().unwrap_err();
+            assert!(
+                matches!(err, FastaReadError::InvalidHeader { line: 2, text } if text == "no header")
+            );
+            assert_eq!(reader.offset(), 1);
+        }
+    }
+
+    #[test]
+    fn blank_input_has_no_records() {
+        let mut reader = FastaReader::new(b"\n\r\n \t".as_slice());
+        assert!(reader.slice_record().unwrap().is_none());
+        assert_eq!(reader.offset(), 3);
+        assert!(reader.vec_field().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_refill_error_preserves_the_partial_sequence_line() {
+        struct Source(u8);
+        impl Read for Source {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                self.0 += 1;
+                let bytes = match self.0 {
+                    1 => b">r\nAC".as_slice(),
+                    2 => return Err(io::ErrorKind::Interrupted.into()),
+                    3 => b"GT\n",
+                    _ => b"",
+                };
+                buf[..bytes.len()].copy_from_slice(bytes);
+                Ok(bytes.len())
+            }
+        }
+        let mut reader = FastaReader::new(Source(0));
+        assert!(
+            matches!(reader.slice_record(), Err(FastaReadError::Read(e)) if e.kind() == io::ErrorKind::Interrupted)
+        );
+        assert_eq!(reader.offset(), 1);
+        let field = reader.vec_field().unwrap().unwrap();
+        assert_eq!(field.sequence().as_bytes(), b"ACGT");
+        assert_eq!(reader.offset(), 2);
+    }
+
+    #[cfg(feature = "bytes")]
+    #[test]
+    fn frozen_records_outlive_the_reader() {
+        let mut reader = FastaReader::new(b">first\r\nAA\n>second\nTT".as_slice());
+        let first = reader.bytes_mut_record().unwrap().unwrap().freeze();
+        let second = reader.bytes_mut_record().unwrap().unwrap();
+        drop(reader);
+        assert_eq!(first.as_bytes(), b">first\r\nAA\n");
+        assert_eq!(second.as_bytes(), b">second\nTT");
+    }
+}

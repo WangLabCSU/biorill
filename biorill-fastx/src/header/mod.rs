@@ -16,7 +16,7 @@ pub use self::view::{HeaderBytesView, HeaderStrView};
 use self::validation::{check_description, check_header, check_id};
 use crate::error::{FieldFromUtf8Error, FieldUtf8Error, HeaderError};
 
-/// The contents of a FASTQ header after the leading `@`.
+/// The contents of a FASTA or FASTQ header after its leading `>` or `@`.
 ///
 /// The first ASCII space separates the ID from the description. Tabs remain part
 /// of the ID or description. Readers retain the entire header. After

@@ -1,6 +1,6 @@
 use std::ops::Deref;
 
-/// Unchecked header contents, excluding the leading `@` and the line ending.
+/// Unchecked header contents, excluding the FASTA or FASTQ marker and the line ending.
 /// Convert to [`crate::Header`] to validate the contents and access the ID and description.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HeaderParts<T> {

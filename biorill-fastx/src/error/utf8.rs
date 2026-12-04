@@ -3,7 +3,7 @@ use std::fmt;
 use stringbytes::{FromUtf8Error, StringBytes, Utf8Error};
 use thiserror::Error;
 
-/// A FASTQ field could not be borrowed as UTF-8 text.
+/// A record field could not be borrowed as UTF-8 text.
 ///
 /// ```
 /// use biorill_fastx::Header;
@@ -15,7 +15,7 @@ use thiserror::Error;
 /// # Ok::<(), biorill_fastx::error::HeaderError>(())
 /// ```
 #[derive(Debug, Error)]
-#[error("FASTQ {field}: {source}")]
+#[error("{field}: {source}")]
 pub struct FieldUtf8Error {
     /// The name of the field containing invalid UTF-8.
     pub field: &'static str,
@@ -23,7 +23,7 @@ pub struct FieldUtf8Error {
     pub source: Utf8Error,
 }
 
-/// A FASTQ field could not be converted to an owned string.
+/// A record field could not be converted to an owned string.
 ///
 /// ```
 /// use biorill_fastx::Header;

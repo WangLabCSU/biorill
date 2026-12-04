@@ -1,15 +1,15 @@
 //! Bioinformatics file formats and I/O.
 //!
-//! Enable the `fastx` feature for FASTQ records or the `kraken` feature for
+//! Enable the `fastx` feature for FASTA and FASTQ records or the `kraken` feature for
 //! Kraken reports. No features are enabled by default.
 //!
 //! The format crates, `biorill-fastx` and `biorill-kraken`, can also be used
-//! independently. With Rust nightly, enable `fastx` and `nightly` to read FASTQ
+//! independently. With Rust nightly, enable `fastx` and `nightly` to read FASTA and FASTQ
 //! with `Read::read_buf` and use NEON quality checks on supported 32-bit ARMv7 CPUs.
 //! Enable `fastx` with `simdutf8` to use SIMD for UTF-8 validation on supported CPUs.
 
 #[cfg(feature = "fastx")]
-/// FASTQ records, reading, and writing.
+/// FASTA and FASTQ records, reading, and writing.
 ///
 /// ```
 /// use biorill::fastx::fastq::FastqReader;
