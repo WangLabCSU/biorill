@@ -400,12 +400,14 @@ impl<T: StringBytes> FastqRecord<T> {
     fn lf_terminated_bytes(&self) -> Option<&[u8]> {
         let bytes = self.buf.as_bytes();
         let ranges = &self.ranges;
-        // Each gap contains a line ending. The sequence-to-separator gap also
-        // contains '+'. Check the final ending separately because it may be absent.
-        (ranges.sequence.start - ranges.header.end == 1
-            && ranges.separator.start - ranges.sequence.end == 2
-            && ranges.quality.start - ranges.separator.end == 1
-            && bytes.len() - ranges.quality.end == 1)
+        let header_ending = ranges.sequence.start - ranges.header.end;
+        // The separator range starts after '+', so exclude that marker.
+        let sequence_ending = ranges.separator.start - ranges.sequence.end - 1;
+        let separator_ending = ranges.quality.start - ranges.separator.end;
+        let quality_ending = bytes.len() - ranges.quality.end;
+        // LF has width 1 (01), CRLF has width 2 (10), and a missing final
+        // ending has width 0 (00). Only four LFs leave bit 0 set in all four.
+        ((header_ending & sequence_ending & separator_ending & quality_ending) == 1)
             .then_some(bytes)
     }
 
