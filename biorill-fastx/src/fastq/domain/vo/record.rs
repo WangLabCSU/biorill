@@ -455,6 +455,46 @@ impl<T: StringBytes> FastqRecord<T> {
     }
 }
 
+impl<'a, T: StringBytes> From<&'a FastqRecord<T>> for FastqRecord<&'a [u8]> {
+    /// Borrows the complete record as byte storage, without allocating or copying.
+    ///
+    /// ```
+    /// use biorill_fastx::fastq::{FastqReader, FastqRecord};
+    ///
+    /// let mut reader = FastqReader::new(b"@r\r\nAC\r\n+\r\n12\r\n".as_slice());
+    /// let record = reader.vec_record()?.unwrap();
+    /// let view: FastqRecord<&[u8]> = (&record).into();
+    /// assert_eq!(view.into_parts().0, b"@r\r\nAC\r\n+\r\n12\r\n");
+    /// # Ok::<(), biorill_fastx::fastq::error::FastqReadError>(())
+    /// ```
+    fn from(record: &'a FastqRecord<T>) -> Self {
+        record.as_slice_record()
+    }
+}
+
+impl<'a, T: StringBytes> TryFrom<&'a FastqRecord<T>> for FastqRecord<&'a str> {
+    type Error = Utf8Error;
+
+    /// Borrows the complete record as UTF-8 text.
+    /// Checks UTF-8 where needed, without allocating or copying.
+    ///
+    /// # Errors
+    /// Returns [`Utf8Error`] with the byte offset in the complete record.
+    ///
+    /// ```
+    /// use biorill_fastx::fastq::{FastqReader, FastqRecord};
+    ///
+    /// let mut reader = FastqReader::new(b"@r\r\nAC\r\n+\r\n12\r\n".as_slice());
+    /// let record = reader.vec_record()?.unwrap();
+    /// let view: FastqRecord<&str> = (&record).try_into()?;
+    /// assert_eq!(view.into_parts().0, "@r\r\nAC\r\n+\r\n12\r\n");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    fn try_from(record: &'a FastqRecord<T>) -> Result<Self, Self::Error> {
+        record.try_str_record()
+    }
+}
+
 impl FastqRecord<Vec<u8>> {
     /// Copies and encodes the fields into a new FASTQ buffer without checking them.
     /// Writes the field contents verbatim and adds a line ending after each field.
@@ -513,46 +553,6 @@ impl<T: StringBytes> From<FastqField<T>> for FastqRecord<Vec<u8>> {
     /// Uses the same format as [`Self::from_field`].
     fn from(field: FastqField<T>) -> Self {
         Self::from_field(field)
-    }
-}
-
-impl<'a, T: StringBytes> From<&'a FastqRecord<T>> for FastqRecord<&'a [u8]> {
-    /// Borrows the complete record as byte storage, without allocating or copying.
-    ///
-    /// ```
-    /// use biorill_fastx::fastq::{FastqReader, FastqRecord};
-    ///
-    /// let mut reader = FastqReader::new(b"@r\r\nAC\r\n+\r\n12\r\n".as_slice());
-    /// let record = reader.vec_record()?.unwrap();
-    /// let view: FastqRecord<&[u8]> = (&record).into();
-    /// assert_eq!(view.into_parts().0, b"@r\r\nAC\r\n+\r\n12\r\n");
-    /// # Ok::<(), biorill_fastx::fastq::error::FastqReadError>(())
-    /// ```
-    fn from(record: &'a FastqRecord<T>) -> Self {
-        record.as_slice_record()
-    }
-}
-
-impl<'a, T: StringBytes> TryFrom<&'a FastqRecord<T>> for FastqRecord<&'a str> {
-    type Error = Utf8Error;
-
-    /// Borrows the complete record as UTF-8 text.
-    /// Checks UTF-8 where needed, without allocating or copying.
-    ///
-    /// # Errors
-    /// Returns [`Utf8Error`] with the byte offset in the complete record.
-    ///
-    /// ```
-    /// use biorill_fastx::fastq::{FastqReader, FastqRecord};
-    ///
-    /// let mut reader = FastqReader::new(b"@r\r\nAC\r\n+\r\n12\r\n".as_slice());
-    /// let record = reader.vec_record()?.unwrap();
-    /// let view: FastqRecord<&str> = (&record).try_into()?;
-    /// assert_eq!(view.into_parts().0, "@r\r\nAC\r\n+\r\n12\r\n");
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    fn try_from(record: &'a FastqRecord<T>) -> Result<Self, Self::Error> {
-        record.try_str_record()
     }
 }
 
