@@ -1,12 +1,10 @@
 use thiserror::Error;
 
-use super::field_byte_error;
-
 /// A FASTQ header failed validation.
 #[derive(Debug, Error)]
 pub enum HeaderError {
     /// A complete header contains a line feed.
-    #[error("{}", field_byte_error("FASTQ header", *.index, *.byte, "a single line"))]
+    #[error("unexpected newline in FASTQ header at byte offset {index}")]
     InvalidHeader {
         /// Zero-based byte position in the complete header.
         index: usize,
@@ -17,7 +15,7 @@ pub enum HeaderError {
     #[error("FASTQ identifier must fit on one line and contain no ASCII spaces")]
     InvalidId,
     /// A separately supplied description contains a line feed.
-    #[error("{}", field_byte_error("FASTQ description", *.index, *.byte, "a single line"))]
+    #[error("unexpected newline in FASTQ description at byte offset {index}")]
     InvalidDescription {
         /// Zero-based byte position in the description.
         index: usize,

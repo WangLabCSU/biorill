@@ -1,12 +1,14 @@
 //! Errors returned when reading or validating FASTQ records.
 
+use std::ascii::escape_default;
+
 use thiserror::Error;
 
 mod read;
 
 pub use self::read::{FastqReadError, ParseError, ParseErrorKind};
 
-use crate::error::{field_byte_error, HeaderError};
+use crate::error::HeaderError;
 
 /// Sequence and quality have different byte lengths.
 #[derive(Debug, PartialEq, Eq, Error)]
@@ -44,7 +46,11 @@ pub enum FastqError {
     #[error("{0}")]
     InvalidHeader(#[from] HeaderError),
     /// The sequence contains a line feed or fails the optional nucleotide check.
-    #[error("{}", field_byte_error("FASTQ sequence", *.index, *.byte, "an IUPAC nucleotide"))]
+    #[error(
+        "invalid FASTQ sequence at byte offset {index}: expected {expected}, found b'{}'",
+        escape_default(*.byte),
+        expected = if *byte == b'\n' { "a single line" } else { "an IUPAC nucleotide" }
+    )]
     InvalidSequence {
         /// Zero-based byte position in the sequence.
         index: usize,
@@ -52,7 +58,11 @@ pub enum FastqError {
         byte: u8,
     },
     /// The quality contains a line feed or fails the optional Phred+33 check.
-    #[error("{}", field_byte_error("FASTQ quality", *.index, *.byte, "a Phred+33 character ('!' through '~')"))]
+    #[error(
+        "invalid FASTQ quality at byte offset {index}: expected {expected}, found b'{}'",
+        escape_default(*.byte),
+        expected = if *byte == b'\n' { "a single line" } else { "'!' through '~'" }
+    )]
     InvalidQuality {
         /// Zero-based byte position in the quality scores.
         index: usize,
@@ -63,7 +73,7 @@ pub enum FastqError {
     #[error("{0}")]
     LengthMismatch(#[from] LengthMismatch),
     /// The separator content contains a line feed.
-    #[error("{}", field_byte_error("FASTQ separator", *.index, *.byte, "a single line"))]
+    #[error("unexpected newline in FASTQ separator at byte offset {index}")]
     InvalidSeparator {
         /// Zero-based byte position in the content after the leading `+`.
         index: usize,
@@ -84,7 +94,7 @@ mod tests {
         };
         assert_eq!(
             error.to_string(),
-            "unexpected newline in FASTQ sequence at byte offset 2"
+            r"invalid FASTQ sequence at byte offset 2: expected a single line, found b'\n'"
         );
     }
 
@@ -96,7 +106,7 @@ mod tests {
         };
         assert_eq!(
             error.to_string(),
-            "invalid FASTQ quality at byte offset 1: expected a Phred+33 character ('!' through '~'), found 0xFF"
+            r"invalid FASTQ quality at byte offset 1: expected '!' through '~', found b'\xff'"
         );
     }
 }

@@ -807,7 +807,7 @@ mod tests {
         ));
         assert_eq!(
             error.to_string(),
-            "invalid FASTQ sequence at byte offset 2: expected an IUPAC nucleotide, found '?'"
+            "invalid FASTQ sequence at byte offset 2: expected an IUPAC nucleotide, found b'?'"
         );
     }
 
@@ -830,7 +830,7 @@ mod tests {
         ));
         assert_eq!(
             error.to_string(),
-            "invalid FASTQ quality at byte offset 1: expected a Phred+33 character ('!' through '~'), found a space"
+            "invalid FASTQ quality at byte offset 1: expected '!' through '~', found b' '"
         );
     }
 
