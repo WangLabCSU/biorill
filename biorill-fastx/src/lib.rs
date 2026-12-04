@@ -17,6 +17,8 @@
 //! fields in that value does not modify the source record. [`FastqField`] can
 //! also be constructed from [`FastqParts`]. Both record types support storage
 //! implementing [`stringbytes::StringBytes`].
+//! Enable `simdutf8` to use SIMD when validating UTF-8 during text conversions
+//! on supported CPUs.
 //! [`FastqReader::slice_field`] borrows fields directly; [`FastqReader::vec_field`]
 //! copies them into independent byte vectors.
 //!

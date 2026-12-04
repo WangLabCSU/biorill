@@ -31,7 +31,8 @@ pub enum ParseErrorKind {
     /// The input ended before the separator line.
     #[error("input ended before the separator line")]
     MissingSeparator,
-    /// The input ended before the quality line.
+    /// The input ended before the quality line. A nonempty third line without
+    /// a final newline also reports this error, even if it starts with a byte other than `+`.
     #[error("input ended before the quality line")]
     MissingQuality,
 }

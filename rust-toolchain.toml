@@ -1,5 +1,4 @@
 [toolchain]
-# FastqReader returns a borrowed record from its refill loop using nightly's
-# borrow checker. No additional compiler flags are needed.
+# The 32-bit ARM quality checker uses nightly ARM feature detection and NEON intrinsics.
 channel = "nightly"
 profile = "minimal"

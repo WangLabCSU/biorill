@@ -4,7 +4,8 @@
 //! Kraken reports. No features are enabled by default.
 //!
 //! The format crates, `biorill-fastx` and `biorill-kraken`, can also be used
-//! independently. The `fastx` feature currently requires Rust nightly.
+//! independently. On 32-bit ARM, `fastx` requires Rust nightly.
+//! Enable `fastx` with `simdutf8` to use SIMD for UTF-8 validation on supported CPUs.
 
 #[cfg(feature = "fastx")]
 /// FASTQ records, reading, and writing.

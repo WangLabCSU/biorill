@@ -3,10 +3,10 @@ name = "biorill-fastx"
 publish = false
 version = "0.0.1"
 edition = "2021"
-# Requires nightly; see the repository's rust-toolchain.toml.
 
 [features]
 bytes = ["dep:bytes", "stringbytes/bytes"]
+simdutf8 = ["stringbytes/simd"]
 
 [dependencies]
 bytesreader = "0.0.4"

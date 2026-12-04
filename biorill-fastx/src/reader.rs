@@ -66,8 +66,8 @@ impl<R: Read> FastqReader<R> {
     /// Returns the number of completed physical lines, including skipped blank lines.
     /// A final quality line without a newline counts when its record is accepted.
     /// Other tails without a newline are not counted, including on errors.
-    /// After a parse error this count stays at its value before the failed
-    /// attempt. [`crate::error::ParseError::line`] counts complete lines up to the failure.
+    /// After a parse error, the count can include earlier lines of the rejected
+    /// record. Use [`crate::error::ParseError::line`] for the count at the error.
     pub fn offset(&self) -> usize {
         self.state.offset()
     }

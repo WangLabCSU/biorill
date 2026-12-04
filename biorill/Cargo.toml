@@ -11,6 +11,7 @@ readme = "../README.md"
 default = []
 fastx = ["dep:biorill-fastx"]
 kraken = ["dep:biorill-kraken"]
+simdutf8 = ["biorill-fastx?/simdutf8"]
 
 [dependencies]
 biorill-fastx = { version = "0.0.1", path = "../biorill-fastx", optional = true }
