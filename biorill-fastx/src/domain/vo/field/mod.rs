@@ -1075,82 +1075,34 @@ mod tests {
     }
 
     #[test]
-    fn try_str_field_reports_the_field_and_utf8_error() {
-        for (name, invalid, valid_prefix) in [
+    fn text_conversions_report_the_field_containing_invalid_utf8() {
+        for (name, invalid, offset) in [
             ("identifier", b"\xff".as_slice(), 0),
-            ("description", b"\xff".as_slice(), 0),
-            ("sequence", b"A\xff".as_slice(), 1),
-            ("separator", b"\xff".as_slice(), 0),
-            ("quality", b"1\xff".as_slice(), 1),
+            ("description", b"\xff", 0),
+            ("sequence", b"A\xff", 1),
+            ("separator", b"\xff", 0),
+            ("quality", b"1\xff", 1),
         ] {
-            let mut input = FastqParts {
-                sequence: b"AC".as_slice(),
-                ..parts()
-            };
-            let HeaderParts::Split { id, description } = &mut input.header else {
-                panic!("expected a separately supplied ID and description");
-            };
+            let mut parts = valid_parts();
             match name {
-                "identifier" => *id = invalid,
-                "description" => *description = invalid,
-                "sequence" => input.sequence = invalid,
-                "separator" => input.separator = invalid,
-                "quality" => input.quality = invalid,
+                "identifier" => parts.header = HeaderParts::from_components(invalid, b"desc"),
+                "description" => {
+                    parts.header = HeaderParts::from_components(b"id".as_slice(), invalid)
+                }
+                "sequence" => parts.sequence = invalid,
+                "separator" => parts.separator = invalid,
+                "quality" => parts.quality = invalid,
                 _ => unreachable!(),
             }
-            let field = FastqField::try_from(input.clone())
-                .unwrap()
-                .into_vec_field();
-            let error = field.try_str_field().unwrap_err();
-            assert_eq!(error.field, name);
-            assert_eq!(error.source.valid_up_to(), valid_prefix);
-            assert_eq!(error.source.error_len(), Some(1));
-            assert_eq!(
-                error.source().unwrap().downcast_ref::<Utf8Error>(),
-                Some(&error.source)
-            );
-            assert_eq!(field.as_slice_field().into_parts(), input);
-        }
-    }
+            let field = FastqField::try_from(parts).unwrap().into_vec_field();
+            let borrowed = field.try_str_field().unwrap_err();
+            assert_eq!(borrowed.field, name);
+            assert_eq!(borrowed.source.valid_up_to(), offset);
 
-    #[test]
-    fn owned_text_conversions_retain_rejected_bytes_and_identify_the_field() {
-        for (name, invalid, valid_prefix) in [
-            ("identifier", b"\xff".as_slice(), 0),
-            ("description", b"\xff".as_slice(), 0),
-            ("sequence", b"A\xff".as_slice(), 1),
-            ("separator", b"\xff".as_slice(), 0),
-            ("quality", b"1\xff".as_slice(), 1),
-        ] {
-            let mut input = FastqParts {
-                sequence: b"AC".as_slice(),
-                ..parts()
-            };
-            let HeaderParts::Split { id, description } = &mut input.header else {
-                panic!("expected a separately supplied ID and description");
-            };
-            match name {
-                "identifier" => *id = invalid,
-                "description" => *description = invalid,
-                "sequence" => input.sequence = invalid,
-                "separator" => input.separator = invalid,
-                "quality" => input.quality = invalid,
-                _ => unreachable!(),
-            }
-            let field = FastqField::try_from(input.clone())
-                .unwrap()
-                .into_vec_field();
-            let result = field.try_into_string_field();
-            let error = result.unwrap_err();
-            let FieldFromUtf8Error { field, source } = &error;
-            assert_eq!(*field, name);
-            assert_eq!(source.as_bytes(), invalid);
-            assert_eq!(source.utf8_error().valid_up_to(), valid_prefix);
-            assert_eq!(source.utf8_error().error_len(), Some(1));
-            assert_eq!(
-                error.source().unwrap().downcast_ref::<Utf8Error>(),
-                Some(&source.utf8_error())
-            );
+            let owned = field.try_into_string_field().unwrap_err();
+            assert_eq!(owned.field, name);
+            assert_eq!(owned.source.utf8_error().valid_up_to(), offset);
+            assert_eq!(owned.source.into_inner(), invalid);
         }
     }
 

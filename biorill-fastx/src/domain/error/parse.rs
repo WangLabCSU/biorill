@@ -106,21 +106,47 @@ mod tests {
     }
 
     #[test]
-    fn truncation_after_an_empty_sequence_names_the_missing_separator() {
-        let error = ParseError::new(ParseErrorKind::MissingSeparator, 2, "@r\n".into());
-        assert_eq!(
-            error.to_string(),
-            "FASTQ record (lines read: 2): input ended before the separator line\n@r\n"
-        );
-    }
+    fn record_errors_display_the_line_count_reason_and_record_text() {
+        use ParseErrorKind::{InvalidSeparator, MissingQuality, MissingSeparator, MissingSequence};
 
-    #[test]
-    fn invalid_separator_message_preserves_the_empty_separator_line() {
-        let error = ParseError::new(ParseErrorKind::InvalidSeparator, 3, "@r\nAC\n".into());
-        assert_eq!(
-            error.to_string(),
-            "FASTQ record (lines read: 3): expected a separator starting with '+'\n@r\nAC\n"
-        );
+        for (kind, line, record, reason) in [
+            (
+                InvalidSeparator,
+                3,
+                "@r\nAC\n",
+                "expected a separator starting with '+'",
+            ),
+            (
+                MissingSequence,
+                0,
+                "@r",
+                "input ended before the sequence line",
+            ),
+            (
+                MissingSeparator,
+                2,
+                "@r\n",
+                "input ended before the separator line",
+            ),
+            (
+                MissingQuality,
+                3,
+                "@r\nAC\n+",
+                "input ended before the quality line",
+            ),
+            (
+                LengthMismatch::new(2, 1).into(),
+                4,
+                "@r\nAC\n+\n!",
+                "sequence and quality must have the same byte length (sequence: 2, quality: 1)",
+            ),
+        ] {
+            let error = ParseError::new(kind, line, record.into());
+            assert_eq!(
+                error.to_string(),
+                format!("FASTQ record (lines read: {line}): {reason}\n{record}")
+            );
+        }
     }
 
     #[test]

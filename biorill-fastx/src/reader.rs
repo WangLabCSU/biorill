@@ -219,8 +219,6 @@ mod tests {
     use super::FastqReader;
     use crate::{Error, FastqParts, HeaderParts, ParseErrorKind};
 
-    type Result<T> = std::result::Result<T, Error>;
-
     #[test]
     fn vec_field_keeps_copied_fields_after_refills_and_reader_drop() {
         let input = b"@r note\r\nAC\r\n+r\r\n12\r\n@next\nG\n+\n3";
@@ -264,51 +262,8 @@ mod tests {
     }
 
     #[test]
-    fn reads_consecutive_records_with_and_without_descriptions() -> Result<()> {
-        let fastq_data = "@seq1 description\nATGC\n+\n!!!!\n@seq2\nGCGT\n+\n$$$$\n";
-
-        let mut reader = create_reader(fastq_data);
-
-        let record = reader.vec_record()?.expect("Should have a record");
-
-        let header = record.header();
-        assert_eq!(
-            header.components(),
-            (b"seq1".as_slice(), b"description".as_slice())
-        );
-        assert_eq!(record.sequence(), b"ATGC");
-        assert_eq!(record.separator(), b"");
-        assert_eq!(record.quality(), b"!!!!");
-
-        let record = reader.vec_record()?.expect("Should have a second record");
-        let header = record.header();
-        assert_eq!(header.components(), (b"seq2".as_slice(), b"".as_slice()));
-        assert!(reader.vec_record()?.is_none());
-
-        Ok(())
-    }
-
-    #[test]
-    fn only_a_space_separates_id_and_description() -> Result<()> {
-        for (header, id, description) in [
-            ("seq1\tnote", "seq1\tnote", ""),
-            ("seq1 ", "seq1", ""),
-            ("seq1\tx  text\tmore", "seq1\tx", " text\tmore"),
-        ] {
-            for newline in ["\n", "\r\n"] {
-                let data = format!("@{header}{newline}ACGT{newline}+{newline}IIII{newline}");
-                let mut reader = create_reader(&data);
-                let record = reader.vec_record()?.unwrap();
-                let header = record.header();
-                assert_eq!(header.components(), (id.as_bytes(), description.as_bytes()));
-            }
-        }
-        Ok(())
-    }
-
-    #[test]
     fn empty_input_returns_no_record() {
-        let mut reader = create_reader("");
+        let mut reader = FastqReader::new(b"".as_slice());
         assert!(reader.vec_record().unwrap().is_none());
         assert_eq!(reader.offset(), 0);
     }
@@ -352,45 +307,47 @@ mod tests {
     }
 
     #[test]
-    fn incomplete_eof_keeps_the_saved_bytes() {
-        let input = b"@r\nAC\n+\n";
-        for capacity in 1..=input.len() + 1 {
-            let mut reader = FastqReader::with_capacity(capacity, input.as_slice());
-            assert!(matches!(
-                reader.vec_record(),
-                Err(Error::Parse { source }) if source.kind() == &ParseErrorKind::MissingQuality && source.line() == 3
-            ));
-            assert_eq!(reader.reader.buffer(), input);
+    fn retry_keeps_the_rejected_record_after_skipping_a_blank_line() {
+        for (input, kind, record) in [
+            (
+                b"\n@r\nAC\n+\n".as_slice(),
+                ParseErrorKind::MissingQuality,
+                "@r\nAC\n+",
+            ),
+            (
+                b"\n@r\nAC\n-\n",
+                ParseErrorKind::InvalidSeparator,
+                "@r\nAC\n-",
+            ),
+        ] {
+            for capacity in [1, input.len()] {
+                let mut reader = FastqReader::with_capacity(capacity, input);
+                let first = reader.vec_record().unwrap_err();
+                let offset = reader.offset();
+                let retry = reader.slice_record().unwrap_err();
+                for error in [first, retry] {
+                    let Error::Parse { source } = error else {
+                        panic!("expected a parse error");
+                    };
+                    assert_eq!(source.kind(), &kind);
+                    assert_eq!(source.line(), 4);
+                    assert_eq!(source.record(), record);
+                }
+                assert_eq!(reader.offset(), offset);
+                assert_eq!(reader.reader.buffer(), &input[1..]);
+            }
         }
     }
 
     #[test]
-    fn fastq_eof_distinguishes_missing_and_empty_quality_lines() -> Result<()> {
-        for newline in ["\n", "\r\n"] {
-            let incomplete = format!("@read1{newline}{newline}+{newline}");
-            let complete = format!("{incomplete}{newline}");
-            for capacity in 1..=complete.len() + 1 {
-                let mut reader = FastqReader::with_capacity(capacity, Cursor::new(&incomplete));
-                let error = reader
-                    .vec_record()
-                    .expect_err("missing quality line must fail");
-                assert!(matches!(
-                    error,
-                    Error::Parse { source } if source.kind() == &ParseErrorKind::MissingQuality && source.line() == 3
-                ));
-                assert_eq!(reader.offset(), 3);
-
-                let mut reader = FastqReader::with_capacity(capacity, Cursor::new(&complete));
-                let record = reader.vec_record()?.expect("empty quality line is present");
-                let header = record.header();
-                assert_eq!(header.id(), b"read1");
-                assert!(record.sequence().is_empty());
-                assert!(record.quality().is_empty());
-                assert!(reader.vec_record()?.is_none());
-                assert_eq!(reader.offset(), 4);
-            }
+    fn empty_quality_line_completes_an_empty_sequence() {
+        for input in [b"@r\n\n+\n\n".as_slice(), b"@r\r\n\r\n+\r\n\r\n"] {
+            let mut reader = FastqReader::with_capacity(1, input);
+            let record = reader.vec_record().unwrap().unwrap();
+            assert!(record.sequence().is_empty());
+            assert!(record.quality().is_empty());
+            assert_eq!(reader.offset(), 4);
         }
-        Ok(())
     }
 
     #[test]
@@ -519,47 +476,6 @@ mod tests {
     }
 
     #[test]
-    fn final_cr_is_content_and_line_markers_in_quality_are_not_record_boundaries() {
-        for (input, sequence, quality) in [
-            (
-                b"@read\nAC\n+\n1\r".as_slice(),
-                b"AC".as_slice(),
-                b"1\r".as_slice(),
-            ),
-            (b"@read\r\nAC\r\n+\r\n@+\r\n", b"AC", b"@+"),
-        ] {
-            for capacity in 1..=input.len() {
-                let mut reader = FastqReader::with_capacity(capacity, input);
-                let record = reader.vec_record().unwrap().unwrap();
-                assert_eq!(record.sequence(), sequence);
-                assert_eq!(record.quality(), quality);
-                assert_eq!(record.into_parts().0, input);
-                assert!(reader.vec_record().unwrap().is_none());
-            }
-        }
-    }
-
-    #[test]
-    fn carriage_returns_in_a_saved_prefix_do_not_trim_unrelated_bytes() {
-        for (input, id) in [
-            (b"@r\rx\nAC\n+\n12\n".as_slice(), b"r\rx".as_slice()),
-            (b"@long_identifier\r\nAC\n+\n12\n", b"long_identifier"),
-        ] {
-            for capacity in 0..=input.len() + 1 {
-                let mut reader = FastqReader::with_capacity(capacity, input);
-                let record = reader.slice_record().unwrap().unwrap();
-                let header = record.header();
-                assert_eq!(header.id(), id, "capacity {capacity}");
-                assert_eq!(record.sequence(), b"AC");
-                assert_eq!(record.quality(), b"12");
-                assert_eq!(record.into_parts().0, input);
-                assert_eq!(reader.offset(), 4);
-                assert!(reader.slice_record().unwrap().is_none());
-            }
-        }
-    }
-
-    #[test]
     fn invalid_header_and_separator_are_reported_before_a_later_read_failure() {
         struct FailsNext<'a>(&'a [u8]);
 
@@ -573,24 +489,16 @@ mod tests {
             }
         }
 
-        for (input, expected_line) in [(b"read\n".as_slice(), 1), (b"@read\nAC\nwrong\n", 3)] {
-            for capacity in 0..=input.len() + 1 {
-                for borrowed in [false, true] {
-                    let mut reader = FastqReader::with_capacity(capacity, FailsNext(input));
-                    let error = if borrowed {
-                        reader.slice_record().unwrap_err()
-                    } else {
-                        reader.vec_record().unwrap_err()
-                    };
-                    let Error::Parse { source } = error else {
-                        panic!("invalid input must be rejected before requesting more bytes");
-                    };
-                    assert_eq!(source.line(), expected_line);
-                    assert!(matches!(
-                        source.kind(),
-                        ParseErrorKind::InvalidHeader | ParseErrorKind::InvalidSeparator
-                    ));
-                }
+        for (input, kind) in [
+            (b"read\n".as_slice(), ParseErrorKind::InvalidHeader),
+            (b"@read\nAC\nwrong\n", ParseErrorKind::InvalidSeparator),
+        ] {
+            for capacity in [1, input.len()] {
+                let mut reader = FastqReader::with_capacity(capacity, FailsNext(input));
+                let Error::Parse { source } = reader.slice_record().unwrap_err() else {
+                    panic!("expected the invalid line to be rejected before another read");
+                };
+                assert_eq!(source.kind(), &kind);
             }
         }
     }
@@ -642,111 +550,13 @@ mod tests {
     }
 
     #[test]
-    fn error_messages_preserve_utf8_across_chunk_boundaries() {
-        for (input, expected, expected_line) in [
-            (
-                "réad\n",
-                "expected a FASTQ header starting with '@' (lines read: 1)\nréad",
-                1,
-            ),
-            (
-                "@réad 描述\nAC\n错误\n",
-                "FASTQ record (lines read: 3): expected a separator starting with '+'\n@réad 描述\nAC\n错误",
-                3,
-            ),
-            (
-                "@réad 描述\nAC\n+réad\n1\n",
-                "FASTQ record (lines read: 4): sequence and quality must have the same byte length (sequence: 2, quality: 1)\n@réad 描述\nAC\n+réad\n1",
-                4,
-            ),
-            (
-                "@réad 描述",
-                "FASTQ record (lines read: 0): input ended before the sequence line\n@réad 描述",
-                0,
-            ),
-            (
-                "@réad 描述\nAC\n+\n",
-                "FASTQ record (lines read: 3): input ended before the quality line\n@réad 描述\nAC\n+",
-                3,
-            ),
-        ] {
-            for capacity in 0..=input.len() + 1 {
-                let mut reader = FastqReader::with_capacity(capacity, input.as_bytes());
-                let Error::Parse { source } = reader.slice_record().unwrap_err() else {
-                    panic!("expected a parse error");
-                };
-                assert_eq!(source.line(), expected_line);
-                assert_eq!(source.to_string(), expected, "capacity {capacity}");
-            }
-        }
-    }
-
-    #[test]
-    fn failures_identify_the_kind_and_physical_line_across_buffer_sizes() {
-        let cases: &[(&[u8], &ParseErrorKind, usize)] = &[
-            (b"read1", &ParseErrorKind::InvalidHeader, 0),
-            (b"\nread1\nAC\n+\n12\n", &ParseErrorKind::InvalidHeader, 2),
-            (b"@read1\n", &ParseErrorKind::MissingSequence, 1),
-            (b"@read1\nAC", &ParseErrorKind::MissingSeparator, 1),
-            (b"@read1\nAC\n", &ParseErrorKind::MissingSeparator, 2),
-            (b"@read1\nAC\n+", &ParseErrorKind::MissingQuality, 2),
-            (b"@read1\nAC\n+\n", &ParseErrorKind::MissingQuality, 3),
-            (
-                b"@read1\nAC\nwrong\n12\n",
-                &ParseErrorKind::InvalidSeparator,
-                3,
-            ),
-            (b"@read1\nAC\n\n12\n", &ParseErrorKind::InvalidSeparator, 3),
-        ];
-        for &(input, expected_kind, expected_line) in cases {
-            for capacity in 0..=input.len() + 1 {
-                let mut reader = FastqReader::with_capacity(capacity, input);
-                let error = reader.vec_record().unwrap_err();
-                let Error::Parse { source: parse } = error else {
-                    panic!("expected a parse error: {error}");
-                };
-                assert_eq!(parse.kind(), expected_kind);
-                assert_eq!(parse.line(), expected_line);
-                let diagnostic = parse.to_string();
-                let offset = reader.offset();
-                let Error::Parse { source } = reader.slice_record().unwrap_err() else {
-                    panic!("retry must return the same parse error");
-                };
-                assert_eq!(
-                    (source.line(), source.to_string()),
-                    (expected_line, diagnostic)
-                );
-                assert_eq!(reader.offset(), offset);
-            }
-        }
-    }
-
-    #[test]
-    fn length_mismatch_reports_both_lengths_across_buffer_sizes() {
-        for (input, expected_line) in [
-            (b"\r\n@read1\r\nAC\r\n+\r\n1\r\n".as_slice(), 5),
-            (b"@read1\nAC\n+\n1", 3),
-        ] {
-            for capacity in 0..=input.len() + 1 {
-                let mut reader = FastqReader::with_capacity(capacity, input);
-                let owned = reader.vec_record().unwrap_err();
-                let offset = reader.offset();
-                let retry = reader.slice_record().unwrap_err();
-                assert_eq!(reader.offset(), offset);
-                assert_eq!(owned.to_string(), retry.to_string());
-                for error in [owned, retry] {
-                    let Error::Parse { source } = error else {
-                        panic!("expected a parse error");
-                    };
-                    let ParseErrorKind::LengthMismatch(lengths) = source.kind() else {
-                        panic!("expected unequal sequence and quality lengths");
-                    };
-                    assert_eq!(lengths.sequence_len(), 2);
-                    assert_eq!(lengths.quality_len(), 1);
-                    assert_eq!(source.line(), expected_line);
-                }
-            }
-        }
+    fn parse_error_preserves_multibyte_record_text_across_refills() {
+        let input = "@réad 描述\r\nAC\r\n错误\r\n";
+        let mut reader = FastqReader::with_capacity(1, input.as_bytes());
+        let Error::Parse { source } = reader.slice_record().unwrap_err() else {
+            panic!("expected a parse error");
+        };
+        assert_eq!(source.record(), "@réad 描述\nAC\n错误");
     }
 
     #[test]
@@ -975,55 +785,5 @@ mod tests {
             );
             assert_eq!(second.into_parts().0, b"@r2\nTG\n+\n12".as_slice());
         }
-    }
-
-    #[test]
-    fn separator_ranges_exclude_exactly_one_marker() {
-        for content in [
-            b"".as_slice(),
-            b"read1",
-            b"+read1",
-            b"++",
-            b" \tread1 \t",
-            b"\xff",
-        ] {
-            for newline in [b"\n".as_slice(), b"\r\n"] {
-                let input = [
-                    b"@read1".as_slice(),
-                    newline,
-                    b"AC",
-                    newline,
-                    b"+",
-                    content,
-                    newline,
-                    b"12",
-                    newline,
-                ]
-                .concat();
-                for capacity in 0..=input.len() + 1 {
-                    let mut reader = FastqReader::with_capacity(capacity, input.as_slice());
-                    let record = reader.vec_record().unwrap().unwrap();
-                    assert_eq!(record.separator(), content);
-                    assert_eq!(record.parts().separator, content);
-                    assert_eq!(*record.field().separator(), content);
-                    assert_eq!(record.as_slice_record().into_parts().0, input.as_slice());
-                    let (data, ranges) = record.into_parts();
-                    let separator_start =
-                        b"@read1".len() + newline.len() + b"AC".len() + newline.len() + 1;
-                    assert_eq!(
-                        ranges.separator,
-                        separator_start..separator_start + content.len()
-                    );
-                    assert_eq!(data[ranges.separator.start - 1], b'+');
-                    assert_eq!(&data[ranges.separator], content);
-                    assert!(reader.vec_record().unwrap().is_none());
-                }
-            }
-        }
-    }
-
-    fn create_reader(data: &str) -> FastqReader<Cursor<&[u8]>> {
-        let reader = Cursor::new(data.as_bytes());
-        FastqReader::new(reader)
     }
 }

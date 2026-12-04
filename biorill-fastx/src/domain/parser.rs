@@ -669,27 +669,30 @@ mod tests {
     #[test]
     fn invalid_lines_are_counted_only_when_lf_terminated() {
         let parser = RecordParser::new();
-        for (input, lines, pending) in [(b"read\n".as_slice(), 1, 0), (b"@r\nAC\n+\n1\n", 4, 8)] {
-            for (input, lines) in [(input, lines), (&input[..input.len() - 1], lines - 1)] {
-                let mut state = ReadingState::new();
-                let mut offset = 0;
-                let result = parser.parse_chunk(input, &mut state);
-                let result = if matches!(result, Ok(ParsingStep::NeedMore)) {
-                    offset = state.offset;
-                    parser.parse_eof(input, &mut state)
-                } else {
-                    result
-                };
-                let Err(error) = result else {
-                    panic!("invalid line must fail");
-                };
-                assert_eq!(error.line(), lines);
-                assert_eq!(state.offset, offset);
-                assert_eq!(
-                    state.line_start,
-                    if input.ends_with(b"\n") { 0 } else { pending }
-                );
-            }
+        let mismatch = ParseErrorKind::LengthMismatch(LengthMismatch::new(2, 1));
+        for (input, kind, line, offset, line_start) in [
+            (
+                b"read\n".as_slice(),
+                &ParseErrorKind::InvalidHeader,
+                1,
+                0,
+                0,
+            ),
+            (b"read", &ParseErrorKind::InvalidHeader, 0, 0, 0),
+            (b"@r\nAC\n+\n1\n", &mismatch, 4, 0, 0),
+            (b"@r\nAC\n+\n1", &mismatch, 3, 3, 8),
+        ] {
+            let mut state = ReadingState::new();
+            let result = match parser.parse_chunk(input, &mut state) {
+                Ok(ParsingStep::NeedMore) => parser.parse_eof(input, &mut state),
+                result => result,
+            };
+            let Err(error) = result else {
+                panic!("expected a parse error");
+            };
+            assert_eq!(error.kind(), kind);
+            assert_eq!(error.line(), line);
+            assert_eq!((state.offset, state.line_start), (offset, line_start));
         }
     }
 
@@ -724,16 +727,17 @@ mod tests {
 
     #[test]
     fn eof_reports_truncation_without_advancing_record_state() {
+        use ParseErrorKind::{MissingQuality, MissingSeparator, MissingSequence};
+
         let parser = RecordParser::new();
-        for (input, completed, pending, expected) in [
-            (b"@r note".as_slice(), 0, 0, "@r note"),
-            (b"@r\tx note", 0, 0, "@r\tx note"),
-            (b"@r note\n", 1, 8, "@r note"),
-            (b"@r note\nAC", 1, 8, "@r note\nAC"),
-            (b"@r note\nAC\n", 2, 11, "@r note\nAC"),
-            (b"@r note\nAC\n+", 2, 11, "@r note\nAC\n+"),
-            (b"@r note\nAC\n-", 2, 11, "@r note\nAC\n-"),
-            (b"@r note\nAC\n+\n", 3, 13, "@r note\nAC\n+"),
+        for (input, kind, completed, pending, expected) in [
+            (b"@r".as_slice(), MissingSequence, 0, 0, "@r"),
+            (b"@r\n", MissingSequence, 1, 3, "@r"),
+            (b"@r\nAC", MissingSeparator, 1, 3, "@r\nAC"),
+            (b"@r\nAC\n", MissingSeparator, 2, 6, "@r\nAC"),
+            (b"@r\nAC\n+", MissingQuality, 2, 6, "@r\nAC\n+"),
+            (b"@r\nAC\n-", MissingQuality, 2, 6, "@r\nAC\n-"),
+            (b"@r\n\n+\n", MissingQuality, 3, 6, "@r\n\n+"),
         ] {
             let mut state = ReadingState::new();
             assert!(matches!(
@@ -746,12 +750,7 @@ mod tests {
                 let Err(error) = parser.parse_eof(input, &mut state) else {
                     panic!("EOF must report the incomplete record");
                 };
-                assert!(matches!(
-                    error.kind(),
-                    ParseErrorKind::MissingSequence
-                        | ParseErrorKind::MissingSeparator
-                        | ParseErrorKind::MissingQuality
-                ));
+                assert_eq!(error.kind(), &kind);
                 assert_eq!(error.record(), expected);
                 assert_eq!(error.line(), completed);
                 assert_eq!(
@@ -804,6 +803,10 @@ mod tests {
     fn record_ranges_are_independent_of_every_buffer_split() {
         let parser = RecordParser::new();
         for (input, expected) in [
+            (
+                b"@r\rx\nA\n++\xff+\n@\n".as_slice(),
+                [1..4, 5..6, 8..11, 12..13],
+            ),
             (
                 b"@r\t note\nA\n+\n1\n".as_slice(),
                 [1..8, 9..10, 12..12, 13..14],
@@ -881,26 +884,6 @@ mod tests {
     }
 
     #[test]
-    fn eof_does_not_invent_an_empty_quality_line() {
-        let parser = RecordParser::new();
-        let input = b"@r\n\n+\n";
-        let mut state = ReadingState::new();
-        assert!(matches!(
-            parser.parse_chunk(input, &mut state),
-            Ok(ParsingStep::NeedMore)
-        ));
-        for _ in 0..2 {
-            assert!(matches!(
-                parser.parse_eof(input, &mut state),
-                Err(error) if error.kind() == &ParseErrorKind::MissingQuality && error.line() == 3
-            ));
-            assert_eq!(state.state, RecordState::Separator);
-            assert_eq!(state.ranges.sequence, 3..3);
-            assert_eq!((state.line_start, state.scanned, state.offset), (6, 6, 3));
-        }
-    }
-
-    #[test]
     fn one_parser_can_advance_independent_input_states() {
         let parser = RecordParser::new();
         let first = b"@a\nAC\n+\n12\n";
@@ -967,10 +950,26 @@ mod tests {
     #[test]
     fn errors_restore_ranges_for_retry_across_buffer_splits() {
         let parser = RecordParser::new();
-        for (input, expected_line, expected_kind) in [
-            (b"#r\n".as_slice(), 1, ParseErrorKind::InvalidHeader),
-            (b"@r\nAC\n-\n", 3, ParseErrorKind::InvalidSeparator),
-            (b"@r\nA\n+\n12\n", 4, LengthMismatch::new(1, 2).into()),
+        for (input, expected_line, expected_kind, record) in [
+            (b"#r\n".as_slice(), 1, ParseErrorKind::InvalidHeader, "#r"),
+            (
+                b"@r\nAC\n-\n",
+                3,
+                ParseErrorKind::InvalidSeparator,
+                "@r\nAC\n-",
+            ),
+            (
+                b"@r\nAC\n\n",
+                3,
+                ParseErrorKind::InvalidSeparator,
+                "@r\nAC\n",
+            ),
+            (
+                b"@r\r\nA\r\n+\r\n12\r\n",
+                4,
+                LengthMismatch::new(1, 2).into(),
+                "@r\nA\n+\n12",
+            ),
         ] {
             for split in 0..=input.len() {
                 let mut state = ReadingState::new();
@@ -984,7 +983,6 @@ mod tests {
                 let saved_stage = state.state.clone();
                 let saved_ranges = state.ranges.clone();
                 let saved_positions = (state.line_start, state.scanned, state.offset);
-                let mut diagnostic = None;
                 for _ in 0..2 {
                     let result = parser.parse(input, &mut state);
                     let Err(error) = result else {
@@ -997,10 +995,7 @@ mod tests {
                         (state.line_start, state.scanned, state.offset),
                         saved_positions
                     );
-                    if let Some(previous) = &diagnostic {
-                        assert_eq!(&error.to_string(), previous);
-                    }
-                    diagnostic = Some(error.to_string());
+                    assert_eq!(error.record(), record);
                     assert_eq!(error.kind(), &expected_kind);
                 }
             }

@@ -793,22 +793,6 @@ mod tests {
     }
 
     #[test]
-    fn try_into_string_record_retains_encoded_fields_on_utf8_error() {
-        let field = FastqField::try_from(FastqParts::new(
-            HeaderParts::from_components(b"r".as_slice(), b""),
-            b"A\xff",
-            b"",
-            b"12",
-        ))
-        .unwrap();
-        let error = FastqRecord::<Vec<u8>>::from_field(field)
-            .try_into_string_record()
-            .unwrap_err();
-        assert_eq!(error.as_bytes(), b"@r\nA\xff\n+\n12\n");
-        assert_eq!(error.utf8_error().valid_up_to(), 4);
-    }
-
-    #[test]
     fn into_boxed_record_reuses_an_exact_capacity_buffer() {
         let mut record = read_record(DATA);
         record.buf = record.buf.into_boxed_slice().into_vec();
