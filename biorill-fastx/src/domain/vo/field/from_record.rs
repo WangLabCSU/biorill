@@ -20,6 +20,7 @@ impl FastqField<Vec<u8>> {
     /// assert_eq!(field.sequence(), b"AC");
     /// # Ok::<(), biorill_fastx::Error>(())
     /// ```
+    #[inline]
     pub fn from_record<T: StringBytes>(record: FastqRecord<T>) -> Self {
         record.field().into_vec_field()
     }

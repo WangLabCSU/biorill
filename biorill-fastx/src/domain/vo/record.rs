@@ -290,6 +290,7 @@ impl<T: StringBytes> FastqRecord<T> {
     }
 
     /// Returns the sequence.
+    #[inline]
     pub fn sequence(&self) -> &[u8] {
         // SAFETY: Parsing or field encoding supplies an in-bounds range, and StringBytes keeps
         // the validated buffer bytes unchanged.
@@ -301,6 +302,7 @@ impl<T: StringBytes> FastqRecord<T> {
     }
 
     /// Returns the content after the separator line's `+`. A bare `+` line has empty content.
+    #[inline]
     pub fn separator(&self) -> &[u8] {
         // SAFETY: Parsing or field encoding supplies an in-bounds range, and StringBytes keeps
         // the validated buffer bytes unchanged.
@@ -312,6 +314,7 @@ impl<T: StringBytes> FastqRecord<T> {
     }
 
     /// Returns the quality scores, one byte per sequence byte.
+    #[inline]
     pub fn quality(&self) -> &[u8] {
         // SAFETY: Parsing or field encoding supplies an in-bounds range, and StringBytes keeps
         // the validated buffer bytes unchanged.
@@ -329,6 +332,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// # Errors
     /// Returns [`FastqError::InvalidSequence`] with the first invalid byte and
     /// its zero-based position in the sequence.
+    #[inline]
     pub fn check_sequence(&self) -> Result<(), FastqError> {
         check_sequence(self.sequence())
     }
@@ -339,6 +343,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// # Errors
     /// Returns [`FastqError::InvalidQuality`] with the first invalid byte and
     /// its zero-based position in the quality scores.
+    #[inline]
     pub fn check_quality(&self) -> Result<(), FastqError> {
         check_quality(self.quality())
     }
@@ -350,6 +355,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// # Errors
     /// Returns the writer's error if the record cannot be written in full.
     /// A prefix of the record may already have been written.
+    #[inline]
     pub fn write<W: Write + ?Sized>(&self, writer: &mut W) -> io::Result<()> {
         if let Some(record) = self.lf_terminated_bytes() {
             return writer.write_all(record);
@@ -365,6 +371,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// # Panics
     /// Panics if `buf` cannot accept the record. A prefix may already have been appended.
     #[cfg(feature = "bytes")]
+    #[inline]
     pub fn encode_into_buf<B: BufMut + ?Sized>(&self, buf: &mut B) {
         if let Some(record) = self.lf_terminated_bytes() {
             // On a short fixed slice, putting the whole record would panic before

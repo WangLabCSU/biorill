@@ -47,31 +47,37 @@ pub struct FastqField<T> {
 
 impl<T> FastqField<T> {
     /// Borrows the header as it is stored, including the original spacing of a full header.
+    #[inline]
     pub fn header(&self) -> &Header<T> {
         &self.header
     }
 
     /// Borrows the header for editing its ID or description in place.
+    #[inline]
     pub fn header_mut(&mut self) -> &mut Header<T> {
         &mut self.header
     }
 
     /// Replaces the entire header, taking ownership without copying or revalidating it.
+    #[inline]
     pub fn set_header(&mut self, header: Header<T>) {
         self.header = header;
     }
 
     /// Returns the sequence.
+    #[inline]
     pub fn sequence(&self) -> &T {
         &self.sequence
     }
 
     /// Returns the content after the separator line's `+`. A bare `+` line has empty content.
+    #[inline]
     pub fn separator(&self) -> &T {
         &self.separator
     }
 
     /// Returns the quality scores, one byte per sequence byte.
+    #[inline]
     pub fn quality(&self) -> &T {
         &self.quality
     }
@@ -91,6 +97,7 @@ impl<T> FastqField<T> {
     /// assert_eq!(borrowed.id(), b"read1");
     /// # Ok::<(), biorill_fastx::FastqError>(())
     /// ```
+    #[inline]
     pub fn as_ref(&self) -> FastqField<&T> {
         FastqField {
             header: self.header.as_ref(),
@@ -101,6 +108,7 @@ impl<T> FastqField<T> {
     }
 
     /// Returns the fields as editable [`FastqParts`], consuming `self`.
+    #[inline]
     pub fn into_parts(self) -> FastqParts<T> {
         FastqParts {
             header: self.header.into_parts(),
@@ -136,6 +144,7 @@ impl<T: StringBytes> FastqField<T> {
     /// # Safety
     /// No component may contain LF. A separately supplied ID must also be free of spaces.
     /// Sequence and quality must have equal byte lengths.
+    #[inline(always)]
     pub(super) unsafe fn from_parts(parts: FastqParts<T>) -> Self {
         Self {
             // SAFETY: the caller guarantees the header meets the format constraints above.
@@ -148,11 +157,13 @@ impl<T: StringBytes> FastqField<T> {
 
     /// Borrows the ID.
     /// Use [`Self::header_components`] when you need both fields.
+    #[inline]
     pub fn id(&self) -> &[u8] {
         self.header.id()
     }
 
     /// Borrows the description, or an empty slice if the header has none.
+    #[inline]
     pub fn desc(&self) -> &[u8] {
         self.header.desc()
     }
@@ -179,6 +190,7 @@ impl<T: StringBytes> FastqField<T> {
     /// field.check_sequence()?;
     /// # Ok::<(), biorill_fastx::FastqError>(())
     /// ```
+    #[inline]
     pub fn check_sequence(&self) -> Result<(), FastqError> {
         check_sequence(self.sequence.as_bytes())
     }
@@ -204,6 +216,7 @@ impl<T: StringBytes> FastqField<T> {
     /// ));
     /// # Ok::<(), FastqError>(())
     /// ```
+    #[inline]
     pub fn check_quality(&self) -> Result<(), FastqError> {
         check_quality(self.quality.as_bytes())
     }
@@ -221,6 +234,7 @@ impl<T: StringBytes> FastqField<T> {
     /// assert_eq!(*slices.sequence(), b"AC");
     /// # Ok::<(), biorill_fastx::FastqError>(())
     /// ```
+    #[inline]
     pub fn as_deref(&self) -> FastqField<&T::Target>
     where
         T: Deref,
@@ -247,6 +261,7 @@ impl<T: StringBytes> FastqField<T> {
     /// assert_eq!(*view.sequence(), b"AC");
     /// # Ok::<(), biorill_fastx::FastqError>(())
     /// ```
+    #[inline]
     pub fn as_slice_field(&self) -> FastqField<&[u8]> {
         FastqField {
             header: self.header.as_slice_header(),
@@ -269,7 +284,7 @@ impl<T: StringBytes> FastqField<T> {
     /// assert_eq!(bytes.sequence(), b"AC");
     /// # Ok::<(), biorill_fastx::FastqError>(())
     /// ```
-    #[inline(always)]
+    #[inline]
     pub fn into_vec_field(self) -> FastqField<Vec<u8>> {
         // SAFETY: StringBytes::into_bytes preserves each component's bytes.
         unsafe { self.map_fields(Header::into_vec_header, StringBytes::into_bytes) }
@@ -288,6 +303,7 @@ impl<T: StringBytes> FastqField<T> {
     /// assert_eq!(field.sequence().as_ref(), b"AC");
     /// # Ok::<(), biorill_fastx::Error>(())
     /// ```
+    #[inline]
     pub fn into_boxed_field(self) -> FastqField<Box<[u8]>> {
         // SAFETY: StringBytes::into_bytes and Vec::into_boxed_slice preserve
         // each component's bytes while transferring ownership.
@@ -314,6 +330,7 @@ impl<T: StringBytes> FastqField<T> {
     /// assert_eq!(field.sequence().as_ref(), b"AC");
     /// # Ok::<(), biorill_fastx::FastqError>(())
     /// ```
+    #[inline]
     #[cfg(feature = "bytes")]
     pub fn into_bytes_field(self) -> FastqField<Bytes> {
         // SAFETY: StringBytes::into_bytes preserves each component's validated
@@ -340,6 +357,7 @@ impl<T: StringBytes> FastqField<T> {
     /// assert_eq!(field.sequence().as_ref(), b"AC");
     /// # Ok::<(), biorill_fastx::Error>(())
     /// ```
+    #[inline]
     #[cfg(feature = "bytes")]
     pub fn into_bytes_mut_field(self) -> FastqField<BytesMut> {
         // Bytes takes ownership of the vector; converting that unique Bytes
@@ -369,7 +387,7 @@ impl<T: StringBytes> FastqField<T> {
     /// assert_eq!(*text.sequence(), "AC");
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    #[inline(always)]
+    #[inline]
     pub fn try_str_field(&self) -> Result<FastqField<&str>, FieldUtf8Error> {
         fn try_borrow_str<'a, T: StringBytes>(
             field: &'static str,
@@ -407,6 +425,7 @@ impl<T: StringBytes> FastqField<T> {
     /// assert_eq!(text.sequence(), "AC");
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    #[inline]
     pub fn try_into_string_field(self) -> Result<FastqField<String>, FieldFromUtf8Error<T>> {
         let text = |field, value: T| {
             value
@@ -427,6 +446,7 @@ impl<T: StringBytes> FastqField<T> {
     /// # Errors
     /// Returns [`FastqError::InvalidSeparator`] without changing the fields if the
     /// separator content contains LF.
+    #[inline]
     pub fn set_separator(&mut self, separator: T) -> Result<(), FastqError> {
         check_separator(separator.as_bytes())?;
         self.separator = separator;
@@ -439,6 +459,7 @@ impl<T: StringBytes> FastqField<T> {
     /// # Errors
     /// Returns [`FastqError`] without changing the fields if the sequence
     /// contains LF or its byte length differs from the current quality length.
+    #[inline]
     pub fn set_sequence(&mut self, sequence: T) -> Result<(), FastqError> {
         check_sequence_line(sequence.as_bytes())?;
         validate_lengths(sequence.as_bytes(), self.quality.as_bytes())?;
@@ -452,6 +473,7 @@ impl<T: StringBytes> FastqField<T> {
     /// # Errors
     /// Returns [`FastqError`] without changing the fields if the quality
     /// contains LF or its byte length differs from the current sequence length.
+    #[inline]
     pub fn set_quality(&mut self, quality: T) -> Result<(), FastqError> {
         check_quality_line(quality.as_bytes())?;
         validate_lengths(self.sequence.as_bytes(), quality.as_bytes())?;
@@ -465,6 +487,7 @@ impl<T: StringBytes> FastqField<T> {
     /// # Errors
     /// Returns [`FastqError`] without changing either field if a replacement
     /// contains LF or the replacement lengths differ.
+    #[inline]
     pub fn set_sequence_and_quality(&mut self, sequence: T, quality: T) -> Result<(), FastqError> {
         check_sequence_line(sequence.as_bytes())?;
         check_quality_line(quality.as_bytes())?;
@@ -486,6 +509,7 @@ impl<T: StringBytes> FastqField<T> {
     /// # Errors
     /// Returns the writer's error if the fields cannot be written in full.
     /// A prefix may already have been written.
+    #[inline]
     pub fn write<W: Write + ?Sized>(&self, writer: &mut W) -> io::Result<()> {
         writer.write_all(b"@")?;
         match self.header.as_slice_header().into_parts() {
@@ -509,6 +533,7 @@ impl<T: StringBytes> FastqField<T> {
 
     /// Appends the record to `buf` in the same FASTQ format as [`Self::write`].
     /// Copies the field contents and grows the vector if needed.
+    #[inline]
     pub fn encode_into_vec(&self, buf: &mut Vec<u8>) {
         let (maybe_id, maybe_desc): (&[u8], &[u8]) =
             match self.header.as_slice_header().into_parts() {
@@ -549,6 +574,7 @@ impl<T: StringBytes> FastqField<T> {
     ///
     /// # Panics
     /// Panics if `buf` cannot accept the fields. A prefix may already have been appended.
+    #[inline]
     #[cfg(feature = "bytes")]
     pub fn encode_into_buf<B: BufMut + ?Sized>(&self, buf: &mut B) {
         buf.put_slice(b"@");
@@ -608,6 +634,7 @@ impl FastqField<BytesMut> {
     /// assert_eq!(field.sequence().as_ref(), b"AC");
     /// # Ok::<(), biorill_fastx::Error>(())
     /// ```
+    #[inline]
     pub fn freeze(self) -> FastqField<Bytes> {
         // SAFETY: BytesMut::freeze preserves each field's validated bytes.
         unsafe { self.map_fields(Header::freeze, BytesMut::freeze) }

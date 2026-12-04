@@ -13,6 +13,7 @@ impl<'a> Header<&'a [u8]> {
     ///
     /// # Errors
     /// A space or line feed in the new ID leaves the header unchanged.
+    #[inline]
     pub fn set_id(&mut self, id: &'a [u8]) -> Result<(), HeaderError> {
         check_id(id)?;
         let description = match self.0 {
@@ -33,6 +34,7 @@ impl<'a> Header<&'a [u8]> {
     ///
     /// # Errors
     /// A line feed in the new description leaves the header unchanged.
+    #[inline]
     pub fn set_desc(&mut self, description: &'a [u8]) -> Result<(), HeaderError> {
         check_description(description)?;
         let id = match self.0 {
@@ -53,6 +55,7 @@ impl<'a> Header<&'a str> {
     ///
     /// # Errors
     /// A space or line feed in the new ID leaves the header unchanged.
+    #[inline]
     pub fn set_id(&mut self, id: &'a str) -> Result<(), HeaderError> {
         check_id(id.as_bytes())?;
         let description = match self.0 {
@@ -70,6 +73,7 @@ impl<'a> Header<&'a str> {
     ///
     /// # Errors
     /// A line feed in the new description leaves the header unchanged.
+    #[inline]
     pub fn set_desc(&mut self, description: &'a str) -> Result<(), HeaderError> {
         check_description(description.as_bytes())?;
         let id = match self.0 {
