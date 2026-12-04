@@ -2,7 +2,7 @@ use std::fmt;
 
 use thiserror::Error;
 
-use crate::error::LengthMismatch;
+use crate::fastq::error::LengthMismatch;
 
 /// A four-line FASTQ record could not be parsed.
 #[derive(Debug, Error)]
@@ -58,11 +58,11 @@ impl ParseError {
     /// The reader joins the lines with `\n` and replaces invalid UTF-8 with `�`.
     ///
     /// ```
-    /// use biorill_fastx::error::{ParseErrorKind, ReadError};
+    /// use biorill_fastx::fastq::error::{FastqReadError, ParseErrorKind};
     /// use biorill_fastx::fastq::FastqReader;
     ///
     /// let mut reader = FastqReader::new(b"@r\nAC\n-\n".as_slice());
-    /// let Err(ReadError::Parse { source }) = reader.slice_record() else {
+    /// let Err(FastqReadError::Parse { source }) = reader.slice_record() else {
     ///     panic!("expected an invalid separator");
     /// };
     /// assert_eq!(source.kind(), &ParseErrorKind::InvalidSeparator);

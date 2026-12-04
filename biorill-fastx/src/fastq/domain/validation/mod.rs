@@ -2,7 +2,7 @@ use memchr::memchr;
 
 mod quality;
 
-use crate::error::{FastqError, LengthMismatch};
+use crate::fastq::error::{FastqError, LengthMismatch};
 use crate::sequence::iupac_mismatch;
 
 #[inline]

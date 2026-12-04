@@ -1,6 +1,12 @@
-use std::fmt;
+//! Errors returned when reading or validating FASTQ records.
 
 use thiserror::Error;
+
+mod read;
+
+pub use self::read::{FastqReadError, ParseError, ParseErrorKind};
+
+use crate::error::{field_byte_error, HeaderError};
 
 /// Sequence and quality have different byte lengths.
 #[derive(Debug, PartialEq, Eq, Error)]
@@ -38,7 +44,7 @@ pub enum FastqError {
     #[error("{0}")]
     InvalidHeader(#[from] HeaderError),
     /// The sequence contains a line feed or fails the optional nucleotide check.
-    #[error("{}", field_byte_error("sequence", *.index, *.byte, "an IUPAC nucleotide"))]
+    #[error("{}", field_byte_error("FASTQ sequence", *.index, *.byte, "an IUPAC nucleotide"))]
     InvalidSequence {
         /// Zero-based byte position in the sequence.
         index: usize,
@@ -46,7 +52,7 @@ pub enum FastqError {
         byte: u8,
     },
     /// The quality contains a line feed or fails the optional Phred+33 check.
-    #[error("{}", field_byte_error("quality", *.index, *.byte, "a Phred+33 character ('!' through '~')"))]
+    #[error("{}", field_byte_error("FASTQ quality", *.index, *.byte, "a Phred+33 character ('!' through '~')"))]
     InvalidQuality {
         /// Zero-based byte position in the quality scores.
         index: usize,
@@ -57,64 +63,13 @@ pub enum FastqError {
     #[error("{0}")]
     LengthMismatch(#[from] LengthMismatch),
     /// The separator content contains a line feed.
-    #[error("{}", field_byte_error("separator", *.index, *.byte, "a single line"))]
+    #[error("{}", field_byte_error("FASTQ separator", *.index, *.byte, "a single line"))]
     InvalidSeparator {
         /// Zero-based byte position in the content after the leading `+`.
         index: usize,
         /// The rejected byte.
         byte: u8,
     },
-}
-
-/// A FASTQ header failed validation.
-#[derive(Debug, Error)]
-pub enum HeaderError {
-    /// A complete header contains a line feed.
-    #[error("{}", field_byte_error("header", *.index, *.byte, "a single line"))]
-    InvalidHeader {
-        /// Zero-based byte position in the complete header.
-        index: usize,
-        /// The rejected byte.
-        byte: u8,
-    },
-    /// A separately supplied ID contains an ASCII space or line feed.
-    #[error("FASTQ identifier must fit on one line and contain no ASCII spaces")]
-    InvalidId,
-    /// A separately supplied description contains a line feed.
-    #[error("{}", field_byte_error("description", *.index, *.byte, "a single line"))]
-    InvalidDescription {
-        /// Zero-based byte position in the description.
-        index: usize,
-        /// The rejected byte.
-        byte: u8,
-    },
-}
-
-fn field_byte_error(
-    field: &'static str,
-    index: usize,
-    byte: u8,
-    expected: &'static str,
-) -> impl fmt::Display {
-    fmt::from_fn(move |f| {
-        if byte == b'\n' {
-            return write!(
-                f,
-                "unexpected newline in FASTQ {field} at byte offset {index}"
-            );
-        }
-        write!(
-            f,
-            "invalid FASTQ {field} at byte offset {index}: expected {expected}, found "
-        )?;
-        match byte {
-            b' ' => f.write_str("a space"),
-            b'\t' => f.write_str("a tab"),
-            b'\r' => f.write_str("a carriage return"),
-            b'!'..=b'~' => write!(f, "{:?}", char::from(byte)),
-            _ => write!(f, "0x{byte:02X}"),
-        }
-    })
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ use memchr::memchr;
 use stringbytes::StringBytes;
 
 use super::vo::{FastqRecord, RecordLayout};
-use crate::error::{LengthMismatch, ParseError, ParseErrorKind};
+use crate::fastq::error::{LengthMismatch, ParseError, ParseErrorKind};
 
 /// Locate and validate FASTQ records in buffered input.
 // The parser owns no input or progress. The reader supplies ReadingState and

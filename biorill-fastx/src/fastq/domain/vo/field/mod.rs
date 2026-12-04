@@ -9,11 +9,12 @@ use stringbytes::StringBytes;
 mod from_record;
 
 use super::parts::FastqParts;
-use crate::error::{FastqError, FieldFromUtf8Error, FieldUtf8Error};
+use crate::error::{FieldFromUtf8Error, FieldUtf8Error};
 use crate::fastq::domain::validation::{
     check_quality, check_quality_line, check_separator, check_sequence, check_sequence_line,
     validate_lengths,
 };
+use crate::fastq::error::FastqError;
 use crate::{Header, HeaderParts};
 
 /// A FASTQ record with individually editable fields.
@@ -36,7 +37,7 @@ use crate::{Header, HeaderParts};
 /// field.header_mut().set_desc("UMI:AC")?;
 /// field.set_sequence_and_quality("C", "2")?;
 /// assert_eq!(field.to_string(), "@read1 UMI:AC\nC\n+\n2\n");
-/// # Ok::<(), biorill_fastx::error::FastqError>(())
+/// # Ok::<(), biorill_fastx::fastq::error::FastqError>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FastqField<T> {
@@ -97,7 +98,7 @@ impl<T> FastqField<T> {
     /// ))?;
     /// let borrowed: FastqField<&String> = field.as_ref();
     /// assert_eq!(borrowed.id(), b"read1");
-    /// # Ok::<(), biorill_fastx::error::FastqError>(())
+    /// # Ok::<(), biorill_fastx::fastq::error::FastqError>(())
     /// ```
     #[inline]
     pub fn as_ref(&self) -> FastqField<&T> {
@@ -192,7 +193,7 @@ impl<T: StringBytes> FastqField<T> {
     /// let parts = FastqParts::new(HeaderParts::new("r1"), "AcUn", "", "!I~I");
     /// let field = FastqField::try_from(parts)?;
     /// field.check_sequence()?;
-    /// # Ok::<(), biorill_fastx::error::FastqError>(())
+    /// # Ok::<(), biorill_fastx::fastq::error::FastqError>(())
     /// ```
     #[inline]
     pub fn check_sequence(&self) -> Result<(), FastqError> {
@@ -207,7 +208,7 @@ impl<T: StringBytes> FastqField<T> {
     /// zero-based position in the quality scores.
     ///
     /// ```
-    /// use biorill_fastx::{error::FastqError, HeaderParts};
+    /// use biorill_fastx::{fastq::error::FastqError, HeaderParts};
     /// use biorill_fastx::fastq::{FastqField, FastqParts};
     ///
     /// let parts = FastqParts::new(HeaderParts::new("r1"), "ACU", "", "!I~");
@@ -238,7 +239,7 @@ impl<T: StringBytes> FastqField<T> {
     /// ))?;
     /// let slices: FastqField<&[u8]> = field.as_deref();
     /// assert_eq!(*slices.sequence(), b"AC");
-    /// # Ok::<(), biorill_fastx::error::FastqError>(())
+    /// # Ok::<(), biorill_fastx::fastq::error::FastqError>(())
     /// ```
     #[inline]
     pub fn as_deref(&self) -> FastqField<&T::Target>
@@ -266,7 +267,7 @@ impl<T: StringBytes> FastqField<T> {
     /// ))?;
     /// let view = field.as_slice_field();
     /// assert_eq!(*view.sequence(), b"AC");
-    /// # Ok::<(), biorill_fastx::error::FastqError>(())
+    /// # Ok::<(), biorill_fastx::fastq::error::FastqError>(())
     /// ```
     #[inline]
     pub fn as_slice_field(&self) -> FastqField<&[u8]> {
@@ -290,7 +291,7 @@ impl<T: StringBytes> FastqField<T> {
     /// let field = FastqField::try_from(parts)?;
     /// let bytes: FastqField<Vec<u8>> = field.into_vec_field();
     /// assert_eq!(bytes.sequence(), b"AC");
-    /// # Ok::<(), biorill_fastx::error::FastqError>(())
+    /// # Ok::<(), biorill_fastx::fastq::error::FastqError>(())
     /// ```
     #[inline]
     pub fn into_vec_field(self) -> FastqField<Vec<u8>> {
@@ -309,7 +310,7 @@ impl<T: StringBytes> FastqField<T> {
     /// let record = reader.slice_record()?.unwrap();
     /// let field = record.field().into_boxed_field();
     /// assert_eq!(field.sequence().as_ref(), b"AC");
-    /// # Ok::<(), biorill_fastx::error::ReadError>(())
+    /// # Ok::<(), biorill_fastx::fastq::error::FastqReadError>(())
     /// ```
     #[inline]
     pub fn into_boxed_field(self) -> FastqField<Box<[u8]>> {
@@ -337,7 +338,7 @@ impl<T: StringBytes> FastqField<T> {
     /// let field = FastqField::try_from(parts)?;
     /// let field = field.into_bytes_field();
     /// assert_eq!(field.sequence().as_ref(), b"AC");
-    /// # Ok::<(), biorill_fastx::error::FastqError>(())
+    /// # Ok::<(), biorill_fastx::fastq::error::FastqError>(())
     /// ```
     #[inline]
     #[cfg(feature = "bytes")]
@@ -364,7 +365,7 @@ impl<T: StringBytes> FastqField<T> {
     /// let record = reader.slice_record()?.unwrap();
     /// let field = record.field().into_bytes_mut_field();
     /// assert_eq!(field.sequence().as_ref(), b"AC");
-    /// # Ok::<(), biorill_fastx::error::ReadError>(())
+    /// # Ok::<(), biorill_fastx::fastq::error::FastqReadError>(())
     /// ```
     #[inline]
     #[cfg(feature = "bytes")]
@@ -622,7 +623,7 @@ impl<'a, T: StringBytes> From<&'a FastqField<T>> for FastqField<&'a [u8]> {
     /// let view: FastqField<&[u8]> = (&field).into();
     /// assert_eq!(*view.sequence(), b"AC");
     /// assert_eq!(view.sequence().as_ptr(), field.sequence().as_ptr());
-    /// # Ok::<(), biorill_fastx::error::FastqError>(())
+    /// # Ok::<(), biorill_fastx::fastq::error::FastqError>(())
     /// ```
     fn from(field: &'a FastqField<T>) -> Self {
         field.as_slice_field()
@@ -644,7 +645,7 @@ impl FastqField<BytesMut> {
     /// let field: FastqField<BytesMut> = reader.bytes_mut_record()?.unwrap().into();
     /// let field = field.freeze();
     /// assert_eq!(field.sequence().as_ref(), b"AC");
-    /// # Ok::<(), biorill_fastx::error::ReadError>(())
+    /// # Ok::<(), biorill_fastx::fastq::error::FastqReadError>(())
     /// ```
     #[inline]
     pub fn freeze(self) -> FastqField<Bytes> {

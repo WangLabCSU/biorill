@@ -11,7 +11,7 @@ pub use self::parse::{ParseError, ParseErrorKind};
 /// not include this count; use the reader's `offset()` method for input progress.
 /// Inspect the underlying cause with `std::error::Error::source()`.
 #[derive(Debug, Error)]
-pub enum ReadError {
+pub enum FastqReadError {
     /// The input failed while reading bytes for a record.
     #[error("could not read FASTQ input: {source}")]
     Read {
@@ -33,11 +33,11 @@ mod tests {
     use std::error::Error as _;
     use std::io;
 
-    use super::{ParseError, ParseErrorKind, ReadError};
+    use super::{FastqReadError, ParseError, ParseErrorKind};
 
     #[test]
     fn parse_errors_preserve_the_line_and_domain_cause() {
-        let error = ReadError::Parse {
+        let error = FastqReadError::Parse {
             source: ParseError::new(ParseErrorKind::InvalidHeader, 42, "SEQ_ID".into()),
         };
         assert_eq!(
@@ -49,7 +49,7 @@ mod tests {
 
     #[test]
     fn read_errors_preserve_the_io_cause() {
-        let error = ReadError::from(io::Error::new(
+        let error = FastqReadError::from(io::Error::new(
             io::ErrorKind::UnexpectedEof,
             "truncated input",
         ));
