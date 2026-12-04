@@ -1,15 +1,29 @@
+use std::fmt;
 use std::io::{self, Write};
 
 use memchr::memchr;
+use stringbytes::StringBytes;
 
 mod field;
 pub(super) mod parser;
+mod parts;
 mod record;
 mod sequence;
 
-pub use self::field::{FastaField, FastaParts};
+pub use self::field::FastaField;
+pub use self::parts::FastaParts;
 pub use self::record::FastaRecord;
 pub use self::sequence::FastaSequence;
+
+fn write_header(writer: &mut impl Write, maybe_seqid: &[u8], maybe_desc: &[u8]) -> io::Result<()> {
+    writer.write_all(b">")?;
+    if maybe_desc.is_empty() {
+        return write_line(writer, maybe_seqid);
+    }
+    writer.write_all(maybe_seqid)?;
+    writer.write_all(b" ")?;
+    write_line(writer, maybe_desc)
+}
 
 fn write_lines(writer: &mut impl Write, contents: &[u8]) -> io::Result<()> {
     if memchr(b'\r', contents).is_none() {
@@ -46,14 +60,28 @@ fn line_contents(line: &[u8]) -> &[u8] {
 
 fn write_line(writer: &mut impl Write, contents: &[u8]) -> io::Result<()> {
     writer.write_all(contents)?;
-    writer.write_all(line_ending(contents))
+    writer.write_all(line_ending(contents).as_bytes())
 }
 
-fn line_ending(contents: &[u8]) -> &'static [u8] {
+fn line_ending(contents: &[u8]) -> &'static str {
     // A literal trailing CR needs its own CRLF terminator to survive parsing.
     if contents.ends_with(b"\r") {
-        b"\r\n"
+        "\r\n"
     } else {
-        b"\n"
+        "\n"
     }
+}
+
+fn display_sequence<T: StringBytes + fmt::Display>(
+    f: &mut fmt::Formatter<'_>,
+    header_end: &[u8],
+    sequence: &T,
+) -> fmt::Result {
+    f.write_str(line_ending(header_end))?;
+    write!(f, "{sequence}")?;
+    let body = sequence.as_bytes();
+    if !body.ends_with(b"\n") {
+        f.write_str(line_ending(body))?;
+    }
+    Ok(())
 }

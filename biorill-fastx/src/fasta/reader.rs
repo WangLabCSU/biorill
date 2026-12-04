@@ -78,10 +78,15 @@ impl<R: Read> FastaReader<R> {
         self.read_with(|reader, len| reader.take_bytes(..len, None))
     }
 
+    /// Borrows the next header and sequence with its original wrapping.
+    pub fn slice_field(&mut self) -> Result<Option<FastaField<&[u8]>>, FastaReadError> {
+        Ok(self.slice_record()?.map(FastaField::from))
+    }
+
     /// Copies the next header and joins its sequence lines into one byte vector.
     /// Both fields can outlive the reader. Returns `None` at EOF.
     pub fn vec_field(&mut self) -> Result<Option<FastaField<Vec<u8>>>, FastaReadError> {
-        Ok(self.slice_record()?.as_ref().map(FastaField::from_record))
+        Ok(self.slice_record()?.map(FastaField::<Vec<u8>>::from_record))
     }
 
     fn read_with<'a, T: StringBytes>(
@@ -147,7 +152,7 @@ mod tests {
             );
             let record = reader.slice_record().unwrap().unwrap();
             assert_eq!(record.as_bytes(), first);
-            assert_eq!(record.id(), b"a");
+            assert_eq!(record.seqid(), b"a");
             assert_eq!(record.desc(), b" note");
             assert!(record.sequence_lines().eq([b"AC".as_slice(), b"", b"G>T"]));
             assert_eq!(reader.offset(), 5);

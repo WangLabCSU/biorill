@@ -22,7 +22,7 @@ pub enum FastaError {
         "invalid FASTA sequence at byte offset {index}: b'{}' {reason}",
         escape_default(*.byte),
         reason = if *byte == b'>' {
-            "marks a header at the start of a line and is not an IUPAC nucleotide"
+            "is not an IUPAC nucleotide and starts a FASTA header when it begins a line"
         } else {
             "is not an IUPAC nucleotide"
         }
@@ -45,6 +45,6 @@ mod tests {
             index: 2,
             byte: b'>',
         };
-        assert_eq!(error.to_string(), "invalid FASTA sequence at byte offset 2: b'>' marks a header at the start of a line and is not an IUPAC nucleotide");
+        assert_eq!(error.to_string(), "invalid FASTA sequence at byte offset 2: b'>' is not an IUPAC nucleotide and starts a FASTA header when it begins a line");
     }
 }

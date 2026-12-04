@@ -13,7 +13,7 @@ use crate::sequence::iupac_mismatch;
 /// ```
 /// use biorill_fastx::fasta::{error::FastaError, FastaSequence};
 ///
-/// let sequence = FastaSequence::new("AC\r\nG*\n")?;
+/// let sequence = FastaSequence::new("AC\r\nG*\n");
 /// let mut lines = sequence.lines();
 /// let first = lines.next().unwrap();
 /// assert_eq!(first.as_bytes(), b"AC");
@@ -32,8 +32,8 @@ impl<T> FastaSequence<T> {
         self.0
     }
 
-    /// Wraps sequence contents already known to have no line starting with `>`.
-    pub(super) fn from_validated(sequence: T) -> Self {
+    /// Takes the sequence as supplied, including any line endings.
+    pub fn new(sequence: T) -> Self {
         Self(sequence)
     }
 }
@@ -46,20 +46,19 @@ impl<T> AsRef<T> for FastaSequence<T> {
 }
 
 impl<T: StringBytes> FastaSequence<T> {
-    /// Scans for FASTA header markers at the start of a line and takes the
-    /// supplied sequence without copying. LF and CRLF are accepted.
+    /// Checks for a FASTA header marker at the beginning of a sequence line.
     ///
     /// # Errors
     /// Returns [`FastaError::InvalidSequence`] if a line starts with `>`.
-    pub fn new(sequence: T) -> Result<Self, FastaError> {
-        let bytes = sequence.as_bytes();
+    pub fn check_format(&self) -> Result<(), FastaError> {
+        let bytes = self.as_bytes();
         for i in memchr_iter(b'>', bytes) {
             if i == 0 || bytes[i - 1] == b'\n' {
                 let index = lines(&bytes[..i]).map(<[u8]>::len).sum();
                 return Err(FastaError::InvalidSequence { index, byte: b'>' });
             }
         }
-        Ok(Self(sequence))
+        Ok(())
     }
 
     /// Borrows the stored bytes, including line endings.
@@ -71,6 +70,16 @@ impl<T: StringBytes> FastaSequence<T> {
     /// Empty lines yield empty sequences. A final terminator adds no extra line.
     pub fn lines(&self) -> impl Iterator<Item = FastaSequence<&[u8]>> {
         lines(self.as_bytes()).map(FastaSequence)
+    }
+
+    /// Copies the sequence into one vector, removing LF and CRLF line endings.
+    /// All other bytes, including spaces and unpaired carriage returns, are retained.
+    pub fn to_unwrapped_vec(&self) -> Vec<u8> {
+        let mut sequence = Vec::with_capacity(self.as_bytes().len());
+        for line in lines(self.as_bytes()) {
+            sequence.extend_from_slice(line);
+        }
+        sequence
     }
 
     /// Checks for IUPAC DNA or RNA nucleotides, ignoring ASCII case and line endings.
@@ -101,7 +110,7 @@ mod tests {
     #[test]
     fn borrowed_lines_can_be_checked_independently() {
         let bytes = b"AC\r\n\nG*\nUU";
-        let sequence = FastaSequence::new(bytes.as_slice()).unwrap();
+        let sequence = FastaSequence::new(bytes.as_slice());
         let mut lines = sequence.lines();
         assert_eq!(lines.next().unwrap().into_inner(), b"AC");
         assert_eq!(lines.next().unwrap().into_inner(), b"");
@@ -130,7 +139,7 @@ mod tests {
         let mut sequence = b"acgturyswkmbdhvn\n".repeat(16);
         sequence.extend_from_slice(b"*X");
         assert!(matches!(
-            FastaSequence::new(sequence).unwrap().check(),
+            FastaSequence::new(sequence).check(),
             Err(FastaError::InvalidSequence {
                 index: 256,
                 byte: b'*'
@@ -142,7 +151,7 @@ mod tests {
     fn wrapped_nucleotide_check_rejects_a_literal_carriage_return() {
         for sequence in [b"AC\nGU\r".as_slice(), b"AC\r\nGU\rA", b"AC\nGU\r\r\n"] {
             assert!(matches!(
-                FastaSequence::new(sequence).unwrap().check(),
+                FastaSequence::new(sequence).check(),
                 Err(FastaError::InvalidSequence {
                     index: 4,
                     byte: b'\r'
