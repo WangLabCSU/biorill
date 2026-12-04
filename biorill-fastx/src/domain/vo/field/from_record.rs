@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 #[cfg(feature = "bytes")]
 use bytes::{Buf, Bytes, BytesMut};
 use stringbytes::StringBytes;
@@ -22,7 +24,24 @@ impl FastqField<Vec<u8>> {
     /// ```
     #[inline]
     pub fn from_record<T: StringBytes>(record: FastqRecord<T>) -> Self {
-        record.field().into_vec_field()
+        // A record stores the full header in one range. In benchmarks,
+        // `record.field().into_vec_field()` still called the generic conversion
+        // for full or split headers. Copy the four ranges directly to avoid that call.
+        let (buffer, ranges) = record.into_parts();
+        let bytes = buffer.as_bytes();
+        let copy = |range: Range<usize>| {
+            // SAFETY: each range comes from the record backed by these bytes.
+            unsafe { bytes.get_unchecked(range) }.to_vec()
+        };
+        // Allocate the equal-sized sequence and quality buffers back to back.
+        // This order was faster when retaining batches of fields from owned records.
+        let sequence = copy(ranges.sequence);
+        let quality = copy(ranges.quality);
+        let header = HeaderParts::Full(copy(ranges.header));
+        let separator = copy(ranges.separator);
+        let parts = FastqParts::new(header, sequence, separator, quality);
+        // SAFETY: copying each range preserves the validated field contents.
+        unsafe { Self::from_parts(parts) }
     }
 }
 
