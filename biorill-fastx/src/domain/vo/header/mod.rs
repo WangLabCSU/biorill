@@ -12,8 +12,8 @@ mod view;
 pub use self::parts::HeaderParts;
 pub use self::view::{HeaderBytesView, HeaderStrView};
 
-use crate::domain::error::{FieldFromUtf8Error, FieldUtf8Error, HeaderError};
 use crate::domain::validation::{check_description, check_header, check_id};
+use crate::error::{FieldFromUtf8Error, FieldUtf8Error, HeaderError};
 
 /// The contents of a FASTQ header after the leading `@`.
 ///
@@ -33,7 +33,7 @@ use crate::domain::validation::{check_description, check_header, check_id};
 /// assert_eq!(header.to_string(), "read43  lane=2");
 /// header.set_desc("")?;
 /// assert_eq!(header.to_string(), "read43");
-/// # Ok::<(), biorill_fastx::HeaderError>(())
+/// # Ok::<(), biorill_fastx::error::HeaderError>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header<T>(HeaderParts<T>);
@@ -52,7 +52,7 @@ impl<T> Header<T> {
     ///
     /// let header = Header::new("read1\tlane=2")?;
     /// assert_eq!(header.into_parts(), HeaderParts::Full("read1\tlane=2"));
-    /// # Ok::<(), biorill_fastx::HeaderError>(())
+    /// # Ok::<(), biorill_fastx::error::HeaderError>(())
     /// ```
     pub fn into_parts(self) -> HeaderParts<T> {
         self.0
@@ -126,7 +126,7 @@ impl<T: StringBytes> Header<T> {
     /// let header = Header::new(String::from("r1\tnote"))?;
     /// let view: Header<&str> = header.as_deref();
     /// assert_eq!(view.id(), b"r1\tnote");
-    /// # Ok::<(), biorill_fastx::HeaderError>(())
+    /// # Ok::<(), biorill_fastx::error::HeaderError>(())
     /// ```
     #[inline]
     pub fn as_deref(&self) -> Header<&T::Target>
@@ -182,7 +182,7 @@ impl<T: StringBytes> Header<T> {
     /// let header = Header::new(String::from("r1  note"))?;
     /// let bytes: Header<&[u8]> = header.as_slice_header();
     /// assert_eq!(bytes.into_parts(), HeaderParts::Full(b"r1  note".as_slice()));
-    /// # Ok::<(), biorill_fastx::HeaderError>(())
+    /// # Ok::<(), biorill_fastx::error::HeaderError>(())
     /// ```
     #[inline]
     pub fn as_slice_header(&self) -> Header<&[u8]> {

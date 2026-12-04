@@ -43,7 +43,7 @@
 //! assert_eq!(encoded, b"@read1 UMI:AC\nAC\n+\nII\n");
 //! assert_eq!(record.into_parts().0, input);
 //! assert!(reader.vec_record()?.is_none());
-//! # Ok::<(), biorill_fastx::Error>(())
+//! # Ok::<(), biorill_fastx::error::ReadError>(())
 //! ```
 #![deny(unnameable_types, unreachable_pub)]
 #![cfg_attr(
@@ -56,13 +56,11 @@
 )]
 
 mod domain;
-mod error;
+pub mod error;
 mod reader;
 
 pub use self::domain::{
-    FastqError, FastqField, FastqParts, FastqRecord, FieldFromUtf8Error, FieldUtf8Error, Header,
-    HeaderBytesView, HeaderError, HeaderParts, HeaderStrView, LengthMismatch, ParseError,
-    ParseErrorKind, RecordLayout,
+    FastqField, FastqParts, FastqRecord, Header, HeaderBytesView, HeaderParts, HeaderStrView,
+    RecordLayout,
 };
-pub use self::error::Error;
 pub use self::reader::FastqReader;

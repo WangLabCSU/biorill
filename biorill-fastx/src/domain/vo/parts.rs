@@ -19,7 +19,7 @@ use super::header::HeaderParts;
 /// parts.quality = "2";
 /// let field = FastqField::try_from(parts)?;
 /// assert_eq!(*field.sequence(), "C");
-/// # Ok::<(), biorill_fastx::FastqError>(())
+/// # Ok::<(), biorill_fastx::error::FastqError>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FastqParts<T> {

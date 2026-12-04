@@ -13,7 +13,7 @@ pub struct LengthMismatch {
 }
 
 impl LengthMismatch {
-    pub(in crate::domain) fn new(sequence_len: usize, quality_len: usize) -> Self {
+    pub(crate) fn new(sequence_len: usize, quality_len: usize) -> Self {
         Self {
             sequence_len,
             quality_len,

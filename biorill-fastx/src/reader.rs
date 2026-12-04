@@ -7,7 +7,8 @@ use bytesreader::BytesReader;
 use stringbytes::StringBytes;
 
 use crate::domain::parser::{ParsedRecord, ParsingStep, ReadingState, RecordParser};
-use crate::{Error, FastqField, FastqRecord};
+use crate::error::ReadError;
+use crate::{FastqField, FastqRecord};
 
 /// A buffered reader for four-line FASTQ records.
 ///
@@ -37,7 +38,7 @@ use crate::{Error, FastqField, FastqRecord};
 /// assert_eq!(record.sequence(), b"AC");
 /// assert_eq!(record.into_parts().0, input);
 /// assert!(reader.slice_record()?.is_none());
-/// # Ok::<(), biorill_fastx::Error>(())
+/// # Ok::<(), biorill_fastx::error::ReadError>(())
 /// ```
 pub struct FastqReader<R: Read> {
     reader: BytesReader<R, DefaultPolicy>,
@@ -66,7 +67,7 @@ impl<R: Read> FastqReader<R> {
     /// A final quality line without a newline counts when its record is accepted.
     /// Other tails without a newline are not counted, including on errors.
     /// After a parse error this count stays at its value before the failed
-    /// attempt. [`crate::ParseError::line`] counts complete lines up to the failure.
+    /// attempt. [`crate::error::ParseError::line`] counts complete lines up to the failure.
     pub fn offset(&self) -> usize {
         self.state.offset()
     }
@@ -81,7 +82,7 @@ impl<R: Read> FastqReader<R> {
     /// invalid or incomplete record. A parse error leaves the input available
     /// for retry without skipping the record.
     #[inline(always)]
-    pub fn slice_record(&mut self) -> Result<Option<FastqRecord<&[u8]>>, Error> {
+    pub fn slice_record(&mut self) -> Result<Option<FastqRecord<&[u8]>>, ReadError> {
         self.read_with(|reader, consumed| reader.take_view(..consumed, None))
     }
 
@@ -91,7 +92,7 @@ impl<R: Read> FastqReader<R> {
     /// # Errors
     /// Returns the same input and parse errors as [`Self::slice_record`].
     #[inline(always)]
-    pub fn vec_record(&mut self) -> Result<Option<FastqRecord<Vec<u8>>>, Error> {
+    pub fn vec_record(&mut self) -> Result<Option<FastqRecord<Vec<u8>>>, ReadError> {
         self.read_with(|reader, consumed| reader.take_view(..consumed, None).to_vec())
     }
 
@@ -113,11 +114,11 @@ impl<R: Read> FastqReader<R> {
     /// let record = reader.bytes_mut_record()?.unwrap();
     /// drop(reader);
     /// assert_eq!(record.sequence(), b"AC");
-    /// # Ok::<(), biorill_fastx::Error>(())
+    /// # Ok::<(), biorill_fastx::error::ReadError>(())
     /// ```
     #[cfg(feature = "bytes")]
     #[inline(always)]
-    pub fn bytes_mut_record(&mut self) -> Result<Option<FastqRecord<BytesMut>>, Error> {
+    pub fn bytes_mut_record(&mut self) -> Result<Option<FastqRecord<BytesMut>>, ReadError> {
         self.read_with(|reader, consumed| reader.take_bytes(..consumed, None))
     }
 
@@ -137,10 +138,10 @@ impl<R: Read> FastqReader<R> {
     /// let field = reader.slice_field()?.unwrap();
     /// assert_eq!(field.header_components(), (b"r".as_slice(), b"note".as_slice()));
     /// assert_eq!(*field.separator(), b"r");
-    /// # Ok::<(), biorill_fastx::Error>(())
+    /// # Ok::<(), biorill_fastx::error::ReadError>(())
     /// ```
     #[inline(always)]
-    pub fn slice_field(&mut self) -> Result<Option<FastqField<&[u8]>>, Error> {
+    pub fn slice_field(&mut self) -> Result<Option<FastqField<&[u8]>>, ReadError> {
         Ok(self.slice_record()?.map(FastqField::from))
     }
 
@@ -160,10 +161,10 @@ impl<R: Read> FastqReader<R> {
     /// };
     /// assert_eq!(field.id(), b"r");
     /// assert_eq!(field.sequence(), b"AC");
-    /// # Ok::<(), biorill_fastx::Error>(())
+    /// # Ok::<(), biorill_fastx::error::ReadError>(())
     /// ```
     #[inline(always)]
-    pub fn vec_field(&mut self) -> Result<Option<FastqField<Vec<u8>>>, Error> {
+    pub fn vec_field(&mut self) -> Result<Option<FastqField<Vec<u8>>>, ReadError> {
         Ok(self.slice_field()?.map(FastqField::into_vec_field))
     }
 
@@ -174,7 +175,7 @@ impl<R: Read> FastqReader<R> {
     fn read_with<'a, T: StringBytes>(
         &'a mut self,
         take: impl FnOnce(&'a mut BytesReader<R, DefaultPolicy>, usize) -> T,
-    ) -> Result<Option<FastqRecord<T>>, Error> {
+    ) -> Result<Option<FastqRecord<T>>, ReadError> {
         let finish = |reader: &'a mut BytesReader<R, DefaultPolicy>, record: ParsedRecord| {
             let buf = take(reader, record.len());
             // SAFETY: each caller extracts exactly this many bytes from the same
@@ -217,7 +218,8 @@ mod tests {
     use std::rc::Rc;
 
     use super::FastqReader;
-    use crate::{Error, FastqParts, HeaderParts, ParseErrorKind};
+    use crate::error::{ParseErrorKind, ReadError};
+    use crate::{FastqParts, HeaderParts};
 
     #[test]
     fn vec_field_keeps_copied_fields_after_refills_and_reader_drop() {
@@ -326,7 +328,7 @@ mod tests {
                 let offset = reader.offset();
                 let retry = reader.slice_record().unwrap_err();
                 for error in [first, retry] {
-                    let Error::Parse { source } = error else {
+                    let ReadError::Parse { source } = error else {
                         panic!("expected a parse error");
                     };
                     assert_eq!(source.kind(), &kind);
@@ -495,7 +497,7 @@ mod tests {
         ] {
             for capacity in [1, input.len()] {
                 let mut reader = FastqReader::with_capacity(capacity, FailsNext(input));
-                let Error::Parse { source } = reader.slice_record().unwrap_err() else {
+                let ReadError::Parse { source } = reader.slice_record().unwrap_err() else {
                     panic!("expected the invalid line to be rejected before another read");
                 };
                 assert_eq!(source.kind(), &kind);
@@ -541,7 +543,7 @@ mod tests {
                     assert_eq!(record.into_parts().0, input);
                 }
                 assert_eq!(reader.offset(), 4);
-                let Error::Read { source } = reader.vec_record().unwrap_err() else {
+                let ReadError::Read { source } = reader.vec_record().unwrap_err() else {
                     panic!("the read after EOF must be left to the next call");
                 };
                 assert_eq!(source.kind(), io::ErrorKind::Other);
@@ -553,7 +555,7 @@ mod tests {
     fn parse_error_preserves_multibyte_record_text_across_refills() {
         let input = "@réad 描述\r\nAC\r\n错误\r\n";
         let mut reader = FastqReader::with_capacity(1, input.as_bytes());
-        let Error::Parse { source } = reader.slice_record().unwrap_err() else {
+        let ReadError::Parse { source } = reader.slice_record().unwrap_err() else {
             panic!("expected a parse error");
         };
         assert_eq!(source.record(), "@réad 描述\nAC\n错误");
@@ -578,7 +580,7 @@ mod tests {
         for split in 0..input.len() {
             let mut reader = FastqReader::with_capacity(3, FailsAfter(&input[..split]));
             let error = reader.vec_record().unwrap_err();
-            let Error::Read { source } = error else {
+            let ReadError::Read { source } = error else {
                 panic!("I/O failures must not become EOF or parse failures: {error}");
             };
             assert_eq!(
@@ -625,7 +627,7 @@ mod tests {
             );
             let owned = reader.vec_record().unwrap().unwrap();
             assert_eq!(reader.offset(), 4);
-            let Err(Error::Read { source }) = reader.slice_record() else {
+            let Err(ReadError::Read { source }) = reader.slice_record() else {
                 panic!("the interruption must reach the caller");
             };
             assert_eq!(source.kind(), io::ErrorKind::Interrupted);

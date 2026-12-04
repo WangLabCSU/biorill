@@ -2,14 +2,16 @@ use std::io;
 
 use thiserror::Error;
 
-use crate::domain::ParseError;
+mod parse;
+
+pub use self::parse::{ParseError, ParseErrorKind};
 
 /// A FASTQ source could not be read or a record could not be parsed.
 /// Parse errors include the count of completed physical lines. I/O errors do
 /// not include this count; use the reader's `offset()` method for input progress.
 /// Inspect the underlying cause with `std::error::Error::source()`.
 #[derive(Debug, Error)]
-pub enum Error {
+pub enum ReadError {
     /// The input failed while reading bytes for a record.
     #[error("could not read FASTQ input: {source}")]
     Read {
@@ -29,13 +31,13 @@ pub enum Error {
 #[cfg(test)]
 mod tests {
     use std::error::Error as _;
+    use std::io;
 
-    use super::*;
-    use crate::ParseErrorKind;
+    use super::{ParseError, ParseErrorKind, ReadError};
 
     #[test]
     fn parse_errors_preserve_the_line_and_domain_cause() {
-        let error = Error::Parse {
+        let error = ReadError::Parse {
             source: ParseError::new(ParseErrorKind::InvalidHeader, 42, "SEQ_ID".into()),
         };
         assert_eq!(
@@ -47,7 +49,7 @@ mod tests {
 
     #[test]
     fn read_errors_preserve_the_io_cause() {
-        let error = Error::from(io::Error::new(
+        let error = ReadError::from(io::Error::new(
             io::ErrorKind::UnexpectedEof,
             "truncated input",
         ));

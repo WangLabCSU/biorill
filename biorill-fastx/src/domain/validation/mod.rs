@@ -3,7 +3,7 @@ use memchr::{memchr, memchr2};
 mod quality;
 mod sequence;
 
-use super::error::{FastqError, HeaderError, LengthMismatch};
+use crate::error::{FastqError, HeaderError, LengthMismatch};
 
 pub(super) fn check_header(header: &[u8]) -> Result<(), HeaderError> {
     if let Some(index) = memchr(b'\n', header) {
