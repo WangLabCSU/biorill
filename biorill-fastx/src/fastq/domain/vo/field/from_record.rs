@@ -25,18 +25,18 @@ impl FastqField<Vec<u8>> {
     #[inline]
     pub fn from_record<T: StringBytes>(record: FastqRecord<T>) -> Self {
         // Each range becomes one owned field, including all bytes in the header.
-        let (buffer, ranges) = record.into_parts();
+        let (buffer, layout) = record.into_parts();
         let bytes = buffer.as_bytes();
-        let copy = |range: Range<usize>| {
+        let to_vec = |range: Range<usize>| {
             // SAFETY: each range comes from the record backed by these bytes.
             unsafe { bytes.get_unchecked(range) }.to_vec()
         };
         // Allocate the sequence and quality buffers back to back.
         // This order was faster when retaining batches of fields from owned records.
-        let sequence = copy(ranges.sequence);
-        let quality = copy(ranges.quality);
-        let header = copy(ranges.header);
-        let separator = copy(ranges.separator);
+        let sequence = to_vec(layout.sequence);
+        let quality = to_vec(layout.quality);
+        let header = to_vec(layout.header);
+        let separator = to_vec(layout.separator);
         Self::new(header, sequence, separator, quality)
     }
 }
