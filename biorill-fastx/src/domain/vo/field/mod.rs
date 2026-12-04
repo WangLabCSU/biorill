@@ -129,7 +129,8 @@ impl<T> FastqField<T> {
         map: impl Fn(T) -> U,
     ) -> FastqField<U> {
         FastqField {
-            // Keep the two payload conversions together on the vec_field read path.
+            // Converting borrowed fields to Vec allocates equal-sized buffers
+            // for sequence and quality. Keep those two allocations consecutive.
             sequence: map(self.sequence),
             quality: map(self.quality),
             header: map_header(self.header),
