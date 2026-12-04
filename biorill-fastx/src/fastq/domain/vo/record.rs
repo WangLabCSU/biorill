@@ -85,9 +85,7 @@ impl<T> FastqRecord<T> {
     pub fn into_parts(self) -> (T, RecordLayout) {
         (self.buf, self.ranges)
     }
-}
 
-impl<T: StringBytes> FastqRecord<T> {
     /// Assembles a parsed record without rechecking its buffer or field ranges.
     ///
     /// # Safety
@@ -98,7 +96,9 @@ impl<T: StringBytes> FastqRecord<T> {
     pub(in crate::fastq::domain) unsafe fn from_parsed(buf: T, ranges: RecordLayout) -> Self {
         Self { buf, ranges }
     }
+}
 
+impl<T: StringBytes> FastqRecord<T> {
     /// Borrows the record's buffer through [`Deref`], without copying or revalidating it.
     /// For example, `FastqRecord<String>` becomes `FastqRecord<&str>`.
     ///
@@ -122,6 +122,103 @@ impl<T: StringBytes> FastqRecord<T> {
             buf: self.buf.deref(),
             ranges: self.ranges.clone(),
         }
+    }
+
+    /// Borrows the header between the leading `@` and the line ending.
+    ///
+    /// ```
+    /// use biorill_fastx::fastq::FastqReader;
+    ///
+    /// let mut reader = FastqReader::new(b"@r  note\nA\n+\n!\n".as_slice());
+    /// let record = reader.slice_record()?.unwrap();
+    /// assert_eq!(record.header(), b"r  note");
+    /// # Ok::<(), biorill_fastx::fastq::error::FastqReadError>(())
+    /// ```
+    #[inline]
+    pub fn header(&self) -> &[u8] {
+        // SAFETY: the range selects the full header contents within this record.
+        unsafe {
+            self.buf
+                .as_bytes()
+                .get_unchecked(self.ranges.header.clone())
+        }
+    }
+
+    /// Borrows the sequence ID and description, splitting the header once.
+    #[inline]
+    pub fn header_components(&self) -> (&[u8], &[u8]) {
+        header::components(self.header())
+    }
+
+    /// Borrows the sequence ID up to the first ASCII space in the header.
+    #[inline]
+    pub fn seqid(&self) -> &[u8] {
+        self.header_components().0
+    }
+
+    /// Borrows the description, or an empty slice if the header has none.
+    #[inline]
+    pub fn desc(&self) -> &[u8] {
+        self.header_components().1
+    }
+
+    /// Returns the sequence.
+    #[inline]
+    pub fn sequence(&self) -> &[u8] {
+        // SAFETY: Parsing or field encoding supplies an in-bounds range, and StringBytes keeps
+        // the buffer bytes unchanged.
+        unsafe {
+            self.buf
+                .as_bytes()
+                .get_unchecked(self.ranges.sequence.clone())
+        }
+    }
+
+    /// Checks for uppercase and lowercase IUPAC nucleotides, including `T` and `U`.
+    /// Scans only the sequence, without allocating. Empty sequences are accepted.
+    /// See [`FastqField::check_sequence`] for the accepted letters.
+    ///
+    /// # Errors
+    /// Returns [`FastqError::InvalidSequence`] with the first invalid byte and
+    /// its zero-based position in the sequence.
+    #[inline]
+    pub fn check_sequence(&self) -> Result<(), FastqError> {
+        check_sequence(self.sequence())
+    }
+
+    /// Returns the content after the separator line's `+`. A bare `+` line has empty content.
+    #[inline]
+    pub fn separator(&self) -> &[u8] {
+        // SAFETY: Parsing or field encoding supplies an in-bounds range, and StringBytes keeps
+        // the buffer bytes unchanged.
+        unsafe {
+            self.buf
+                .as_bytes()
+                .get_unchecked(self.ranges.separator.clone())
+        }
+    }
+
+    /// Returns the quality scores.
+    #[inline]
+    pub fn quality(&self) -> &[u8] {
+        // SAFETY: Parsing or field encoding supplies an in-bounds range, and StringBytes keeps
+        // the buffer bytes unchanged.
+        unsafe {
+            self.buf
+                .as_bytes()
+                .get_unchecked(self.ranges.quality.clone())
+        }
+    }
+
+    /// Checks that quality bytes are in the Phred+33 range `!` through `~` (33–126).
+    /// Scans only the quality scores, without allocating. Empty quality scores are accepted.
+    ///
+    /// # Errors
+    /// Returns [`FastqError::InvalidQuality`] with the first invalid byte and
+    /// its zero-based position in the quality scores.
+    #[inline]
+    pub fn check_quality(&self) -> Result<(), FastqError> {
+        check_quality(self.quality())
     }
 
     /// Borrows the whole record as a byte slice, including the `@` and `+`
@@ -255,103 +352,6 @@ impl<T: StringBytes> FastqRecord<T> {
             buf: self.buf.try_into_string()?,
             ranges: self.ranges,
         })
-    }
-
-    /// Borrows the header between the leading `@` and the line ending.
-    ///
-    /// ```
-    /// use biorill_fastx::fastq::FastqReader;
-    ///
-    /// let mut reader = FastqReader::new(b"@r  note\nA\n+\n!\n".as_slice());
-    /// let record = reader.slice_record()?.unwrap();
-    /// assert_eq!(record.header(), b"r  note");
-    /// # Ok::<(), biorill_fastx::fastq::error::FastqReadError>(())
-    /// ```
-    #[inline]
-    pub fn header(&self) -> &[u8] {
-        // SAFETY: the range selects the full header contents within this record.
-        unsafe {
-            self.buf
-                .as_bytes()
-                .get_unchecked(self.ranges.header.clone())
-        }
-    }
-
-    /// Borrows the sequence ID and description, splitting the header once.
-    #[inline]
-    pub fn header_components(&self) -> (&[u8], &[u8]) {
-        header::components(self.header())
-    }
-
-    /// Borrows the sequence ID up to the first ASCII space in the header.
-    #[inline]
-    pub fn seqid(&self) -> &[u8] {
-        self.header_components().0
-    }
-
-    /// Borrows the description, or an empty slice if the header has none.
-    #[inline]
-    pub fn desc(&self) -> &[u8] {
-        self.header_components().1
-    }
-
-    /// Returns the sequence.
-    #[inline]
-    pub fn sequence(&self) -> &[u8] {
-        // SAFETY: Parsing or field encoding supplies an in-bounds range, and StringBytes keeps
-        // the buffer bytes unchanged.
-        unsafe {
-            self.buf
-                .as_bytes()
-                .get_unchecked(self.ranges.sequence.clone())
-        }
-    }
-
-    /// Returns the content after the separator line's `+`. A bare `+` line has empty content.
-    #[inline]
-    pub fn separator(&self) -> &[u8] {
-        // SAFETY: Parsing or field encoding supplies an in-bounds range, and StringBytes keeps
-        // the buffer bytes unchanged.
-        unsafe {
-            self.buf
-                .as_bytes()
-                .get_unchecked(self.ranges.separator.clone())
-        }
-    }
-
-    /// Returns the quality scores.
-    #[inline]
-    pub fn quality(&self) -> &[u8] {
-        // SAFETY: Parsing or field encoding supplies an in-bounds range, and StringBytes keeps
-        // the buffer bytes unchanged.
-        unsafe {
-            self.buf
-                .as_bytes()
-                .get_unchecked(self.ranges.quality.clone())
-        }
-    }
-
-    /// Checks for uppercase and lowercase IUPAC nucleotides, including `T` and `U`.
-    /// Scans only the sequence, without allocating. Empty sequences are accepted.
-    /// See [`FastqField::check_sequence`] for the accepted letters.
-    ///
-    /// # Errors
-    /// Returns [`FastqError::InvalidSequence`] with the first invalid byte and
-    /// its zero-based position in the sequence.
-    #[inline]
-    pub fn check_sequence(&self) -> Result<(), FastqError> {
-        check_sequence(self.sequence())
-    }
-
-    /// Checks that quality bytes are in the Phred+33 range `!` through `~` (33–126).
-    /// Scans only the quality scores, without allocating. Empty quality scores are accepted.
-    ///
-    /// # Errors
-    /// Returns [`FastqError::InvalidQuality`] with the first invalid byte and
-    /// its zero-based position in the quality scores.
-    #[inline]
-    pub fn check_quality(&self) -> Result<(), FastqError> {
-        check_quality(self.quality())
     }
 
     /// Writes the fields with FASTQ markers and LF endings.
