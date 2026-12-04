@@ -12,7 +12,6 @@ use super::encode;
 use crate::error::{FieldFromUtf8Error, FieldUtf8Error};
 use crate::fastq::domain::validation;
 use crate::fastq::error::{FastqError, LengthMismatch};
-use crate::header;
 
 /// FASTQ fields with a separate sequence ID and description.
 /// Use [`crate::fastq::FastqField::as_parts`] to split a complete header without copying.
@@ -148,7 +147,9 @@ impl<T: StringBytes> FastqParts<T> {
         self.description.as_bytes()
     }
 
-    /// Checks the identifier, description, line contents and sequence/quality lengths.
+    /// Checks that the sequence ID contains no spaces and no field contains `\n`.
+    /// The header, sequence, separator, and quality must each end without `\r`,
+    /// and sequence and quality must have equal byte lengths.
     pub fn check_format(&self) -> Result<(), FastqError> {
         self.check_seqid()?;
         self.check_desc()?;
@@ -158,27 +159,28 @@ impl<T: StringBytes> FastqParts<T> {
         self.check_lengths().map_err(FastqError::from)
     }
 
-    /// Rejects a space or line feed in the sequence ID.
+    /// Rejects a space or line feed in the sequence ID. When the description is
+    /// empty, also rejects a trailing carriage return because the ID ends the header.
     pub fn check_seqid(&self) -> Result<(), FastqError> {
-        header::check_seqid(self.seqid()).map_err(FastqError::from)
+        validation::check_seqid(self.seqid(), self.desc())
     }
 
-    /// Checks the description for a line feed.
+    /// Rejects a line feed or trailing carriage return in the description.
     pub fn check_desc(&self) -> Result<(), FastqError> {
-        header::check_description(self.desc()).map_err(FastqError::from)
+        validation::check_desc(self.desc())
     }
 
-    /// Checks the sequence for a line feed.
+    /// Rejects a line feed or trailing carriage return in the sequence.
     pub fn check_sequence_format(&self) -> Result<(), FastqError> {
         validation::check_sequence_format(self.sequence.as_bytes())
     }
 
-    /// Checks the separator content for a line feed.
+    /// Rejects a line feed or trailing carriage return after the separator marker.
     pub fn check_separator(&self) -> Result<(), FastqError> {
         validation::check_separator(self.separator.as_bytes())
     }
 
-    /// Checks the quality scores for a line feed.
+    /// Rejects a line feed or trailing carriage return in the quality scores.
     pub fn check_quality_format(&self) -> Result<(), FastqError> {
         validation::check_quality_format(self.quality.as_bytes())
     }
@@ -367,6 +369,28 @@ mod tests {
                 index: 1,
                 ..
             }))
+        ));
+    }
+
+    #[test]
+    fn check_format_checks_the_end_of_the_assembled_header() {
+        let mut parts = FastqParts::new("r\r", "note", "A", "", "!");
+        parts.check_format().unwrap();
+        parts.set_desc("");
+        assert!(matches!(
+            parts.check_format(),
+            Err(FastqError::TrailingCarriageReturn {
+                field: "seqid",
+                index: 1
+            })
+        ));
+        parts.set_desc("note\r");
+        assert!(matches!(
+            parts.check_format(),
+            Err(FastqError::TrailingCarriageReturn {
+                field: "description",
+                index: 4
+            })
         ));
     }
 

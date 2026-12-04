@@ -12,8 +12,8 @@ use super::encode;
 use super::parts::FastqParts;
 use crate::error::{FieldFromUtf8Error, FieldUtf8Error};
 use crate::fastq::domain::validation::{
-    check_quality, check_quality_format, check_separator, check_sequence, check_sequence_format,
-    validate_lengths,
+    check_header, check_quality, check_quality_format, check_separator, check_sequence,
+    check_sequence_format, validate_lengths,
 };
 use crate::fastq::error::{FastqError, LengthMismatch};
 use crate::header;
@@ -179,11 +179,12 @@ impl<T: StringBytes> FastqField<T> {
         header::components(self.header.as_bytes())
     }
 
-    /// Checks that the fields can occupy four FASTQ lines and that there is one
-    /// quality byte per sequence byte. Any nucleotide or quality alphabet is accepted.
+    /// Checks that each field fits on one line and there is one quality byte per
+    /// sequence byte. A field may contain an interior `\r`, but a final `\r` would
+    /// become part of the CRLF line ending when written.
     ///
     /// # Errors
-    /// Returns the first header, line feed, or length error in record order.
+    /// Reports the first field containing `\n` or ending in `\r`, or a length mismatch.
     pub fn check_format(&self) -> Result<(), FastqError> {
         self.check_header()?;
         self.check_sequence_format()?;
@@ -192,25 +193,22 @@ impl<T: StringBytes> FastqField<T> {
         self.check_lengths().map_err(FastqError::from)
     }
 
-    /// Checks the complete header for a line feed (`\n`).
-    ///
-    /// # Errors
-    /// Returns [`FastqError::InvalidHeader`] with the byte offset of the first line feed.
+    /// Rejects a line feed or trailing carriage return in the complete header.
     pub fn check_header(&self) -> Result<(), FastqError> {
-        header::check_header(self.header.as_bytes()).map_err(FastqError::from)
+        check_header(self.header.as_bytes())
     }
 
-    /// Checks the sequence for an embedded line feed, accepting arbitrary other bytes.
+    /// Rejects a line feed or trailing carriage return in the sequence.
     pub fn check_sequence_format(&self) -> Result<(), FastqError> {
         check_sequence_format(self.sequence.as_bytes())
     }
 
-    /// Checks the content after the separator marker for an embedded line feed.
+    /// Rejects a line feed or trailing carriage return after the separator marker.
     pub fn check_separator(&self) -> Result<(), FastqError> {
         check_separator(self.separator.as_bytes())
     }
 
-    /// Checks the quality scores for an embedded line feed, accepting arbitrary other bytes.
+    /// Rejects a line feed or trailing carriage return in the quality scores.
     pub fn check_quality_format(&self) -> Result<(), FastqError> {
         check_quality_format(self.quality.as_bytes())
     }
@@ -1116,6 +1114,28 @@ mod tests {
                 byte: b'\n'
             })
         ));
+    }
+
+    #[test]
+    fn check_format_reports_a_trailing_carriage_return_in_each_line() {
+        for (input, name, offset) in [
+            (FastqField::new("id\r", "A", "", "!"), "header", 2),
+            (FastqField::new("id", "A\r", "", "!!"), "sequence", 1),
+            (FastqField::new("id", "A", "\r", "!"), "separator", 0),
+            (FastqField::new("id", "A", "", "\r"), "quality", 0),
+        ] {
+            assert!(matches!(
+                input.check_format(),
+                Err(FastqError::TrailingCarriageReturn { field, index })
+                    if field == name && index == offset
+            ));
+        }
+    }
+
+    #[test]
+    fn check_format_accepts_interior_carriage_returns() {
+        let field = FastqField::new("a\rb", "A\rC", "x\ry", "!\r!");
+        field.check_format().unwrap();
     }
 
     #[test]

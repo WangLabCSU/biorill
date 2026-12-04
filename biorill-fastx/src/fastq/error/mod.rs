@@ -45,6 +45,14 @@ pub enum FastqError {
     /// The header or one of its components is invalid.
     #[error("{0}")]
     InvalidHeader(#[from] HeaderError),
+    /// A field ends in a carriage return that would become part of the line ending.
+    #[error("unexpected trailing carriage return in FASTQ {field} at byte offset {index}")]
+    TrailingCarriageReturn {
+        /// Name of the field that ends in a carriage return.
+        field: &'static str,
+        /// Zero-based byte position within that field.
+        index: usize,
+    },
     /// The sequence contains a line feed or fails the optional nucleotide check.
     #[error(
         "invalid FASTQ sequence at byte offset {index}: expected {expected}, found b'{}'",
