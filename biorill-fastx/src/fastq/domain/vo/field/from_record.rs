@@ -5,14 +5,15 @@ use bytes::{Buf, Bytes, BytesMut};
 use stringbytes::StringBytes;
 
 use super::FastqField;
-use crate::domain::vo::{FastqParts, FastqRecord, HeaderParts};
+use crate::fastq::{FastqParts, FastqRecord};
+use crate::HeaderParts;
 
 impl FastqField<Vec<u8>> {
     /// Copies the header, sequence, separator, and quality into independent byte
     /// vectors. The copies exclude the FASTQ markers and line endings.
     ///
     /// ```
-    /// use biorill_fastx::{FastqField, FastqReader};
+    /// use biorill_fastx::fastq::{FastqField, FastqReader};
     ///
     /// let mut reader = FastqReader::new(b"@r note\r\nAC\r\n+r\r\n12\r\n".as_slice());
     /// let record = reader.slice_record()?.unwrap();
@@ -49,7 +50,7 @@ impl<T: StringBytes> From<FastqRecord<T>> for FastqField<Vec<u8>> {
     /// Copies the fields into independent vectors, as in [`Self::from_record`].
     ///
     /// ```
-    /// use biorill_fastx::{FastqField, FastqReader};
+    /// use biorill_fastx::fastq::{FastqField, FastqReader};
     ///
     /// let mut reader = FastqReader::new(b"@r note\nAC\n+r\n12\n".as_slice());
     /// let field: FastqField<Vec<u8>> = reader.vec_record()?.unwrap().into();
@@ -67,7 +68,7 @@ impl<'a> FastqField<&'a [u8]> {
     /// leaves the record untouched.
     ///
     /// ```
-    /// use biorill_fastx::{FastqField, FastqReader};
+    /// use biorill_fastx::fastq::{FastqField, FastqReader};
     ///
     /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
     /// let record = reader.vec_record()?.unwrap();
@@ -120,7 +121,7 @@ impl FastqField<Bytes> {
     /// Available with the `bytes` feature.
     ///
     /// ```
-    /// use biorill_fastx::{FastqField, FastqReader};
+    /// use biorill_fastx::fastq::{FastqField, FastqReader};
     /// use bytes::Bytes;
     ///
     /// let field = {
@@ -166,7 +167,7 @@ impl<T: StringBytes> From<FastqRecord<T>> for FastqField<Bytes> {
     /// Reuse and copying follow [`Self::from_record`].
     ///
     /// ```
-    /// use biorill_fastx::{FastqField, FastqReader};
+    /// use biorill_fastx::fastq::{FastqField, FastqReader};
     /// use bytes::Bytes;
     ///
     /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
@@ -188,7 +189,7 @@ impl FastqField<BytesMut> {
     /// Available with the `bytes` feature.
     ///
     /// ```
-    /// use biorill_fastx::{FastqField, FastqReader};
+    /// use biorill_fastx::fastq::{FastqField, FastqReader};
     /// use bytes::BytesMut;
     ///
     /// let mut reader = FastqReader::new(b"@r note\nAC\n+r\n12\n".as_slice());
@@ -218,12 +219,13 @@ mod tests {
     use bytes::Bytes;
 
     use super::FastqField;
-    use crate::{FastqParts, HeaderParts};
+    use crate::fastq::FastqParts;
+    use crate::HeaderParts;
 
     #[test]
     fn from_record_reuses_the_owned_buffer_for_all_fields() {
         let input = b"@read1 description\r\nA\xff\r\n+read1\r\n12";
-        let record = crate::FastqReader::new(input.as_slice())
+        let record = crate::fastq::FastqReader::new(input.as_slice())
             .vec_record()
             .unwrap()
             .unwrap();
@@ -254,7 +256,7 @@ mod tests {
     #[test]
     fn from_record_copies_borrowed_storage_and_outlives_the_reader() {
         let field = {
-            let mut reader = crate::FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
+            let mut reader = crate::fastq::FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
             let record = reader.slice_record().unwrap().unwrap();
             let pointer = record.sequence().as_ptr();
             let field = FastqField::<Bytes>::from_record(record);
@@ -269,7 +271,7 @@ mod tests {
 
     #[test]
     fn from_record_preserves_empty_fields() {
-        let record = crate::FastqReader::new(b"@\n\n+\n\n".as_slice())
+        let record = crate::fastq::FastqReader::new(b"@\n\n+\n\n".as_slice())
             .vec_record()
             .unwrap()
             .unwrap();
@@ -282,7 +284,7 @@ mod tests {
 
     #[test]
     fn empty_quality_does_not_share_the_headers_allocation() {
-        let record = crate::FastqReader::new(b"@read\n\n+\n\n".as_slice())
+        let record = crate::fastq::FastqReader::new(b"@read\n\n+\n\n".as_slice())
             .vec_record()
             .unwrap()
             .unwrap();

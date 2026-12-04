@@ -12,7 +12,7 @@
 /// FASTQ records, reading, and writing.
 ///
 /// ```
-/// use biorill::fastx::FastqReader;
+/// use biorill::fastx::fastq::FastqReader;
 ///
 /// let mut reader = FastqReader::new(b"@read1\nAC\n+\n12\n".as_slice());
 /// let record = reader.slice_record()?.unwrap();

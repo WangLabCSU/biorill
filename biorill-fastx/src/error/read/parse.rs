@@ -59,7 +59,7 @@ impl ParseError {
     ///
     /// ```
     /// use biorill_fastx::error::{ParseErrorKind, ReadError};
-    /// use biorill_fastx::FastqReader;
+    /// use biorill_fastx::fastq::FastqReader;
     ///
     /// let mut reader = FastqReader::new(b"@r\nAC\n-\n".as_slice());
     /// let Err(ReadError::Parse { source }) = reader.slice_record() else {

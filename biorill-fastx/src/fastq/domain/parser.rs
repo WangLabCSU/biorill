@@ -664,7 +664,7 @@ mod tests {
         LengthMismatch, ParseErrorKind, ParsedRecord, ParsingStep, ReadingState, RecordParser,
         RecordState,
     };
-    use crate::RecordLayout;
+    use crate::fastq::RecordLayout;
 
     #[test]
     fn invalid_lines_are_counted_only_when_lf_terminated() {

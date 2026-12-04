@@ -8,13 +8,13 @@ use stringbytes::StringBytes;
 
 mod from_record;
 
-use super::header::{Header, HeaderParts};
 use super::parts::FastqParts;
-use crate::domain::validation::{
+use crate::error::{FastqError, FieldFromUtf8Error, FieldUtf8Error};
+use crate::fastq::domain::validation::{
     check_quality, check_quality_line, check_separator, check_sequence, check_sequence_line,
     validate_lengths,
 };
-use crate::error::{FastqError, FieldFromUtf8Error, FieldUtf8Error};
+use crate::{Header, HeaderParts};
 
 /// A FASTQ record with individually editable fields.
 ///
@@ -28,7 +28,8 @@ use crate::error::{FastqError, FieldFromUtf8Error, FieldUtf8Error};
 /// # Examples
 ///
 /// ```
-/// use biorill_fastx::{FastqField, FastqParts, HeaderParts};
+/// use biorill_fastx::fastq::{FastqField, FastqParts};
+/// use biorill_fastx::HeaderParts;
 ///
 /// let parts = FastqParts::new(HeaderParts::new("read1"), "AC", "", "12");
 /// let mut field = FastqField::try_from(parts)?;
@@ -85,7 +86,8 @@ impl<T> FastqField<T> {
     /// Borrows each field, returning `FastqField<&T>`.
     ///
     /// ```
-    /// use biorill_fastx::{FastqField, FastqParts, HeaderParts};
+    /// use biorill_fastx::fastq::{FastqField, FastqParts};
+    /// use biorill_fastx::HeaderParts;
     ///
     /// let field = FastqField::try_from(FastqParts::new(
     ///     HeaderParts::from_components(String::from("read1"), String::from("note")),
@@ -184,7 +186,8 @@ impl<T: StringBytes> FastqField<T> {
     /// zero-based position in the sequence.
     ///
     /// ```
-    /// use biorill_fastx::{FastqField, FastqParts, HeaderParts};
+    /// use biorill_fastx::fastq::{FastqField, FastqParts};
+    /// use biorill_fastx::HeaderParts;
     ///
     /// let parts = FastqParts::new(HeaderParts::new("r1"), "AcUn", "", "!I~I");
     /// let field = FastqField::try_from(parts)?;
@@ -204,7 +207,8 @@ impl<T: StringBytes> FastqField<T> {
     /// zero-based position in the quality scores.
     ///
     /// ```
-    /// use biorill_fastx::{error::FastqError, FastqField, FastqParts, HeaderParts};
+    /// use biorill_fastx::{error::FastqError, HeaderParts};
+    /// use biorill_fastx::fastq::{FastqField, FastqParts};
     ///
     /// let parts = FastqParts::new(HeaderParts::new("r1"), "ACU", "", "!I~");
     /// let mut field = FastqField::try_from(parts)?;
@@ -226,7 +230,8 @@ impl<T: StringBytes> FastqField<T> {
     /// For example, `FastqField<Vec<u8>>` becomes `FastqField<&[u8]>`.
     ///
     /// ```
-    /// use biorill_fastx::{FastqField, FastqParts, HeaderParts};
+    /// use biorill_fastx::fastq::{FastqField, FastqParts};
+    /// use biorill_fastx::HeaderParts;
     ///
     /// let field = FastqField::try_from(FastqParts::new(
     ///     HeaderParts::new(b"read1".to_vec()), b"AC".to_vec(), Vec::new(), b"12".to_vec(),
@@ -253,7 +258,8 @@ impl<T: StringBytes> FastqField<T> {
     /// # Examples
     ///
     /// ```
-    /// use biorill_fastx::{FastqField, FastqParts, HeaderParts};
+    /// use biorill_fastx::fastq::{FastqField, FastqParts};
+    /// use biorill_fastx::HeaderParts;
     ///
     /// let field = FastqField::try_from(FastqParts::new(
     ///     HeaderParts::new("read1"), "AC", "", "12",
@@ -277,7 +283,8 @@ impl<T: StringBytes> FastqField<T> {
     /// See [`StringBytes::into_bytes`] for the costs of each storage type.
     ///
     /// ```
-    /// use biorill_fastx::{FastqField, FastqParts, HeaderParts};
+    /// use biorill_fastx::fastq::{FastqField, FastqParts};
+    /// use biorill_fastx::HeaderParts;
     ///
     /// let parts = FastqParts::new(HeaderParts::new("r1"), "AC", "", "12");
     /// let field = FastqField::try_from(parts)?;
@@ -296,7 +303,7 @@ impl<T: StringBytes> FastqField<T> {
     /// spare capacity may be shrunk to fit the fields.
     ///
     /// ```
-    /// use biorill_fastx::FastqReader;
+    /// use biorill_fastx::fastq::FastqReader;
     ///
     /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
     /// let record = reader.slice_record()?.unwrap();
@@ -323,7 +330,8 @@ impl<T: StringBytes> FastqField<T> {
     /// Available with the `bytes` feature.
     ///
     /// ```
-    /// use biorill_fastx::{FastqField, FastqParts, HeaderParts};
+    /// use biorill_fastx::fastq::{FastqField, FastqParts};
+    /// use biorill_fastx::HeaderParts;
     ///
     /// let parts = FastqParts::new(HeaderParts::new("r"), "AC", "", "12");
     /// let field = FastqField::try_from(parts)?;
@@ -350,7 +358,7 @@ impl<T: StringBytes> FastqField<T> {
     /// Available with the `bytes` feature.
     ///
     /// ```
-    /// use biorill_fastx::FastqReader;
+    /// use biorill_fastx::fastq::FastqReader;
     ///
     /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
     /// let record = reader.slice_record()?.unwrap();
@@ -379,7 +387,8 @@ impl<T: StringBytes> FastqField<T> {
     /// Returns [`FieldUtf8Error`] for the first invalid field.
     ///
     /// ```
-    /// use biorill_fastx::{FastqField, FastqParts, HeaderParts};
+    /// use biorill_fastx::fastq::{FastqField, FastqParts};
+    /// use biorill_fastx::HeaderParts;
     ///
     /// let field = FastqField::try_from(FastqParts::new(
     ///     HeaderParts::new(b"r1".to_vec()), b"AC".to_vec(), Vec::new(), b"12".to_vec(),
@@ -417,7 +426,8 @@ impl<T: StringBytes> FastqField<T> {
     /// are dropped.
     ///
     /// ```
-    /// use biorill_fastx::{FastqField, FastqParts, HeaderParts};
+    /// use biorill_fastx::fastq::{FastqField, FastqParts};
+    /// use biorill_fastx::HeaderParts;
     ///
     /// let field = FastqField::try_from(FastqParts::new(
     ///     HeaderParts::new(b"r1".as_slice()), b"AC", b"", b"12",
@@ -501,7 +511,7 @@ impl<T: StringBytes> FastqField<T> {
     /// Writes the record as four LF-terminated FASTQ lines.
     /// Writes a full header verbatim. A nonempty separate description follows one space.
     /// Field contents are written as-is, including non-UTF-8 bytes.
-    /// If a line's contents end in a carriage return, [`crate::FastqReader`]
+    /// If a line's contents end in a carriage return, [`crate::fastq::FastqReader`]
     /// reads that byte and the following LF as a single line ending.
     ///
     /// When writing many records to a file, reuse one [`io::BufWriter`] and
@@ -604,7 +614,8 @@ impl<'a, T: StringBytes> From<&'a FastqField<T>> for FastqField<&'a [u8]> {
     /// Replacing fields in the result does not change `field`.
     ///
     /// ```
-    /// use biorill_fastx::{FastqField, FastqParts, HeaderParts};
+    /// use biorill_fastx::fastq::{FastqField, FastqParts};
+    /// use biorill_fastx::HeaderParts;
     ///
     /// let parts = FastqParts::new(HeaderParts::new("r"), "AC", "", "12");
     /// let field = FastqField::try_from(parts)?;
@@ -626,7 +637,7 @@ impl FastqField<BytesMut> {
     /// Available with the `bytes` feature.
     ///
     /// ```
-    /// use biorill_fastx::{FastqField, FastqReader};
+    /// use biorill_fastx::fastq::{FastqField, FastqReader};
     /// use bytes::BytesMut;
     ///
     /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
@@ -708,7 +719,8 @@ mod tests {
 
     use super::{FastqError, FastqField, FieldFromUtf8Error};
     use crate::error::HeaderError;
-    use crate::{FastqParts, Header, HeaderParts};
+    use crate::fastq::FastqParts;
+    use crate::{Header, HeaderParts};
 
     #[test]
     fn into_boxed_field_reuses_exact_capacity_vectors() {
@@ -757,7 +769,7 @@ mod tests {
     #[test]
     fn freeze_reuses_split_field_storage() {
         let input = b"@read1 note\r\nA\xff\r\n+read1\r\n12";
-        let mut reader = crate::FastqReader::new(input.as_slice());
+        let mut reader = crate::fastq::FastqReader::new(input.as_slice());
         let record = reader.bytes_mut_record().unwrap().unwrap();
         let field: FastqField<BytesMut> = record.into();
         let pointers = field_pointers(&field);

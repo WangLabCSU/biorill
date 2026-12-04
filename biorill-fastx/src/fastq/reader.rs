@@ -6,9 +6,9 @@ use bytesreader::policy::DefaultPolicy;
 use bytesreader::BytesReader;
 use stringbytes::StringBytes;
 
-use crate::domain::parser::{ParsedRecord, ParsingStep, ReadingState, RecordParser};
+use super::domain::parser::{ParsedRecord, ParsingStep, ReadingState, RecordParser};
 use crate::error::ReadError;
-use crate::{FastqField, FastqRecord};
+use crate::fastq::{FastqField, FastqRecord};
 
 /// A buffered reader for four-line FASTQ records.
 ///
@@ -28,7 +28,7 @@ use crate::{FastqField, FastqRecord};
 /// with a new record after EOF; the physical line count continues.
 ///
 /// ```
-/// use biorill_fastx::FastqReader;
+/// use biorill_fastx::fastq::FastqReader;
 ///
 /// let input = b"@r note\r\nAC\r\n+r\r\n12\r\n";
 /// let mut reader = FastqReader::new(input.as_slice());
@@ -108,7 +108,7 @@ impl<R: Read> FastqReader<R> {
     /// Returns the same input and parse errors as [`Self::slice_record`].
     ///
     /// ```
-    /// use biorill_fastx::FastqReader;
+    /// use biorill_fastx::fastq::FastqReader;
     ///
     /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
     /// let record = reader.bytes_mut_record()?.unwrap();
@@ -132,7 +132,7 @@ impl<R: Read> FastqReader<R> {
     /// Returns the same input and parse errors as [`Self::slice_record`].
     ///
     /// ```
-    /// use biorill_fastx::FastqReader;
+    /// use biorill_fastx::fastq::FastqReader;
     ///
     /// let mut reader = FastqReader::new(b"@r note\nAC\n+r\n12\n".as_slice());
     /// let field = reader.slice_field()?.unwrap();
@@ -153,7 +153,7 @@ impl<R: Read> FastqReader<R> {
     /// Returns the same input and parse errors as [`Self::slice_record`].
     ///
     /// ```
-    /// use biorill_fastx::FastqReader;
+    /// use biorill_fastx::fastq::FastqReader;
     ///
     /// let field = {
     ///     let mut reader = FastqReader::new(b"@r note\nAC\n+r\n12\n".as_slice());
@@ -219,7 +219,8 @@ mod tests {
 
     use super::FastqReader;
     use crate::error::{ParseErrorKind, ReadError};
-    use crate::{FastqParts, HeaderParts};
+    use crate::fastq::FastqParts;
+    use crate::HeaderParts;
 
     #[test]
     fn vec_field_keeps_copied_fields_after_refills_and_reader_drop() {

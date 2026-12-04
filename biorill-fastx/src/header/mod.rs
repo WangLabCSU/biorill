@@ -7,12 +7,13 @@ use stringbytes::StringBytes;
 
 mod parts;
 mod set;
+mod validation;
 mod view;
 
 pub use self::parts::HeaderParts;
 pub use self::view::{HeaderBytesView, HeaderStrView};
 
-use crate::domain::validation::{check_description, check_header, check_id};
+use self::validation::{check_description, check_header, check_id};
 use crate::error::{FieldFromUtf8Error, FieldUtf8Error, HeaderError};
 
 /// The contents of a FASTQ header after the leading `@`.
@@ -94,11 +95,11 @@ impl<T: StringBytes> Header<T> {
     /// # Safety
     /// No value may contain a line feed. A separately supplied ID must also be free of ASCII spaces.
     #[inline(always)]
-    pub(in crate::domain) unsafe fn from_parts(parts: HeaderParts<T>) -> Self {
+    pub(crate) unsafe fn from_parts(parts: HeaderParts<T>) -> Self {
         Self(parts)
     }
 
-    /// Checks a complete header and preserves its spacing. Omit the leading `@` and line ending.
+    /// Checks a complete header and preserves its spacing. Omit the marker and line ending.
     ///
     /// # Errors
     /// Returns [`HeaderError::InvalidHeader`] if the header contains a line feed.

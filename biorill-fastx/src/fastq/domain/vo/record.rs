@@ -6,14 +6,14 @@ use bytes::{Buf, BufMut, Bytes, BytesMut};
 use stringbytes::{FromUtf8Error, StringBytes, Utf8Error};
 
 use super::field::FastqField;
-use super::header::{Header, HeaderBytesView, HeaderParts};
 use super::parts::FastqParts;
-use crate::domain::validation::{check_quality, check_sequence};
 use crate::error::FastqError;
+use crate::fastq::domain::validation::{check_quality, check_sequence};
+use crate::{Header, HeaderBytesView, HeaderParts};
 
 /// A complete FASTQ record in a single buffer.
 ///
-/// Records read by [`crate::FastqReader`] retain their original `@` and `+`
+/// Records read by [`crate::fastq::FastqReader`] retain their original `@` and `+`
 /// markers, header whitespace, and line endings. A nonempty final quality line
 /// may omit its newline. Constructing an owned record from [`FastqField`] or
 /// [`FastqParts`] copies and encodes the fields into a new buffer with LF endings
@@ -27,7 +27,7 @@ use crate::error::FastqError;
 /// on the borrowed fields.
 ///
 /// ```
-/// use biorill_fastx::FastqReader;
+/// use biorill_fastx::fastq::FastqReader;
 ///
 /// let input = b"@read1\r\nAC\r\n+\r\n12\r\n";
 /// let mut reader = FastqReader::new(input.as_slice());
@@ -64,7 +64,7 @@ impl<T> FastqRecord<T> {
     /// Borrows the record's buffer, returning `FastqRecord<&T>`.
     ///
     /// ```
-    /// use biorill_fastx::{FastqReader, FastqRecord};
+    /// use biorill_fastx::fastq::{FastqReader, FastqRecord};
     ///
     /// let mut reader = FastqReader::new(b"@read1\nAC\n+\n12\n".as_slice());
     /// let record = reader.vec_record()?.unwrap();
@@ -95,7 +95,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// in bytes and select its corresponding field, excluding markers and line
     /// endings. Ranges must occur in FASTQ field order without overlap.
     /// The fields must satisfy the `FastqField` constraints.
-    pub(in crate::domain) unsafe fn from_parsed(buf: T, ranges: RecordLayout) -> Self {
+    pub(in crate::fastq::domain) unsafe fn from_parsed(buf: T, ranges: RecordLayout) -> Self {
         Self { buf, ranges }
     }
 
@@ -103,7 +103,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// For example, `FastqRecord<String>` becomes `FastqRecord<&str>`.
     ///
     /// ```
-    /// use biorill_fastx::{FastqReader, FastqRecord};
+    /// use biorill_fastx::fastq::{FastqReader, FastqRecord};
     ///
     /// let mut reader = FastqReader::new(b"@read1\nAC\n+\n12\n".as_slice());
     /// let record = reader.vec_record()?.unwrap().try_into_string_record()?;
@@ -130,7 +130,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// # Examples
     ///
     /// ```
-    /// use biorill_fastx::{FastqReader, FastqRecord};
+    /// use biorill_fastx::fastq::{FastqReader, FastqRecord};
     ///
     /// let mut reader = FastqReader::new(b"@r1\nAC\n+\n12\n".as_slice());
     /// let record = reader.vec_record()?.unwrap();
@@ -150,7 +150,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// See [`StringBytes::into_bytes`] for the costs of each storage type.
     ///
     /// ```
-    /// use biorill_fastx::{FastqReader, FastqRecord};
+    /// use biorill_fastx::fastq::{FastqReader, FastqRecord};
     ///
     /// let mut reader = FastqReader::new(b"@r1\nAC\n+\n12\n".as_slice());
     /// let record = reader.slice_record()?.unwrap();
@@ -215,7 +215,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// Returns [`Utf8Error`] with the byte offset in the complete record.
     ///
     /// ```
-    /// use biorill_fastx::{FastqReader, FastqRecord};
+    /// use biorill_fastx::fastq::{FastqReader, FastqRecord};
     ///
     /// let mut reader = FastqReader::new(b"@r1\nAC\n+\n12\n".as_slice());
     /// let record = reader.slice_record()?.unwrap();
@@ -240,7 +240,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// it. Recover that storage with [`stringbytes::FromUtf8Error::into_inner`].
     ///
     /// ```
-    /// use biorill_fastx::{FastqReader, FastqRecord};
+    /// use biorill_fastx::fastq::{FastqReader, FastqRecord};
     ///
     /// let mut reader = FastqReader::new(b"@r1\nAC\n+\n12\n".as_slice());
     /// let record = reader.vec_record()?.unwrap();
@@ -261,7 +261,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// Editing the returned header leaves the record untouched.
     ///
     /// ```
-    /// use biorill_fastx::FastqReader;
+    /// use biorill_fastx::fastq::FastqReader;
     ///
     /// let mut reader = FastqReader::new(b"@r  note\nA\n+\n!\n".as_slice());
     /// let record = reader.slice_record()?.unwrap();
@@ -417,7 +417,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// To format the fields as FASTQ text:
     ///
     /// ```
-    /// use biorill_fastx::{FastqField, FastqReader};
+    /// use biorill_fastx::fastq::{FastqField, FastqReader};
     ///
     /// let mut reader = FastqReader::new(b"@read1\nAC\n+\n12\n".as_slice());
     /// let record = reader.slice_record()?.unwrap();
@@ -458,7 +458,8 @@ impl FastqRecord<Vec<u8>> {
     /// Uses four LF-terminated lines. A full header is copied verbatim.
     ///
     /// ```
-    /// use biorill_fastx::{FastqField, FastqParts, FastqRecord, HeaderParts};
+    /// use biorill_fastx::fastq::{FastqField, FastqParts, FastqRecord};
+    /// use biorill_fastx::HeaderParts;
     ///
     /// let parts = FastqParts::new(HeaderParts::from_components("r", "note"), "AC", "", "12");
     /// let field = FastqField::try_from(parts)?;
@@ -510,7 +511,7 @@ impl<'a, T: StringBytes> From<&'a FastqRecord<T>> for FastqRecord<&'a [u8]> {
     /// Borrows the complete record as byte storage, without allocating or copying.
     ///
     /// ```
-    /// use biorill_fastx::{FastqReader, FastqRecord};
+    /// use biorill_fastx::fastq::{FastqReader, FastqRecord};
     ///
     /// let mut reader = FastqReader::new(b"@r\r\nAC\r\n+\r\n12\r\n".as_slice());
     /// let record = reader.vec_record()?.unwrap();
@@ -533,7 +534,7 @@ impl<'a, T: StringBytes> TryFrom<&'a FastqRecord<T>> for FastqRecord<&'a str> {
     /// Returns [`Utf8Error`] with the byte offset in the complete record.
     ///
     /// ```
-    /// use biorill_fastx::{FastqReader, FastqRecord};
+    /// use biorill_fastx::fastq::{FastqReader, FastqRecord};
     ///
     /// let mut reader = FastqReader::new(b"@r\r\nAC\r\n+\r\n12\r\n".as_slice());
     /// let record = reader.vec_record()?.unwrap();
@@ -557,7 +558,7 @@ impl FastqRecord<Bytes> {
     /// Available with the `bytes` feature.
     ///
     /// ```
-    /// use biorill_fastx::FastqReader;
+    /// use biorill_fastx::fastq::FastqReader;
     ///
     /// let mut reader = FastqReader::new(b"@r note\nAC\n+r\n12\n".as_slice());
     /// let record = reader.vec_record()?.unwrap().into_bytes_record();
@@ -588,7 +589,7 @@ impl FastqRecord<BytesMut> {
     /// Available with the `bytes` feature.
     ///
     /// ```
-    /// use biorill_fastx::FastqReader;
+    /// use biorill_fastx::fastq::FastqReader;
     ///
     /// let input = b"@r\r\nAC\r\n+\r\n12\r\n";
     /// let mut reader = FastqReader::new(input.as_slice());
@@ -614,7 +615,7 @@ impl FastqRecord<BytesMut> {
     /// Available with the `bytes` feature.
     ///
     /// ```
-    /// use biorill_fastx::FastqReader;
+    /// use biorill_fastx::fastq::FastqReader;
     ///
     /// let mut reader = FastqReader::new(b"@r note\nAC\n+r\n12\n".as_slice());
     /// let field = reader.bytes_mut_record()?.unwrap().split_bytes_mut_field();
@@ -674,7 +675,8 @@ impl<T: StringBytes> TryFrom<FastqParts<T>> for FastqRecord<Vec<u8>> {
     /// Nucleotide and quality-character checks remain optional.
     ///
     /// ```
-    /// use biorill_fastx::{FastqParts, FastqRecord, HeaderParts};
+    /// use biorill_fastx::fastq::{FastqParts, FastqRecord};
+    /// use biorill_fastx::HeaderParts;
     ///
     /// let record = FastqRecord::<Vec<u8>>::try_from(
     ///     FastqParts::new(HeaderParts::new("r"), "AC", "", "12"),
@@ -700,7 +702,8 @@ mod tests {
 
     use super::{FastqRecord, RecordLayout};
     use crate::error::FastqError;
-    use crate::{FastqField, FastqParts, FastqReader, HeaderParts};
+    use crate::fastq::{FastqField, FastqParts, FastqReader};
+    use crate::HeaderParts;
 
     const DATA: &[u8] = b"@read1\tnote\r\nAC\r\n+read1\r\n12\r\n";
 

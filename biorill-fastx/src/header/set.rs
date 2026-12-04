@@ -4,8 +4,8 @@ use std::mem;
 use bytes::{Buf, Bytes, BytesMut};
 use memchr::memchr;
 
+use super::validation::{check_description, check_id};
 use super::{Header, HeaderParts};
-use crate::domain::validation::{check_description, check_id};
 use crate::error::HeaderError;
 
 impl<'a> Header<&'a [u8]> {

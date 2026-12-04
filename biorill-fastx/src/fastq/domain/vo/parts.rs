@@ -1,17 +1,18 @@
 use std::ops::Deref;
 
-use super::header::HeaderParts;
+use crate::HeaderParts;
 
 /// FASTQ fields that can be edited directly.
 ///
-/// Convert the parts to [`crate::FastqField`] to check the header, the other
+/// Convert the parts to [`crate::fastq::FastqField`] to check the header, the other
 /// lines and the sequence and quality lengths.
-/// Converting to [`crate::FastqRecord`] also copies and encodes them into a new
+/// Converting to [`crate::fastq::FastqRecord`] also copies and encodes them into a new
 /// buffer containing a complete FASTQ record.
-/// Use [`crate::FastqField::into_parts`] to take fields out for further editing.
+/// Use [`crate::fastq::FastqField::into_parts`] to take fields out for further editing.
 ///
 /// ```
-/// use biorill_fastx::{FastqField, FastqParts, HeaderParts};
+/// use biorill_fastx::fastq::{FastqField, FastqParts};
+/// use biorill_fastx::HeaderParts;
 ///
 /// let mut parts = FastqParts::new(HeaderParts::new("read1"), "AC", "", "12");
 /// parts.header = HeaderParts::from_components("read1", "UMI:AC");
@@ -48,7 +49,8 @@ impl<T> FastqParts<T> {
     /// Borrows each field, returning `FastqParts<&T>`.
     ///
     /// ```
-    /// use biorill_fastx::{FastqParts, HeaderParts};
+    /// use biorill_fastx::fastq::FastqParts;
+    /// use biorill_fastx::HeaderParts;
     ///
     /// let parts = FastqParts::new(
     ///     HeaderParts::new(String::from("read1\tnote")), String::from("AC"),
@@ -70,7 +72,8 @@ impl<T> FastqParts<T> {
     /// For example, `FastqParts<String>` becomes `FastqParts<&str>`.
     ///
     /// ```
-    /// use biorill_fastx::{FastqParts, HeaderParts};
+    /// use biorill_fastx::fastq::FastqParts;
+    /// use biorill_fastx::HeaderParts;
     ///
     /// let parts = FastqParts::new(
     ///     HeaderParts::new(String::from("read1")), String::from("AC"),
