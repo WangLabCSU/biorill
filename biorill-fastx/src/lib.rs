@@ -62,7 +62,7 @@ mod reader;
 pub use self::domain::{
     FastqError, FastqField, FastqParts, FastqRecord, FieldFromUtf8Error, FieldUtf8Error, Header,
     HeaderBytesView, HeaderError, HeaderParts, HeaderStrView, LengthMismatch, ParseError,
-    RecordLayout,
+    ParseErrorKind, RecordLayout,
 };
 pub use self::error::Error;
 pub use self::reader::FastqReader;

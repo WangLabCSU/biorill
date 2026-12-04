@@ -217,7 +217,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::FastqReader;
-    use crate::{Error, FastqParts, HeaderParts, ParseError};
+    use crate::{Error, FastqParts, HeaderParts, ParseErrorKind};
 
     type Result<T> = std::result::Result<T, Error>;
 
@@ -358,9 +358,7 @@ mod tests {
             let mut reader = FastqReader::with_capacity(capacity, input.as_slice());
             assert!(matches!(
                 reader.vec_record(),
-                Err(Error::Parse {
-                    source: ParseError::UnexpectedEof { line: 3, .. },
-                })
+                Err(Error::Parse { source }) if source.kind() == &ParseErrorKind::MissingQuality && source.line() == 3
             ));
             assert_eq!(reader.reader.buffer(), input);
         }
@@ -378,9 +376,7 @@ mod tests {
                     .expect_err("missing quality line must fail");
                 assert!(matches!(
                     error,
-                    Error::Parse {
-                        source: ParseError::UnexpectedEof { line: 3, .. }
-                    }
+                    Error::Parse { source } if source.kind() == &ParseErrorKind::MissingQuality && source.line() == 3
                 ));
                 assert_eq!(reader.offset(), 3);
 
@@ -591,8 +587,8 @@ mod tests {
                     };
                     assert_eq!(source.line(), expected_line);
                     assert!(matches!(
-                        source,
-                        ParseError::InvalidHeader { .. } | ParseError::InvalidSeparator { .. }
+                        source.kind(),
+                        ParseErrorKind::InvalidHeader | ParseErrorKind::InvalidSeparator
                     ));
                 }
             }
@@ -650,27 +646,27 @@ mod tests {
         for (input, expected, expected_line) in [
             (
                 "réad\n",
-                r#"expected a FASTQ header starting with '@', found "réad" (complete lines read: 1)"#,
+                "expected a FASTQ header starting with '@' (lines read: 1)\nréad",
                 1,
             ),
             (
                 "@réad 描述\nAC\n错误\n",
-                r#"FASTQ record "@réad 描述" (complete lines read: 3): expected a separator starting with '+', found "错误""#,
+                "FASTQ record (lines read: 3): expected a separator starting with '+'\n@réad 描述\nAC\n错误",
                 3,
             ),
             (
                 "@réad 描述\nAC\n+réad\n1\n",
-                r#"FASTQ record "@réad 描述" (complete lines read: 4): sequence and quality must have the same byte length (sequence: 2, quality: 1)"#,
+                "FASTQ record (lines read: 4): sequence and quality must have the same byte length (sequence: 2, quality: 1)\n@réad 描述\nAC\n+réad\n1",
                 4,
             ),
             (
                 "@réad 描述",
-                r#"FASTQ record "@réad 描述" (complete lines read: 0): input ended before the sequence line"#,
+                "FASTQ record (lines read: 0): input ended before the sequence line\n@réad 描述",
                 0,
             ),
             (
                 "@réad 描述\nAC\n+\n",
-                r#"FASTQ record "@réad 描述" (complete lines read: 3): input ended before the quality line"#,
+                "FASTQ record (lines read: 3): input ended before the quality line\n@réad 描述\nAC\n+",
                 3,
             ),
         ] {
@@ -687,16 +683,20 @@ mod tests {
 
     #[test]
     fn failures_identify_the_kind_and_physical_line_across_buffer_sizes() {
-        let cases: &[(&[u8], &str, usize)] = &[
-            (b"read1", "header", 0),
-            (b"\nread1\nAC\n+\n12\n", "header", 2),
-            (b"@read1\n", "incomplete", 1),
-            (b"@read1\nAC\n", "incomplete", 2),
-            (b"@read1\nAC\n+\n", "incomplete", 3),
-            (b"@read1\nAC\nwrong\n12\n", "separator", 3),
-            (b"@read1\nAC\n\n12\n", "separator", 3),
-            (b"\r\n@read1\r\nAC\r\n+\r\n1\r\n", "length", 5),
-            (b"@read1\nAC\n+\n1", "length", 3),
+        let cases: &[(&[u8], &ParseErrorKind, usize)] = &[
+            (b"read1", &ParseErrorKind::InvalidHeader, 0),
+            (b"\nread1\nAC\n+\n12\n", &ParseErrorKind::InvalidHeader, 2),
+            (b"@read1\n", &ParseErrorKind::MissingSequence, 1),
+            (b"@read1\nAC", &ParseErrorKind::MissingSeparator, 1),
+            (b"@read1\nAC\n", &ParseErrorKind::MissingSeparator, 2),
+            (b"@read1\nAC\n+", &ParseErrorKind::MissingQuality, 2),
+            (b"@read1\nAC\n+\n", &ParseErrorKind::MissingQuality, 3),
+            (
+                b"@read1\nAC\nwrong\n12\n",
+                &ParseErrorKind::InvalidSeparator,
+                3,
+            ),
+            (b"@read1\nAC\n\n12\n", &ParseErrorKind::InvalidSeparator, 3),
         ];
         for &(input, expected_kind, expected_line) in cases {
             for capacity in 0..=input.len() + 1 {
@@ -705,22 +705,9 @@ mod tests {
                 let Error::Parse { source: parse } = error else {
                     panic!("expected a parse error: {error}");
                 };
-                let line = parse.line();
+                assert_eq!(parse.kind(), expected_kind);
+                assert_eq!(parse.line(), expected_line);
                 let diagnostic = parse.to_string();
-                let kind = match parse {
-                    ParseError::InvalidHeader { .. } => "header",
-                    ParseError::InvalidSeparator { .. } => "separator",
-                    ParseError::UnexpectedEof { .. } => "incomplete",
-                    ParseError::LengthMismatch {
-                        sequence_len,
-                        quality_len,
-                        ..
-                    } => {
-                        assert_eq!((sequence_len, quality_len), (2, 1));
-                        "length"
-                    }
-                };
-                assert_eq!((kind, line), (expected_kind, expected_line));
                 let offset = reader.offset();
                 let Error::Parse { source } = reader.slice_record().unwrap_err() else {
                     panic!("retry must return the same parse error");
@@ -730,6 +717,34 @@ mod tests {
                     (expected_line, diagnostic)
                 );
                 assert_eq!(reader.offset(), offset);
+            }
+        }
+    }
+
+    #[test]
+    fn length_mismatch_reports_both_lengths_across_buffer_sizes() {
+        for (input, expected_line) in [
+            (b"\r\n@read1\r\nAC\r\n+\r\n1\r\n".as_slice(), 5),
+            (b"@read1\nAC\n+\n1", 3),
+        ] {
+            for capacity in 0..=input.len() + 1 {
+                let mut reader = FastqReader::with_capacity(capacity, input);
+                let owned = reader.vec_record().unwrap_err();
+                let offset = reader.offset();
+                let retry = reader.slice_record().unwrap_err();
+                assert_eq!(reader.offset(), offset);
+                assert_eq!(owned.to_string(), retry.to_string());
+                for error in [owned, retry] {
+                    let Error::Parse { source } = error else {
+                        panic!("expected a parse error");
+                    };
+                    let ParseErrorKind::LengthMismatch(lengths) = source.kind() else {
+                        panic!("expected unequal sequence and quality lengths");
+                    };
+                    assert_eq!(lengths.sequence_len(), 2);
+                    assert_eq!(lengths.quality_len(), 1);
+                    assert_eq!(source.line(), expected_line);
+                }
             }
         }
     }

@@ -31,18 +31,16 @@ mod tests {
     use std::error::Error as _;
 
     use super::*;
+    use crate::ParseErrorKind;
 
     #[test]
     fn parse_errors_preserve_the_line_and_domain_cause() {
         let error = Error::Parse {
-            source: ParseError::InvalidHeader {
-                line: 42,
-                record: "SEQ_ID".into(),
-            },
+            source: ParseError::new(ParseErrorKind::InvalidHeader, 42, "SEQ_ID".into()),
         };
         assert_eq!(
             error.to_string(),
-            r#"expected a FASTQ header starting with '@', found "SEQ_ID" (complete lines read: 42)"#
+            "expected a FASTQ header starting with '@' (lines read: 42)\nSEQ_ID"
         );
         assert!(error.source().unwrap().is::<ParseError>());
     }

@@ -3,7 +3,7 @@ use std::fmt;
 use thiserror::Error;
 
 /// Sequence and quality have different byte lengths.
-#[derive(Debug, Error)]
+#[derive(Debug, PartialEq, Eq, Error)]
 #[error("sequence and quality must have the same byte length (sequence: {sequence_len}, quality: {quality_len})")]
 pub struct LengthMismatch {
     /// The sequence byte length.

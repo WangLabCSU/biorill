@@ -5,117 +5,131 @@ use thiserror::Error;
 use super::LengthMismatch;
 
 /// A four-line FASTQ record could not be parsed.
-///
-/// The message includes the number of complete lines read. The `record` field
-/// holds the lines available for the failing record, joined with a newline.
-/// Invalid UTF-8 is shown with the replacement character.
 #[derive(Debug, Error)]
-pub enum ParseError {
+pub struct ParseError {
+    #[source]
+    kind: ParseErrorKind,
+    line: usize,
+    record: String,
+}
+
+/// The reason a FASTQ record could not be parsed.
+#[derive(Debug, PartialEq, Eq, Error)]
+pub enum ParseErrorKind {
     /// The first line does not start with `@`.
-    #[error(
-        "expected a FASTQ header starting with '@', found {} (complete lines read: {line})",
-        preview(record)
-    )]
-    InvalidHeader { line: usize, record: String },
+    #[error("expected a FASTQ header starting with '@'")]
+    InvalidHeader,
     /// The sequence and quality byte lengths differ.
-    #[error("FASTQ record {} (complete lines read: {line}): {}", header_preview(record), LengthMismatch::new(*.sequence_len, *.quality_len))]
-    LengthMismatch {
-        line: usize,
-        record: String,
-        sequence_len: usize,
-        quality_len: usize,
-    },
+    #[error("{0}")]
+    LengthMismatch(#[from] LengthMismatch),
     /// The third line does not start with `+`.
-    #[error("FASTQ record {} (complete lines read: {line}): expected a separator starting with '+', found {}", header_preview(record), preview(record.rsplit('\n').next().unwrap_or_default()))]
-    InvalidSeparator { line: usize, record: String },
-    /// The input ended before all four record lines were supplied.
-    #[error(
-        "FASTQ record {} (complete lines read: {line}): input ended before the {} line",
-        header_preview(record),
-        missing_line(record)
-    )]
-    UnexpectedEof { line: usize, record: String },
+    #[error("expected a separator starting with '+'")]
+    InvalidSeparator,
+    /// The input ended before the sequence line.
+    #[error("input ended before the sequence line")]
+    MissingSequence,
+    /// The input ended before the separator line.
+    #[error("input ended before the separator line")]
+    MissingSeparator,
+    /// The input ended before the quality line.
+    #[error("input ended before the quality line")]
+    MissingQuality,
 }
 
 impl ParseError {
-    /// Returns the number of completed physical lines at the error.
-    /// Includes a rejected line's newline when present. An incomplete final
-    /// line without a newline is not counted; the result can therefore be zero.
+    /// Creates an error with the number of complete lines read and the record text so far.
+    pub fn new(kind: ParseErrorKind, line: usize, record: String) -> Self {
+        Self { kind, line, record }
+    }
+
+    /// Returns the reason parsing failed.
+    pub fn kind(&self) -> &ParseErrorKind {
+        &self.kind
+    }
+
+    /// Returns the number of complete physical lines read up to the error.
+    /// A rejected line counts if it ends with a newline. The result can be zero.
     pub fn line(&self) -> usize {
-        match self {
-            Self::InvalidHeader { line, .. }
-            | Self::LengthMismatch { line, .. }
-            | Self::InvalidSeparator { line, .. }
-            | Self::UnexpectedEof { line, .. } => *line,
-        }
+        self.line
+    }
+
+    /// Returns the record text captured up to the error.
+    /// The reader joins the lines with `\n` and replaces invalid UTF-8 with `�`.
+    ///
+    /// ```
+    /// use biorill_fastx::{Error, FastqReader, ParseErrorKind};
+    ///
+    /// let mut reader = FastqReader::new(b"@r\nAC\n-\n".as_slice());
+    /// let Err(Error::Parse { source }) = reader.slice_record() else {
+    ///     panic!("expected an invalid separator");
+    /// };
+    /// assert_eq!(source.kind(), &ParseErrorKind::InvalidSeparator);
+    /// assert_eq!(source.record(), "@r\nAC\n-");
+    /// ```
+    pub fn record(&self) -> &str {
+        &self.record
     }
 }
 
-fn header_preview(record: &str) -> impl fmt::Display + '_ {
-    preview(record.split('\n').next().unwrap_or_default())
-}
-
-fn preview(line: &str) -> impl fmt::Display + '_ {
-    fmt::from_fn(move |f| {
-        if line.is_empty() {
-            return f.write_str("an empty line");
+impl fmt::Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.kind == ParseErrorKind::InvalidHeader {
+            writeln!(f, "{} (lines read: {})", self.kind, self.line)?;
+        } else {
+            writeln!(f, "FASTQ record (lines read: {}): {}", self.line, self.kind)?;
         }
-        match line.char_indices().nth(60) {
-            Some((end, _)) => write!(f, "{:?}…", &line[..end]),
-            None => write!(f, "{line:?}"),
-        }
-    })
-}
-
-fn missing_line(record: &str) -> &'static str {
-    // A newline separates each available field, including an empty sequence.
-    match record.splitn(3, '\n').count() {
-        1 => "sequence",
-        2 => "separator",
-        _ => "quality",
+        f.write_str(&self.record)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::ParseError;
+    use std::error::Error as _;
+
+    use super::{LengthMismatch, ParseError, ParseErrorKind};
+
+    #[test]
+    fn length_mismatch_is_reachable_through_the_parse_error_chain() {
+        let error = ParseError::new(LengthMismatch::new(2, 1).into(), 4, "@r\nAC\n+\n!".into());
+        let kind = error
+            .source()
+            .unwrap()
+            .downcast_ref::<ParseErrorKind>()
+            .unwrap();
+        assert_eq!(kind, error.kind());
+        let lengths = kind
+            .source()
+            .unwrap()
+            .downcast_ref::<LengthMismatch>()
+            .unwrap();
+        assert_eq!((lengths.sequence_len(), lengths.quality_len()), (2, 1));
+    }
 
     #[test]
     fn truncation_after_an_empty_sequence_names_the_missing_separator() {
-        let error = ParseError::UnexpectedEof {
-            line: 2,
-            record: "@r\n".into(),
-        };
+        let error = ParseError::new(ParseErrorKind::MissingSeparator, 2, "@r\n".into());
         assert_eq!(
             error.to_string(),
-            r#"FASTQ record "@r" (complete lines read: 2): input ended before the separator line"#
+            "FASTQ record (lines read: 2): input ended before the separator line\n@r\n"
         );
     }
 
     #[test]
-    fn an_empty_separator_is_reported_as_an_empty_line() {
-        let error = ParseError::InvalidSeparator {
-            line: 3,
-            record: "@r\nAC\n".into(),
-        };
+    fn invalid_separator_message_preserves_the_empty_separator_line() {
+        let error = ParseError::new(ParseErrorKind::InvalidSeparator, 3, "@r\nAC\n".into());
         assert_eq!(
             error.to_string(),
-            r#"FASTQ record "@r" (complete lines read: 3): expected a separator starting with '+', found an empty line"#
+            "FASTQ record (lines read: 3): expected a separator starting with '+'\n@r\nAC\n"
         );
     }
 
     #[test]
-    fn a_long_header_preview_ends_at_a_character_boundary() {
+    fn invalid_header_message_includes_the_entire_long_header() {
         let prefix = "读".repeat(60);
-        let error = ParseError::InvalidHeader {
-            line: 1,
-            record: format!("{prefix}末"),
-        };
+        let error = ParseError::new(ParseErrorKind::InvalidHeader, 1, format!("{prefix}末"));
         assert_eq!(
             error.to_string(),
-            format!(
-                r#"expected a FASTQ header starting with '@', found "{prefix}"… (complete lines read: 1)"#
-            )
+            format!("expected a FASTQ header starting with '@' (lines read: 1)\n{prefix}末")
         );
     }
 }
