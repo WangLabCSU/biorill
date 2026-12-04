@@ -22,6 +22,10 @@
 //! [`FastqReader::slice_field`] borrows fields directly; [`FastqReader::vec_field`]
 //! copies them into independent byte vectors.
 //!
+//! With Rust nightly, enable the `nightly` feature to let [`FastqReader`] use
+//! `Read::read_buf` when filling its buffer. On 32-bit ARMv7 targets, this
+//! feature also lets `check_quality` use NEON when the CPU supports it.
+//!
 //! [`FastqRecord::write`] and [`FastqField::write`] write FASTQ with LF endings
 //! and preserve full header bytes. A nonempty separate description follows one space.
 //! Separator values exclude the leading
@@ -49,12 +53,12 @@
 //! ```
 #![deny(unnameable_types, unreachable_pub)]
 #![cfg_attr(
-    target_arch = "arm",
-    feature(arm_target_feature, stdarch_arm_feature_detection)
-)]
-#![cfg_attr(
-    all(target_arch = "arm", target_feature = "v7"),
-    feature(stdarch_arm_neon_intrinsics)
+    all(feature = "nightly", target_arch = "arm", target_feature = "v7"),
+    feature(
+        arm_target_feature,
+        stdarch_arm_feature_detection,
+        stdarch_arm_neon_intrinsics
+    )
 )]
 
 mod domain;

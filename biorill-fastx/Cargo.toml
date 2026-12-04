@@ -6,11 +6,12 @@ edition = "2021"
 
 [features]
 bytes = ["dep:bytes", "stringbytes/bytes"]
+nightly = ["bytesreader/nightly"]
 simdutf8 = ["stringbytes/simd"]
 
 [dependencies]
-bytesreader = "0.0.4"
 thiserror.workspace = true
+bytesreader = "0.0.4"
 stringbytes = "0.0.6"
 bytes = { version = "1.12.*", optional = true }
 memchr = "2.8.*"

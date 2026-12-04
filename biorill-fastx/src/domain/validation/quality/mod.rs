@@ -1,20 +1,32 @@
-use multiversion::{multiversion, target::match_target};
-
 #[cfg(target_arch = "aarch64")]
 mod aarch64;
-#[cfg(all(target_arch = "arm", target_feature = "v7"))]
+#[cfg(all(feature = "nightly", target_arch = "arm", target_feature = "v7"))]
 mod armv7;
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 mod wasm32;
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 mod x86_64;
 
+// On 32-bit ARM, multiversion generates #[target_feature(enable = "neon")] for
+// `arm+neon` and uses is_arm_feature_detected!("neon") for runtime dispatch.
+// Both require Rust nightly even if the CPU never selects the NEON version.
+// Skip the macro and use SWAR directly unless this is ARMv7 with our `nightly` feature.
+#[cfg(all(
+    target_arch = "arm",
+    not(all(feature = "nightly", target_feature = "v7"))
+))]
+pub(super) use self::check_quality_swar as check_quality;
+
 // match_target selects a kernel at compile time for each generated version.
 // When runtime dispatch is needed, multiversion selects the first supported
 // target in the list below and caches that choice. If the compilation target
 // already supports the first applicable target, runtime dispatch is unnecessary.
 // Wasm selects SIMD128 only through compilation target features.
-#[multiversion(
+#[cfg(any(
+    not(target_arch = "arm"),
+    all(feature = "nightly", target_feature = "v7")
+))]
+#[multiversion::multiversion(
     targets(
         "x86_64+avx512bw", "x86+avx512bw",
         "x86_64+avx2", "x86+avx2",
@@ -26,7 +38,7 @@ mod x86_64;
     attrs(allow(dead_code))
 )]
 pub(super) fn check_quality(quality: &[u8]) -> Option<usize> {
-    match_target! {
+    multiversion::target::match_target! {
         "x86_64+avx512bw" | "x86+avx512bw" => {
             // SAFETY: this version enables AVX-512BW, which implies AVX-512F.
             // multiversion selects it only when the compilation target or
@@ -46,15 +58,9 @@ pub(super) fn check_quality(quality: &[u8]) -> Option<usize> {
             unsafe { aarch64::neon(quality) }
         },
         "arm+neon" => {
-            // Rust exposes these intrinsics only for ARMv7 compilation targets
-            // or later. This cfg controls their availability, not CPU detection.
-            #[cfg(target_feature = "v7")]
             // SAFETY: the compilation target enables ARMv7, and multiversion
             // establishes NEON support for this version.
             unsafe { armv7::neon(quality) }
-
-            #[cfg(not(target_feature = "v7"))]
-            { check_quality_swar(quality) }
         },
         "wasm32+simd128" => {
             // SAFETY: this branch exists only when the target enables SIMD128.
@@ -69,7 +75,7 @@ pub(super) fn check_quality(quality: &[u8]) -> Option<usize> {
     dead_code,
     reason = "the compilation target may make SIMD unconditional"
 )]
-fn check_quality_swar(quality: &[u8]) -> Option<usize> {
+pub(super) fn check_quality_swar(quality: &[u8]) -> Option<usize> {
     // SWAR checks several bytes with ordinary integer operations: one usize
     // holds 8 bytes on a 64-bit target, or 4 on a 32-bit target.
     const WORD_BYTES: usize = (usize::BITS / 8) as usize;

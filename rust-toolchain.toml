@@ -1,4 +1,3 @@
 [toolchain]
-# The 32-bit ARM quality checker uses nightly ARM feature detection and NEON intrinsics.
-channel = "nightly"
+channel = "stable"
 profile = "minimal"
