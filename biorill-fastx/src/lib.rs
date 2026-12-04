@@ -1,6 +1,6 @@
 //! Read, edit, and write [FASTA](fasta) and [FASTQ](fastq) records.
 //!
-//! Both formats use [`Header`] for the sequence ID and description.
+//! FASTQ fields keep the full header; FASTQ parts store the sequence ID and description separately.
 //! With Rust nightly, enable the `nightly` feature to use `Read::read_buf`
 //! when filling either reader. On 32-bit ARMv7 targets, this feature also
 //! lets FASTQ quality checks use NEON when the CPU supports it.

@@ -1,3 +1,4 @@
+mod encode;
 mod field;
 mod parts;
 mod record;

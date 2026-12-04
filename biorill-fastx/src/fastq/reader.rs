@@ -33,8 +33,7 @@ use crate::fastq::{FastqField, FastqRecord};
 /// let input = b"@r note\r\nAC\r\n+r\r\n12\r\n";
 /// let mut reader = FastqReader::new(input.as_slice());
 /// let record = reader.slice_record()?.unwrap();
-/// let header = record.header();
-/// assert_eq!(header.id(), b"r");
+/// /// assert_eq!(record.seqid(), b"r");
 /// assert_eq!(record.sequence(), b"AC");
 /// assert_eq!(record.into_parts().0, input);
 /// assert!(reader.slice_record()?.is_none());
@@ -159,7 +158,7 @@ impl<R: Read> FastqReader<R> {
     ///     let mut reader = FastqReader::new(b"@r note\nAC\n+r\n12\n".as_slice());
     ///     reader.vec_field()?.unwrap()
     /// };
-    /// assert_eq!(field.id(), b"r");
+    /// assert_eq!(field.seqid(), b"r");
     /// assert_eq!(field.sequence(), b"AC");
     /// # Ok::<(), biorill_fastx::fastq::error::FastqReadError>(())
     /// ```
@@ -220,7 +219,6 @@ mod tests {
     use super::FastqReader;
     use crate::fastq::error::{FastqReadError, ParseErrorKind};
     use crate::fastq::FastqParts;
-    use crate::HeaderParts;
 
     #[test]
     fn vec_field_keeps_copied_fields_after_refills_and_reader_drop() {
@@ -228,15 +226,15 @@ mod tests {
         let mut reader = FastqReader::with_capacity(5, input.as_slice());
         let field = reader.vec_field().unwrap().unwrap();
         let next = reader.slice_record().unwrap().unwrap();
-        let header = next.header();
-        assert_eq!(header.id(), b"next");
+        assert_eq!(next.header(), b"next");
         assert_eq!(next.sequence(), b"G");
         assert!(reader.vec_field().unwrap().is_none());
         drop(reader);
         assert_eq!(
             field.into_parts(),
             FastqParts::new(
-                HeaderParts::Full(b"r note".to_vec()),
+                b"r".to_vec(),
+                b"note".to_vec(),
                 b"AC".to_vec(),
                 b"r".to_vec(),
                 b"12".to_vec()
@@ -251,11 +249,11 @@ mod tests {
         reader.reader.read_more().unwrap();
         let pointer = reader.reader.buffer().as_ptr();
         let field = reader.slice_field().unwrap().unwrap();
-        assert_eq!(field.id().as_ptr(), pointer.wrapping_add(1));
+        assert_eq!(field.seqid().as_ptr(), pointer.wrapping_add(1));
         assert_eq!(field.sequence().as_ptr(), pointer.wrapping_add(9));
         assert_eq!(
             field.into_parts(),
-            FastqParts::new(HeaderParts::Full(b"r note".as_slice()), b"AC", b"r", b"12")
+            FastqParts::new(b"r".as_slice(), b"note".as_slice(), b"AC", b"r", b"12")
         );
         assert_eq!(reader.offset(), 4);
         let record = reader.slice_record().unwrap().unwrap();
@@ -364,9 +362,8 @@ mod tests {
         for capacity in 0..=input.len() + 1 {
             let mut reader = FastqReader::with_capacity(capacity, input.as_slice());
             let record = reader.vec_record().unwrap().unwrap();
-            let header = record.header();
             assert_eq!(
-                header.components(),
+                (record.seqid(), record.desc()),
                 (b"first".as_slice(), b"note \t".as_slice())
             );
             assert_eq!(record.sequence(), b" \t");
@@ -657,7 +654,8 @@ mod tests {
             assert_eq!(
                 field.into_parts(),
                 FastqParts::new(
-                    HeaderParts::Full(b"first\tnote".as_slice()),
+                    b"first\tnote".as_slice(),
+                    b"".as_slice(),
                     b"A\xff",
                     b"+first",
                     b"12",
@@ -669,7 +667,7 @@ mod tests {
             let empty = record.field();
             assert_eq!(
                 empty.into_parts(),
-                FastqParts::new(HeaderParts::Full(b"third".as_slice()), b"", b"third", b""),
+                FastqParts::new(b"third".as_slice(), b"".as_slice(), b"", b"third", b""),
             );
             assert_eq!(reader.slice_record().unwrap().unwrap().into_parts().0, last);
             assert!(reader.slice_record().unwrap().is_none());
@@ -699,9 +697,8 @@ mod tests {
             assert_eq!(reader.offset(), 12);
             drop(reader);
 
-            let header = first_record.header();
             assert_eq!(
-                header.components(),
+                first_record.header_components(),
                 (b"first".as_slice(), b"note".as_slice())
             );
             assert_eq!(first_record.separator(), b"first");
@@ -748,8 +745,7 @@ mod tests {
             assert!(reader.vec_record().unwrap().is_none());
             assert_eq!(reader.offset(), 4);
             let second = reader.slice_record().unwrap().unwrap();
-            let header = second.header();
-            assert_eq!(header.id(), b"second");
+            assert_eq!(second.seqid(), b"second");
             assert_eq!(second.sequence(), b"TG");
             assert_eq!(second.quality(), b"23");
             assert_eq!(reader.offset(), 8);
@@ -772,7 +768,8 @@ mod tests {
             assert_eq!(
                 first.parts(),
                 FastqParts::new(
-                    HeaderParts::Full(b"r1\tMIRE{UMI:AC}".as_slice()),
+                    b"r1\tMIRE{UMI:AC}".as_slice(),
+                    b"".as_slice(),
                     b"A\xff",
                     b"r1",
                     b"!~",
@@ -780,7 +777,7 @@ mod tests {
             );
             assert_eq!(
                 second.parts(),
-                FastqParts::new(HeaderParts::Full(b"r2".as_slice()), b"TG", b"", b"12")
+                FastqParts::new(b"r2".as_slice(), b"".as_slice(), b"TG", b"", b"12")
             );
             assert_eq!(
                 first.into_parts().0,

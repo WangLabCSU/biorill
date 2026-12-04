@@ -11,9 +11,9 @@ pub enum HeaderError {
         /// The rejected byte.
         byte: u8,
     },
-    /// A separately supplied ID contains an ASCII space or line feed.
-    #[error("identifier must fit on one line and contain no ASCII spaces")]
-    InvalidId,
+    /// A separately supplied sequence ID contains an ASCII space or line feed.
+    #[error("sequence identifier must fit on one line and contain no ASCII spaces")]
+    InvalidSeqid,
     /// A separately supplied description contains a line feed.
     #[error("unexpected newline in description at byte offset {index}")]
     InvalidDescription {

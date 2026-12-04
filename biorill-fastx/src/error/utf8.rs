@@ -6,13 +6,12 @@ use thiserror::Error;
 /// A record field could not be borrowed as UTF-8 text.
 ///
 /// ```
-/// use biorill_fastx::Header;
+/// use biorill_fastx::fastq::FastqField;
 ///
-/// let header = Header::from_components(b"r1".as_slice(), b"A\xff")?;
-/// let error = header.try_str_view().unwrap_err();
-/// assert_eq!(error.field, "description");
+/// let fields = FastqField::new(b"A\xff".as_slice(), b"A", b"", b"!");
+/// let error = fields.try_str_field().unwrap_err();
+/// assert_eq!(error.field, "header");
 /// assert_eq!(error.source.valid_up_to(), 1);
-/// # Ok::<(), biorill_fastx::error::HeaderError>(())
 /// ```
 #[derive(Debug, Error)]
 #[error("{field}: {source}")]
@@ -26,13 +25,12 @@ pub struct FieldUtf8Error {
 /// A record field could not be converted to an owned string.
 ///
 /// ```
-/// use biorill_fastx::Header;
+/// use biorill_fastx::fastq::FastqField;
 ///
-/// let header = Header::from_components(b"r1".to_vec(), vec![255])?;
-/// let error = header.try_into_string_header().unwrap_err();
-/// assert_eq!(error.field, "description");
+/// let fields = FastqField::new(vec![255], vec![], vec![], vec![]);
+/// let error = fields.try_into_string_field().unwrap_err();
+/// assert_eq!(error.field, "header");
 /// assert_eq!(error.source.into_inner(), vec![255]);
-/// # Ok::<(), biorill_fastx::error::HeaderError>(())
 /// ```
 pub struct FieldFromUtf8Error<T> {
     /// The name of the field containing invalid UTF-8.

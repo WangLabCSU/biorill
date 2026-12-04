@@ -3,6 +3,7 @@ use std::ops::Deref;
 
 #[cfg(feature = "bytes")]
 use bytes::{Bytes, BytesMut};
+use memchr::memchr;
 use stringbytes::StringBytes;
 
 mod parts;
@@ -11,9 +12,9 @@ mod validation;
 mod view;
 
 pub use self::parts::HeaderParts;
+pub(crate) use self::validation::{check_description, check_header, check_seqid};
 pub use self::view::{HeaderBytesView, HeaderStrView};
 
-use self::validation::{check_description, check_header, check_id};
 use crate::error::{FieldFromUtf8Error, FieldUtf8Error, HeaderError};
 
 /// The contents of a FASTA or FASTQ header after its leading `>` or `@`.
@@ -111,10 +112,10 @@ impl<T: StringBytes> Header<T> {
     /// Checks the ID and description and takes them without copying.
     ///
     /// # Errors
-    /// Returns [`HeaderError::InvalidId`] for a space or line feed in the ID,
+    /// Returns [`HeaderError::InvalidSeqid`] for a space or line feed in the ID,
     /// or [`HeaderError::InvalidDescription`] for a line feed in the description.
     pub fn from_components(id: T, description: T) -> Result<Self, HeaderError> {
-        check_id(id.as_bytes())?;
+        check_seqid(id.as_bytes())?;
         check_description(description.as_bytes())?;
         Ok(Self(HeaderParts::from_components(id, description)))
     }
@@ -347,12 +348,43 @@ impl<T: StringBytes + fmt::Display> fmt::Display for Header<T> {
     }
 }
 
+#[inline(always)]
+pub(crate) fn components(header: &[u8]) -> (&[u8], &[u8]) {
+    match memchr(b' ', header) {
+        // SAFETY: pos indexes the delimiter, so both ranges are in bounds.
+        Some(pos) => unsafe { (header.get_unchecked(..pos), header.get_unchecked(pos + 1..)) },
+        None => (header, &[]),
+    }
+}
+
+#[inline(always)]
+pub(crate) fn into_components(mut header: Vec<u8>) -> (Vec<u8>, Vec<u8>) {
+    let Some(space) = memchr(b' ', &header) else {
+        return (header, Vec::new());
+    };
+    let description = header.split_off(space + 1);
+    header.truncate(space);
+    (header, description)
+}
+
+pub(crate) fn join_vec(seqid: impl StringBytes, description: &[u8]) -> Vec<u8> {
+    if description.is_empty() {
+        return seqid.into_bytes();
+    }
+    let seqid = seqid.as_bytes();
+    let mut header = Vec::with_capacity(seqid.len() + 1 + description.len());
+    header.extend_from_slice(seqid);
+    header.push(b' ');
+    header.extend_from_slice(description);
+    header
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(feature = "bytes")]
     use bytes::{Bytes, BytesMut};
 
-    use super::{Header, HeaderError, HeaderParts};
+    use super::{components, join_vec, Header, HeaderError, HeaderParts};
 
     #[test]
     fn constructors_reject_invalid_header_delimiters() {
@@ -366,7 +398,7 @@ mod tests {
         for id in ["r note", "r\nnote"] {
             assert!(matches!(
                 Header::from_components(id, ""),
-                Err(HeaderError::InvalidId)
+                Err(HeaderError::InvalidSeqid)
             ));
         }
         assert!(matches!(
@@ -525,5 +557,30 @@ mod tests {
             assert_eq!(header.to_string(), "读1 说明");
             assert_eq!(format!("{header:*>8.4}"), "****读1 说");
         }
+    }
+
+    #[test]
+    fn only_the_first_ascii_space_separates_the_sequence_id_and_description() {
+        for (title, seqid, description) in [
+            ("读  样本", "读", " 样本"),
+            ("r\tnote", "r\tnote", ""),
+            (" note", "", "note"),
+            ("r ", "r", ""),
+            ("", "", ""),
+        ] {
+            assert_eq!(
+                components(title.as_bytes()),
+                (seqid.as_bytes(), description.as_bytes())
+            );
+        }
+    }
+
+    #[test]
+    fn join_vec_keeps_the_owned_id_buffer_when_the_description_is_empty() {
+        let seqid = b"read1".to_vec();
+        let ptr = seqid.as_ptr();
+        let header = join_vec(seqid, b"");
+        assert_eq!(header, b"read1");
+        assert_eq!(header.as_ptr(), ptr);
     }
 }

@@ -15,15 +15,18 @@
 //!
 //! [`FastqRecord::field`] borrows the fields into an editable value; replacing
 //! fields in that value does not modify the source record. [`FastqField`] can
-//! also be constructed from [`FastqParts`]. Both record types support storage
-//! implementing [`stringbytes::StringBytes`].
+//! also be built with [`FastqField::new`]. Construction and edits keep
+//! the supplied bytes. Call [`FastqField::check_format`] before writing to
+//! check the header, line structure, and sequence/quality lengths.
+//! Both record types support storage implementing [`stringbytes::StringBytes`].
 //! Enable `simdutf8` to use SIMD when validating UTF-8 during text conversions
 //! on supported CPUs.
 //! [`FastqReader::slice_field`] borrows fields directly; [`FastqReader::vec_field`]
 //! copies them into independent byte vectors.
 //!
 //! [`FastqRecord::write`] and [`FastqField::write`] write FASTQ with LF endings
-//! and preserve full header bytes. A nonempty separate description follows one space.
+//! and preserve the complete header. Use [`FastqField::as_parts`] to borrow the
+//! sequence ID and description separately. [`FastqParts::write`] adds one space before a nonempty description.
 //! Separator values exclude the leading
 //! `+`; an empty value produces a bare `+` line. Use `encode_into_vec` to append
 //! FASTQ to a vector. The optional `bytes` feature adds `encode_into_buf`.
@@ -34,9 +37,8 @@
 //! let input = b"@read1 UMI:AC\r\nAC\r\n+\r\nII\r\n";
 //! let mut reader = FastqReader::new(input.as_slice());
 //! let record = reader.vec_record()?.unwrap();
-//! let header = record.header();
-//! let (id, description) = header.components();
-//! assert_eq!(id, b"read1");
+//! let (seqid, description) = record.header_components();
+//! assert_eq!(seqid, b"read1");
 //! assert_eq!(description, b"UMI:AC".as_slice());
 //! assert_eq!(record.sequence(), b"AC");
 //! assert_eq!(record.separator(), b"");

@@ -4,7 +4,7 @@ use std::mem;
 use bytes::{Buf, Bytes, BytesMut};
 use memchr::memchr;
 
-use super::validation::{check_description, check_id};
+use super::validation::{check_description, check_seqid};
 use super::{Header, HeaderParts};
 use crate::error::HeaderError;
 
@@ -15,7 +15,7 @@ impl<'a> Header<&'a [u8]> {
     /// A space or line feed in the new ID leaves the header unchanged.
     #[inline]
     pub fn set_id(&mut self, id: &'a [u8]) -> Result<(), HeaderError> {
-        check_id(id)?;
+        check_seqid(id)?;
         let description = match self.0 {
             HeaderParts::Full(header) => match memchr(b' ', header) {
                 Some(space) if space + 1 < header.len() => {
@@ -57,7 +57,7 @@ impl<'a> Header<&'a str> {
     /// A space or line feed in the new ID leaves the header unchanged.
     #[inline]
     pub fn set_id(&mut self, id: &'a str) -> Result<(), HeaderError> {
-        check_id(id.as_bytes())?;
+        check_seqid(id.as_bytes())?;
         let description = match self.0 {
             HeaderParts::Full(header) => match header.split_once(' ') {
                 Some((_, desc)) if !desc.is_empty() => desc,
@@ -92,7 +92,7 @@ impl Header<Vec<u8>> {
     /// # Errors
     /// A space or line feed in the new ID leaves the header unchanged.
     pub fn set_id(&mut self, id: Vec<u8>) -> Result<(), HeaderError> {
-        check_id(&id)?;
+        check_seqid(&id)?;
         match &mut self.0 {
             HeaderParts::Split { id: current, .. } => *current = id,
             HeaderParts::Full(header) => {
@@ -141,7 +141,7 @@ impl Header<String> {
     /// # Errors
     /// A space or line feed in the new ID leaves the header unchanged.
     pub fn set_id(&mut self, id: String) -> Result<(), HeaderError> {
-        check_id(id.as_bytes())?;
+        check_seqid(id.as_bytes())?;
         match &mut self.0 {
             HeaderParts::Split { id: current, .. } => *current = id,
             HeaderParts::Full(header) => {
@@ -190,7 +190,7 @@ impl Header<Bytes> {
     /// # Errors
     /// A space or line feed in the new ID leaves the header unchanged.
     pub fn set_id(&mut self, id: Bytes) -> Result<(), HeaderError> {
-        check_id(&id)?;
+        check_seqid(&id)?;
         match &mut self.0 {
             HeaderParts::Split { id: current, .. } => *current = id,
             HeaderParts::Full(header) => {
@@ -239,7 +239,7 @@ impl Header<BytesMut> {
     /// # Errors
     /// A space or line feed in the new ID leaves the header unchanged.
     pub fn set_id(&mut self, id: BytesMut) -> Result<(), HeaderError> {
-        check_id(&id)?;
+        check_seqid(&id)?;
         match &mut self.0 {
             HeaderParts::Split { id: current, .. } => *current = id,
             HeaderParts::Full(header) => {
@@ -330,7 +330,7 @@ mod tests {
         let mut header = Header::new("old\tnote").unwrap();
         assert!(matches!(
             header.set_id("bad\nid"),
-            Err(HeaderError::InvalidId)
+            Err(HeaderError::InvalidSeqid)
         ));
         assert!(matches!(
             header.set_desc("bad\nline"),

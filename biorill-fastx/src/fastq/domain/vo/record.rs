@@ -9,7 +9,7 @@ use super::field::FastqField;
 use super::parts::FastqParts;
 use crate::fastq::domain::validation::{check_quality, check_sequence};
 use crate::fastq::error::FastqError;
-use crate::{Header, HeaderBytesView, HeaderParts};
+use crate::header;
 
 /// A complete FASTQ record in a single buffer.
 ///
@@ -17,7 +17,8 @@ use crate::{Header, HeaderBytesView, HeaderParts};
 /// markers, header whitespace, and line endings. A nonempty final quality line
 /// may omit its newline. Constructing an owned record from [`FastqField`] or
 /// [`FastqParts`] copies and encodes the fields into a new buffer with LF endings
-/// and the supplied header spacing.
+/// and the supplied header spacing. [`FastqRecord::from_field`]
+/// encodes the supplied contents, including any embedded line feeds.
 ///
 /// Storage conversions keep the complete record. Field accessors return byte
 /// slices without the markers or line endings, even with text storage.
@@ -39,7 +40,7 @@ use crate::{Header, HeaderBytesView, HeaderParts};
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FastqRecord<T> {
-    // Construction retains a parsed record or encodes validated fields, including
+    // Construction retains a parsed record or encodes supplied fields, including
     // the framing. Field ranges occur in FASTQ order without overlap. Storage
     // conversions use StringBytes operations that preserve the bytes and their order.
     buf: T,
@@ -94,7 +95,6 @@ impl<T: StringBytes> FastqRecord<T> {
     /// to produce `ranges`. Every range must satisfy `start <= end <= buf.len()`
     /// in bytes and select its corresponding field, excluding markers and line
     /// endings. Ranges must occur in FASTQ field order without overlap.
-    /// The fields must satisfy the `FastqField` constraints.
     pub(in crate::fastq::domain) unsafe fn from_parsed(buf: T, ranges: RecordLayout) -> Self {
         Self { buf, ranges }
     }
@@ -258,42 +258,48 @@ impl<T: StringBytes> FastqRecord<T> {
     }
 
     /// Borrows the header between the leading `@` and the line ending.
-    /// Editing the returned header leaves the record untouched.
     ///
     /// ```
     /// use biorill_fastx::fastq::FastqReader;
     ///
     /// let mut reader = FastqReader::new(b"@r  note\nA\n+\n!\n".as_slice());
     /// let record = reader.slice_record()?.unwrap();
-    /// let header = record.header();
-    /// let (id, desc) = header.components();
-    /// assert_eq!(id, b"r");
-    /// assert_eq!(desc, b" note");
+    /// assert_eq!(record.header(), b"r  note");
     /// # Ok::<(), biorill_fastx::fastq::error::FastqReadError>(())
     /// ```
     #[inline]
-    pub fn header(&self) -> Header<&[u8]> {
-        // SAFETY: both parser and encoder supply a validated header line.
-        unsafe { Header::from_parts(self.header_parts()) }
+    pub fn header(&self) -> &[u8] {
+        // SAFETY: the range selects the full header contents within this record.
+        unsafe {
+            self.buf
+                .as_bytes()
+                .get_unchecked(self.ranges.header.clone())
+        }
     }
 
-    /// Borrows the ID up to the first ASCII space in the header.
+    /// Borrows the sequence ID and description, splitting the header once.
     #[inline]
-    pub fn id(&self) -> &[u8] {
-        HeaderBytesView::from(self.header()).id()
+    pub fn header_components(&self) -> (&[u8], &[u8]) {
+        header::components(self.header())
+    }
+
+    /// Borrows the sequence ID up to the first ASCII space in the header.
+    #[inline]
+    pub fn seqid(&self) -> &[u8] {
+        self.header_components().0
     }
 
     /// Borrows the description, or an empty slice if the header has none.
     #[inline]
     pub fn desc(&self) -> &[u8] {
-        HeaderBytesView::from(self.header()).desc()
+        self.header_components().1
     }
 
     /// Returns the sequence.
     #[inline]
     pub fn sequence(&self) -> &[u8] {
         // SAFETY: Parsing or field encoding supplies an in-bounds range, and StringBytes keeps
-        // the validated buffer bytes unchanged.
+        // the buffer bytes unchanged.
         unsafe {
             self.buf
                 .as_bytes()
@@ -305,7 +311,7 @@ impl<T: StringBytes> FastqRecord<T> {
     #[inline]
     pub fn separator(&self) -> &[u8] {
         // SAFETY: Parsing or field encoding supplies an in-bounds range, and StringBytes keeps
-        // the validated buffer bytes unchanged.
+        // the buffer bytes unchanged.
         unsafe {
             self.buf
                 .as_bytes()
@@ -313,11 +319,11 @@ impl<T: StringBytes> FastqRecord<T> {
         }
     }
 
-    /// Returns the quality scores, one byte per sequence byte.
+    /// Returns the quality scores.
     #[inline]
     pub fn quality(&self) -> &[u8] {
         // SAFETY: Parsing or field encoding supplies an in-bounds range, and StringBytes keeps
-        // the validated buffer bytes unchanged.
+        // the buffer bytes unchanged.
         unsafe {
             self.buf
                 .as_bytes()
@@ -348,7 +354,7 @@ impl<T: StringBytes> FastqRecord<T> {
         check_quality(self.quality())
     }
 
-    /// Writes the record as four LF-terminated FASTQ lines.
+    /// Writes the fields with FASTQ markers and LF endings.
     /// Writes field contents as-is, including the complete header and non-UTF-8
     /// bytes. See [`FastqField::write`] for how trailing carriage returns are read back.
     ///
@@ -427,42 +433,36 @@ impl<T: StringBytes> FastqRecord<T> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn field(&self) -> FastqField<&[u8]> {
-        // SAFETY: parts borrows the validated field ranges from this record.
-        unsafe { FastqField::from_parts(self.parts()) }
+        FastqField::new(
+            self.header(),
+            self.sequence(),
+            self.separator(),
+            self.quality(),
+        )
     }
 
     /// Borrows the fields as editable [`FastqParts`].
     /// Replacing fields in the result does not change this record.
     pub fn parts(&self) -> FastqParts<&[u8]> {
-        FastqParts {
-            header: self.header_parts(),
-            sequence: self.sequence(),
-            separator: self.separator(),
-            quality: self.quality(),
-        }
-    }
-
-    #[inline(always)]
-    fn header_parts(&self) -> HeaderParts<&[u8]> {
-        // SAFETY: the range selects the full header contents within this record.
-        HeaderParts::Full(unsafe {
-            self.buf
-                .as_bytes()
-                .get_unchecked(self.ranges.header.clone())
-        })
+        let (seqid, description) = self.header_components();
+        FastqParts::new(
+            seqid,
+            description,
+            self.sequence(),
+            self.separator(),
+            self.quality(),
+        )
     }
 }
 
 impl FastqRecord<Vec<u8>> {
-    /// Copies and encodes the fields into a new FASTQ buffer without revalidating them.
-    /// Uses four LF-terminated lines. A full header is copied verbatim.
+    /// Copies and encodes the fields into a new FASTQ buffer without checking them.
+    /// Writes the field contents verbatim and adds a line ending after each field.
     ///
     /// ```
-    /// use biorill_fastx::fastq::{FastqField, FastqParts, FastqRecord};
-    /// use biorill_fastx::HeaderParts;
+    /// use biorill_fastx::fastq::{FastqField, FastqRecord};
     ///
-    /// let parts = FastqParts::new(HeaderParts::from_components("r", "note"), "AC", "", "12");
-    /// let field = FastqField::try_from(parts)?;
+    /// let field = FastqField::new("r note", "AC", "", "12");
     /// let record = FastqRecord::<Vec<u8>>::from_field(field);
     /// assert_eq!(record.sequence(), b"AC");
     /// assert_eq!(record.into_parts().0, b"@r note\nAC\n+\n12\n");
@@ -477,6 +477,15 @@ impl FastqRecord<Vec<u8>> {
         let mut buf = Vec::new();
         field.encode_into_vec(&mut buf);
 
+        Self::from_encoded(buf, sequence_len, separator_len, quality_len)
+    }
+
+    fn from_encoded(
+        buf: Vec<u8>,
+        sequence_len: usize,
+        separator_len: usize,
+        quality_len: usize,
+    ) -> Self {
         // Work back from the final LF. Each intervening line ending occupies one byte,
         // and the separator range starts immediately after '+'.
         let quality_end = buf.len() - 1;
@@ -564,20 +573,18 @@ impl FastqRecord<Bytes> {
     /// let record = reader.vec_record()?.unwrap().into_bytes_record();
     /// let field = record.slice_bytes_field();
     /// drop(record);
-    /// assert_eq!(field.id(), b"r");
+    /// assert_eq!(field.seqid(), b"r");
     /// assert_eq!(field.sequence().as_ref(), b"AC");
     /// # Ok::<(), biorill_fastx::fastq::error::FastqReadError>(())
     /// ```
     pub fn slice_bytes_field(&self) -> FastqField<Bytes> {
-        let parts = FastqParts {
-            header: HeaderParts::Full(self.buf.slice(self.ranges.header.clone())),
-            sequence: self.buf.slice(self.ranges.sequence.clone()),
-            separator: self.buf.slice(self.ranges.separator.clone()),
-            quality: self.buf.slice(self.ranges.quality.clone()),
-        };
-        // SAFETY: these ranges select this record's validated fields. Bytes::slice
-        // shares their exact contents, preserving delimiters and sequence/quality lengths.
-        unsafe { FastqField::from_parts(parts) }
+        let header = self.buf.slice(self.ranges.header.clone());
+        FastqField::new(
+            header,
+            self.buf.slice(self.ranges.sequence.clone()),
+            self.buf.slice(self.ranges.separator.clone()),
+            self.buf.slice(self.ranges.quality.clone()),
+        )
     }
 }
 
@@ -599,7 +606,7 @@ impl FastqRecord<BytesMut> {
     /// ```
     pub fn freeze(self) -> FastqRecord<Bytes> {
         // BytesMut::freeze keeps the buffer bytes unchanged, so the field ranges
-        // still select the same validated contents.
+        // still select the same contents.
         FastqRecord {
             buf: self.buf.freeze(),
             ranges: self.ranges,
@@ -620,7 +627,7 @@ impl FastqRecord<BytesMut> {
     /// let mut reader = FastqReader::new(b"@r note\nAC\n+r\n12\n".as_slice());
     /// let field = reader.bytes_mut_record()?.unwrap().split_bytes_mut_field();
     /// drop(reader);
-    /// assert_eq!(field.id(), b"r");
+    /// assert_eq!(field.seqid(), b"r");
     /// assert_eq!(field.sequence().as_ref(), b"AC");
     /// # Ok::<(), biorill_fastx::fastq::error::FastqReadError>(())
     /// ```
@@ -640,17 +647,7 @@ impl FastqRecord<BytesMut> {
         buf.advance(ranges.header.start);
         buf.truncate(ranges.header.len());
 
-        // SAFETY: the record's ordered, nonoverlapping ranges select validated
-        // fields. Splitting and truncating retain exactly those bytes, preserving
-        // the field constraints and keeping sequence and quality equally long.
-        unsafe {
-            FastqField::from_parts(FastqParts {
-                header: HeaderParts::Full(buf),
-                sequence,
-                separator,
-                quality,
-            })
-        }
+        FastqField::new(buf, sequence, separator, quality)
     }
 }
 
@@ -670,22 +667,29 @@ impl<T: StringBytes> TryFrom<FastqParts<T>> for FastqRecord<Vec<u8>> {
     /// Uses the same format as [`FastqField::write`].
     ///
     /// # Errors
-    /// Returns [`FastqError`] if a field contains LF, a separately supplied identifier contains
+    /// Returns [`FastqError`] if a field contains LF, a separately supplied sequence identifier contains
     /// a space, or the sequence and quality have different byte lengths.
     /// Nucleotide and quality-character checks remain optional.
     ///
     /// ```
     /// use biorill_fastx::fastq::{FastqParts, FastqRecord};
-    /// use biorill_fastx::HeaderParts;
     ///
     /// let record = FastqRecord::<Vec<u8>>::try_from(
-    ///     FastqParts::new(HeaderParts::new("r"), "AC", "", "12"),
+    ///     FastqParts::new("r", "", "AC", "", "12"),
     /// )?.into_boxed_record();
     /// assert_eq!(record.into_parts().0.as_ref(), b"@r\nAC\n+\n12\n");
     /// # Ok::<(), biorill_fastx::fastq::error::FastqError>(())
     /// ```
     fn try_from(parts: FastqParts<T>) -> Result<Self, Self::Error> {
-        FastqField::try_from(parts).map(Self::from)
+        parts.check_format()?;
+        let mut buf = Vec::new();
+        parts.encode_into_vec(&mut buf);
+        Ok(Self::from_encoded(
+            buf,
+            parts.sequence.as_bytes().len(),
+            parts.separator.as_bytes().len(),
+            parts.quality.as_bytes().len(),
+        ))
     }
 }
 
@@ -703,20 +707,14 @@ mod tests {
     use super::{FastqRecord, RecordLayout};
     use crate::fastq::error::FastqError;
     use crate::fastq::{FastqField, FastqParts, FastqReader};
-    use crate::HeaderParts;
 
     const DATA: &[u8] = b"@read1\tnote\r\nAC\r\n+read1\r\n12\r\n";
 
     #[test]
     fn from_field_encodes_complete_records_and_locates_each_field() {
-        for (parts, expected_buffer, expected_ranges) in [
+        for (field, expected_buffer, expected_ranges) in [
             (
-                FastqParts::new(
-                    HeaderParts::from_components(b"read".as_slice(), b"note".as_slice()),
-                    b"A\xff",
-                    b"+r",
-                    b"12",
-                ),
+                FastqField::new(b"read note".as_slice(), b"A\xff", b"+r", b"12"),
                 b"@read note\nA\xff\n++r\n12\n".as_slice(),
                 RecordLayout {
                     header: 1..10,
@@ -726,7 +724,7 @@ mod tests {
                 },
             ),
             (
-                FastqParts::new(HeaderParts::Full(b"r\t ".as_slice()), b"AC", b"+", b"12"),
+                FastqField::new(b"r\t ".as_slice(), b"AC", b"+", b"12"),
                 b"@r\t \nAC\n++\n12\n",
                 RecordLayout {
                     header: 1..4,
@@ -736,12 +734,7 @@ mod tests {
                 },
             ),
             (
-                FastqParts::new(
-                    HeaderParts::from_components(b"".as_slice(), b""),
-                    b"",
-                    b"",
-                    b"",
-                ),
+                FastqField::new(b"".as_slice(), b"", b"", b""),
                 b"@\n\n+\n\n",
                 RecordLayout {
                     header: 1..1,
@@ -751,12 +744,7 @@ mod tests {
                 },
             ),
             (
-                FastqParts::new(
-                    HeaderParts::from_components(b"id".as_slice(), b""),
-                    b"",
-                    b"id",
-                    b"",
-                ),
+                FastqField::new(b"id".as_slice(), b"", b"id", b""),
                 b"@id\n\n+id\n\n",
                 RecordLayout {
                     header: 1..3,
@@ -766,12 +754,7 @@ mod tests {
                 },
             ),
             (
-                FastqParts::new(
-                    HeaderParts::from_components("读".as_bytes(), "注".as_bytes()),
-                    "é".as_bytes(),
-                    b"+r",
-                    b"12",
-                ),
+                FastqField::new("读 注".as_bytes(), "é".as_bytes(), b"+r", b"12"),
                 "@读 注\né\n++r\n12\n".as_bytes(),
                 RecordLayout {
                     header: 1..8,
@@ -781,15 +764,14 @@ mod tests {
                 },
             ),
         ] {
-            let field = FastqField::try_from(parts.clone()).unwrap();
-            let record = FastqRecord::<Vec<u8>>::from_field(field);
+            let record = FastqRecord::<Vec<u8>>::from_field(field.clone());
             assert_eq!(
-                record.header().into_parts(),
-                HeaderParts::Full(&expected_buffer[expected_ranges.header.clone()])
+                record.header(),
+                &expected_buffer[expected_ranges.header.clone()]
             );
-            assert_eq!(record.sequence(), parts.sequence);
-            assert_eq!(record.separator(), parts.separator);
-            assert_eq!(record.quality(), parts.quality);
+            assert_eq!(record.sequence(), *field.sequence());
+            assert_eq!(record.separator(), *field.separator());
+            assert_eq!(record.quality(), *field.quality());
             let (buffer, ranges) = record.into_parts();
             assert_eq!(buffer, expected_buffer);
             assert_eq!(ranges, expected_ranges);
@@ -836,10 +818,9 @@ mod tests {
         let record = read_record(b"@read1 note\r\nAC\r\n+read1\r\n12\r\n").into_bytes_record();
         let other = record.clone();
         let field = record.slice_bytes_field();
-        let header = record.header();
-        let (id, desc) = header.components();
-        let (field_id, field_desc) = field.header_components();
-        assert_eq!(field_id.as_ptr(), id.as_ptr());
+        let (seqid, desc) = record.header_components();
+        let (field_seqid, field_desc) = field.header_components();
+        assert_eq!(field_seqid.as_ptr(), seqid.as_ptr());
         assert_eq!(field_desc.as_ptr(), desc.as_ptr());
         assert_eq!(field.sequence().as_ptr(), record.sequence().as_ptr());
         assert_eq!(field.separator().as_ptr(), record.separator().as_ptr());
@@ -849,7 +830,8 @@ mod tests {
         assert_eq!(
             field.as_slice_field().into_parts(),
             FastqParts::new(
-                HeaderParts::Full(b"read1 note".as_slice()),
+                b"read1".as_slice(),
+                b"note".as_slice(),
                 b"AC",
                 b"read1",
                 b"12"
@@ -886,7 +868,7 @@ mod tests {
         let pointer = record.buf.as_ptr();
         let field = record.split_bytes_mut_field();
         for (bytes, offset) in [
-            (field.id(), 1),
+            (field.seqid(), 1),
             (field.desc(), 7),
             (field.sequence(), 13),
             (field.separator(), 18),
@@ -897,7 +879,8 @@ mod tests {
         assert_eq!(
             field.as_slice_field().into_parts(),
             FastqParts::new(
-                HeaderParts::Full(b"read1 note".as_slice()),
+                b"read1".as_slice(),
+                b"note".as_slice(),
                 b"A\xff",
                 b"read1",
                 b"12"
@@ -910,11 +893,8 @@ mod tests {
     fn split_bytes_mut_field_keeps_mutable_regions_disjoint() {
         let record = read_record(DATA).into_bytes_mut_record();
         let mut parts = record.split_bytes_mut_field().into_parts();
-        let HeaderParts::Full(header) = &mut parts.header else {
-            panic!("expected the complete record header");
-        };
-        assert!(header.as_ptr().wrapping_add(header.capacity()) <= parts.sequence.as_ptr());
-        header.resize(header.capacity(), b'x');
+        let header = &parts.seqid;
+        assert!(header.as_ptr().wrapping_add(header.len()) <= parts.sequence.as_ptr());
         for (previous, next) in [
             (&parts.sequence, &parts.separator),
             (&parts.separator, &parts.quality),
@@ -926,7 +906,8 @@ mod tests {
         assert_eq!(
             parts.as_deref(),
             FastqParts::new(
-                HeaderParts::Full(b"read1\tnotexx".as_slice()),
+                b"read1\tnote".as_slice(),
+                b"".as_slice(),
                 b"ACxxx",
                 b"read1xx",
                 b"12"
@@ -937,34 +918,32 @@ mod tests {
     #[cfg(feature = "bytes")]
     #[test]
     fn split_bytes_mut_field_preserves_empty_fields_and_descriptions() {
-        let field = FastqField::try_from(FastqParts::new(
-            HeaderParts::from_components(b"".as_slice(), b""),
-            b"",
-            b"",
-            b"",
-        ))
-        .unwrap();
+        let field = FastqField::new(b"".as_slice(), b"", b"", b"");
         let record = FastqRecord::from_field(field).into_bytes_mut_record();
         assert_eq!(
             record.split_bytes_mut_field().as_deref().into_parts(),
-            FastqParts::new(HeaderParts::Full(b"".as_slice()), b"", b"", b"")
+            FastqParts::new(b"".as_slice(), b"".as_slice(), b"", b"", b"")
         );
     }
 
     #[test]
     fn try_from_parts_rejects_unequal_sequence_and_quality_lengths() {
-        let error = FastqRecord::<Vec<u8>>::try_from(FastqParts::new(
-            HeaderParts::from_components("r", ""),
-            "AC",
-            "",
-            "1",
-        ))
-        .unwrap_err();
+        let error =
+            FastqRecord::<Vec<u8>>::try_from(FastqParts::new("r", "", "AC", "", "1")).unwrap_err();
         let FastqError::LengthMismatch(lengths) = error else {
             panic!("expected a length mismatch");
         };
         assert_eq!(lengths.sequence_len(), 2);
         assert_eq!(lengths.quality_len(), 1);
+    }
+
+    #[test]
+    fn from_field_keeps_the_supplied_field_boundaries() {
+        let record = FastqRecord::from_field(FastqField::new("r\nextra", "AC\nG", "+", "!"));
+        assert_eq!(record.seqid(), b"r\nextra");
+        assert_eq!(record.sequence(), b"AC\nG");
+        assert_eq!(record.separator(), b"+");
+        assert_eq!(record.quality(), b"!");
     }
 
     #[test]
@@ -998,15 +977,14 @@ mod tests {
         assert_eq!(
             parts,
             FastqParts::new(
-                HeaderParts::Full(b"read1\tnote".as_slice()),
+                b"read1\tnote".as_slice(),
+                b"".as_slice(),
                 b"AC",
                 b"read1",
                 b"12",
             )
         );
-        let HeaderParts::Full(header) = parts.header else {
-            panic!("expected the full header");
-        };
+        let header = parts.seqid;
         for (field, start) in [
             (header, 1),
             (parts.sequence, 13),
@@ -1021,8 +999,9 @@ mod tests {
     fn editing_borrowed_parts_leaves_the_complete_record_unchanged() {
         let record = read_record(DATA);
         let mut parts = record.parts();
-        parts.header = HeaderParts::Full(b"new".as_slice());
-        let field = FastqField::try_from(parts).unwrap();
+        parts.set_seqid(b"new");
+        parts.check_format().unwrap();
+        let field = parts;
         let mut encoded = Vec::new();
         field.encode_into_vec(&mut encoded);
         assert_eq!(encoded, b"@new\nAC\n+read1\n12\n");
@@ -1195,14 +1174,15 @@ mod tests {
         assert_eq!(
             field.into_parts(),
             FastqParts::new(
-                HeaderParts::Full(b"read1\tnote".as_slice()),
+                b"read1\tnote".as_slice(),
+                b"".as_slice(),
                 b"AC",
                 b"read1",
                 b"12",
             )
         );
         let header = record.header();
-        assert_eq!(record.field().id().as_ptr(), header.id().as_ptr());
+        assert_eq!(record.field().seqid().as_ptr(), header.as_ptr());
         assert_eq!(
             record.field().sequence().as_ptr(),
             record.sequence().as_ptr()
@@ -1217,15 +1197,11 @@ mod tests {
             (" ", b"@new  \nA\n+\n!\n"),
             (" note", b"@new  note\nA\n+\n!\n"),
         ] {
-            let mut field =
-                FastqField::try_from(FastqParts::new(HeaderParts::Full("old"), "A", "", "!"))
-                    .unwrap();
-            field.header_mut().set_id("new").unwrap();
-            field.header_mut().set_desc(description).unwrap();
-            let record = FastqRecord::from_field(field);
+            let parts = FastqParts::new("new", description, "A", "", "!");
+            let record = FastqRecord::try_from(parts).unwrap();
             let parsed = read_record(encoded);
             assert_eq!(record, parsed);
-            assert_eq!(record.id(), b"new");
+            assert_eq!(record.seqid(), b"new");
             assert_eq!(record.desc(), description.as_bytes());
         }
     }
