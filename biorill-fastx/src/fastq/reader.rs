@@ -25,7 +25,7 @@ use crate::fastq::{FastqField, FastqRecord};
 /// to copy them into independent byte vectors. [`FastqRecord::field`] borrows
 /// fields from a record.
 /// Reading again after a parse error retries the same input. Input may resume
-/// with a new record after EOF; the physical line count continues.
+/// with a new record after EOF; the byte offset continues.
 ///
 /// ```
 /// use biorill_fastx::fastq::FastqReader;
@@ -62,12 +62,13 @@ impl<R: Read> FastqReader<R> {
         }
     }
 
-    /// Returns the number of completed physical lines, including skipped blank lines.
-    /// A final quality line without a newline counts when its record is accepted.
-    /// Other tails without a newline are not counted, including on errors.
-    /// After a parse error, the count can include earlier lines of the rejected
-    /// record. Use [`crate::error::FastqParseError::line`] for the count at the error.
-    pub fn offset(&self) -> usize {
+    /// Returns the zero-based byte offset in the input.
+    ///
+    /// Each returned record and each skipped blank line advances the offset by its
+    /// full byte length, including line endings. On a parse error, this points
+    /// to the start of the rejected record. [`crate::error::FastqParseError::offset`]
+    /// gives the position of the invalid or missing line.
+    pub fn offset(&self) -> u64 {
         self.state.offset()
     }
 
@@ -79,7 +80,8 @@ impl<R: Read> FastqReader<R> {
     /// # Errors
     /// Returns input errors, including interruptions, or a parse error for an
     /// invalid or incomplete record. A parse error leaves the input available
-    /// for retry without skipping the record.
+    /// for retry without skipping the record. Returns [`FastqReadError::OffsetOverflow`]
+    /// if an input position would exceed `u64::MAX`.
     #[inline(always)]
     pub fn slice_record(&mut self) -> Result<Option<FastqRecord<&[u8]>>, FastqReadError> {
         self.read_with(|reader, consumed| reader.take_view(..consumed, None))
@@ -89,7 +91,7 @@ impl<R: Read> FastqReader<R> {
     /// The record can outlive the reader. Returns `None` at EOF.
     ///
     /// # Errors
-    /// Returns the same input and parse errors as [`Self::slice_record`].
+    /// Returns the same errors as [`Self::slice_record`].
     #[inline(always)]
     pub fn vec_record(&mut self) -> Result<Option<FastqRecord<Vec<u8>>>, FastqReadError> {
         self.read_with(|reader, consumed| reader.take_view(..consumed, None).to_vec())
@@ -104,7 +106,7 @@ impl<R: Read> FastqReader<R> {
     /// Available with the `bytes` feature.
     ///
     /// # Errors
-    /// Returns the same input and parse errors as [`Self::slice_record`].
+    /// Returns the same errors as [`Self::slice_record`].
     ///
     /// ```
     /// use biorill_fastx::fastq::FastqReader;
@@ -128,7 +130,7 @@ impl<R: Read> FastqReader<R> {
     /// Reading may allocate and copy data; borrowing the completed fields does not.
     ///
     /// # Errors
-    /// Returns the same input and parse errors as [`Self::slice_record`].
+    /// Returns the same errors as [`Self::slice_record`].
     ///
     /// ```
     /// use biorill_fastx::fastq::FastqReader;
@@ -149,7 +151,7 @@ impl<R: Read> FastqReader<R> {
     /// The fields can outlive the reader.
     ///
     /// # Errors
-    /// Returns the same input and parse errors as [`Self::slice_record`].
+    /// Returns the same errors as [`Self::slice_record`].
     ///
     /// ```
     /// use biorill_fastx::fastq::FastqReader;
@@ -255,10 +257,10 @@ mod tests {
             field.into_parts(),
             FastqParts::new(b"r".as_slice(), b"note".as_slice(), b"AC", b"r", b"12")
         );
-        assert_eq!(reader.offset(), 4);
+        assert_eq!(reader.offset(), 21);
         let record = reader.slice_record().unwrap().unwrap();
         assert_eq!(record.into_parts().0, b"@next\nG\n+\n3");
-        assert_eq!(reader.offset(), 8);
+        assert_eq!(reader.offset(), input.len() as u64);
         assert!(reader.slice_field().unwrap().is_none());
     }
 
@@ -301,40 +303,42 @@ mod tests {
                 .extend_from_slice(b"\n@r\nA\n+\n1");
             let record = reader.slice_record().unwrap().unwrap();
             assert_eq!(record.into_parts().0, b"@r\nA\n+\n1");
-            assert_eq!(reader.offset(), 5);
+            assert_eq!(reader.offset(), 13);
             assert!(reader.vec_record().unwrap().is_none());
-            assert_eq!(reader.offset(), 5);
+            assert_eq!(reader.offset(), 13);
         }
     }
 
     #[test]
     fn retry_keeps_the_rejected_record_after_skipping_a_blank_line() {
-        for (input, kind, record) in [
+        for (input, kind, error_offset, record) in [
             (
                 b"\n@r\nAC\n+\n".as_slice(),
                 FastqParseErrorKind::MissingQuality,
+                9,
                 "@r\nAC\n+",
             ),
             (
                 b"\n@r\nAC\n-\n",
                 FastqParseErrorKind::InvalidSeparator,
+                7,
                 "@r\nAC\n-",
             ),
         ] {
             for capacity in [1, input.len()] {
                 let mut reader = FastqReader::with_capacity(capacity, input);
                 let first = reader.vec_record().unwrap_err();
-                let offset = reader.offset();
+                assert_eq!(reader.offset(), 1);
                 let retry = reader.slice_record().unwrap_err();
                 for error in [first, retry] {
                     let FastqReadError::Parse { source } = error else {
                         panic!("expected a parse error");
                     };
                     assert_eq!(source.kind(), &kind);
-                    assert_eq!(source.line(), 4);
+                    assert_eq!(source.offset(), error_offset);
                     assert_eq!(source.record(), record);
                 }
-                assert_eq!(reader.offset(), offset);
+                assert_eq!(reader.offset(), 1);
                 assert_eq!(reader.reader.buffer(), &input[1..]);
             }
         }
@@ -347,7 +351,7 @@ mod tests {
             let record = reader.vec_record().unwrap().unwrap();
             assert!(record.seq().is_empty());
             assert!(record.qual().is_empty());
-            assert_eq!(reader.offset(), 4);
+            assert_eq!(reader.offset(), input.len() as u64);
         }
     }
 
@@ -370,13 +374,13 @@ mod tests {
             assert_eq!(record.sep(), b" first \t");
             assert_eq!(record.qual(), b" \x0c");
             assert_eq!(record.into_parts().0, first.as_slice());
-            assert_eq!(reader.offset(), 6);
+            assert_eq!(reader.offset(), (prefix.len() + first.len()) as u64);
             let record = reader.vec_record().unwrap().unwrap();
             assert_eq!(record.into_parts().0, second.as_slice());
-            assert_eq!(reader.offset(), 11);
+            assert_eq!(reader.offset(), (input.len() - suffix.len()) as u64);
             for _ in 0..2 {
                 assert!(reader.vec_record().unwrap().is_none());
-                assert_eq!(reader.offset(), 12);
+                assert_eq!(reader.offset(), (input.len() - 3) as u64);
             }
         }
     }
@@ -540,7 +544,7 @@ mod tests {
                     let record = reader.vec_record().unwrap().unwrap();
                     assert_eq!(record.into_parts().0, input);
                 }
-                assert_eq!(reader.offset(), 4);
+                assert_eq!(reader.offset(), input.len() as u64);
                 let FastqReadError::Read { source } = reader.vec_record().unwrap_err() else {
                     panic!("the read after EOF must be left to the next call");
                 };
@@ -581,10 +585,7 @@ mod tests {
             let FastqReadError::Read { source } = error else {
                 panic!("I/O failures must not become EOF or parse failures: {error}");
             };
-            assert_eq!(
-                reader.offset() + 1,
-                input[..split].iter().filter(|&&byte| byte == b'\n').count() + 1
-            );
+            assert_eq!(reader.offset(), 0);
             assert_eq!(source.kind(), io::ErrorKind::UnexpectedEof);
             assert_eq!(source.to_string(), "truncated input");
         }
@@ -624,17 +625,17 @@ mod tests {
                 },
             );
             let owned = reader.vec_record().unwrap().unwrap();
-            assert_eq!(reader.offset(), 4);
+            assert_eq!(reader.offset(), first.len() as u64);
             let Err(FastqReadError::Read { source }) = reader.slice_record() else {
                 panic!("the interruption must reach the caller");
             };
             assert_eq!(source.kind(), io::ErrorKind::Interrupted);
-            assert_eq!(reader.offset(), 5);
+            assert_eq!(reader.offset(), first.len() as u64);
             assert_eq!(
                 reader.slice_record().unwrap().unwrap().into_parts().0,
                 second
             );
-            assert_eq!(reader.offset(), 8);
+            assert_eq!(reader.offset(), (first.len() + second.len()) as u64);
             assert!(reader.vec_record().unwrap().is_none());
             assert_eq!(owned.into_parts().0, first);
         }
@@ -672,7 +673,7 @@ mod tests {
             assert_eq!(reader.slice_record().unwrap().unwrap().into_parts().0, last);
             assert!(reader.slice_record().unwrap().is_none());
             assert!(reader.vec_record().unwrap().is_none());
-            assert_eq!(reader.offset(), 17);
+            assert_eq!(reader.offset(), input.len() as u64);
             drop(reader);
             assert_eq!(owned.into_parts().0, second.as_slice());
         }
@@ -694,7 +695,7 @@ mod tests {
             let large_record = reader.bytes_mut_record().unwrap().unwrap();
             let last_record = reader.bytes_mut_record().unwrap().unwrap();
             assert!(reader.slice_record().unwrap().is_none());
-            assert_eq!(reader.offset(), 12);
+            assert_eq!(reader.offset(), input.len() as u64);
             drop(reader);
 
             assert_eq!(
@@ -743,12 +744,12 @@ mod tests {
             let mut reader = FastqReader::with_capacity(capacity, source);
             let first = reader.vec_record().unwrap().unwrap();
             assert!(reader.vec_record().unwrap().is_none());
-            assert_eq!(reader.offset(), 4);
+            assert_eq!(reader.offset(), 12);
             let second = reader.slice_record().unwrap().unwrap();
             assert_eq!(second.seqid(), b"second");
             assert_eq!(second.seq(), b"TG");
             assert_eq!(second.qual(), b"23");
-            assert_eq!(reader.offset(), 8);
+            assert_eq!(reader.offset(), 28);
             assert!(reader.vec_record().unwrap().is_none());
             assert_eq!(first.into_parts().0, b"@first\nA\n+\n1".as_slice());
         }
@@ -763,7 +764,7 @@ mod tests {
             let second = reader.vec_record().unwrap().unwrap();
             for _ in 0..3 {
                 assert!(reader.vec_record().unwrap().is_none());
-                assert_eq!(reader.offset(), 10);
+                assert_eq!(reader.offset(), input.len() as u64);
             }
             assert_eq!(
                 first.parts(),

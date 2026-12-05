@@ -1,15 +1,14 @@
-use std::fmt;
-
 use thiserror::Error;
 
 use crate::error::FormatError;
 
 /// A four-line FASTQ record could not be parsed.
 #[derive(Debug, Error)]
+#[error("The FASTQ input is invalid at byte offset {offset}. {kind}\n{record}")]
 pub struct FastqParseError {
     #[source]
     kind: FastqParseErrorKind,
-    line: usize,
+    offset: u64,
     record: String,
 }
 
@@ -38,9 +37,13 @@ pub enum FastqParseErrorKind {
 }
 
 impl FastqParseError {
-    /// Creates an error with the number of complete lines read and the record text so far.
-    pub fn new(kind: FastqParseErrorKind, line: usize, record: String) -> Self {
-        Self { kind, line, record }
+    /// Creates an error with a zero-based input byte offset and the record text so far.
+    pub fn new(kind: FastqParseErrorKind, offset: u64, record: String) -> Self {
+        Self {
+            kind,
+            offset,
+            record,
+        }
     }
 
     /// Returns the reason parsing failed.
@@ -48,10 +51,10 @@ impl FastqParseError {
         &self.kind
     }
 
-    /// Returns the number of complete physical lines read up to the error.
-    /// A rejected line counts if it ends with a newline. The result can be zero.
-    pub fn line(&self) -> usize {
-        self.line
+    /// Returns the zero-based input byte offset of the rejected line.
+    /// For a missing line, returns the position immediately after the last input byte.
+    pub fn offset(&self) -> u64 {
+        self.offset
     }
 
     /// Returns the record text captured up to the error.
@@ -66,18 +69,11 @@ impl FastqParseError {
     ///     panic!("expected an invalid separator");
     /// };
     /// assert_eq!(source.kind(), &FastqParseErrorKind::InvalidSeparator);
+    /// assert_eq!(source.offset(), 6);
     /// assert_eq!(source.record(), "@r\nAC\n-");
     /// ```
     pub fn record(&self) -> &str {
         &self.record
-    }
-}
-
-impl fmt::Display for FastqParseError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let unit = if self.line == 1 { "line" } else { "lines" };
-        writeln!(f, "{} The reader has read {} {unit}.", self.kind, self.line)?;
-        f.write_str(&self.record)
     }
 }
 
@@ -96,7 +92,7 @@ mod tests {
                 quality_len: 1,
             }
             .into(),
-            4,
+            8,
             "@r\nAC\n+\n!".into(),
         );
         let kind = error
@@ -120,33 +116,33 @@ mod tests {
     }
 
     #[test]
-    fn record_errors_display_the_line_count_reason_and_record_text() {
+    fn record_errors_display_the_byte_offset_reason_and_record_text() {
         use FastqParseErrorKind::{
             InvalidSeparator, MissingQuality, MissingSeparator, MissingSequence,
         };
 
-        for (kind, line, record, reason) in [
+        for (kind, offset, record, reason) in [
             (
                 InvalidSeparator,
-                3,
+                6,
                 "@r\nAC\n",
                 "The FASTQ separator must start with '+'.",
             ),
             (
                 MissingSequence,
-                0,
+                2,
                 "@r",
                 "The FASTQ input ended before the sequence line.",
             ),
             (
                 MissingSeparator,
-                2,
+                4,
                 "@r\n",
                 "The FASTQ input ended before the separator line.",
             ),
             (
                 MissingQuality,
-                3,
+                7,
                 "@r\nAC\n+",
                 "The FASTQ input ended before the quality line.",
             ),
@@ -156,15 +152,15 @@ mod tests {
                     quality_len: 1,
                 }
                 .into(),
-                4,
+                8,
                 "@r\nAC\n+\n!",
                 "The sequence is 2 bytes long and the quality field is 1 byte long. Their lengths must match.",
             ),
         ] {
-            let error = FastqParseError::new(kind, line, record.into());
+            let error = FastqParseError::new(kind, offset, record.into());
             assert_eq!(
                 error.to_string(),
-                format!("{reason} The reader has read {line} lines.\n{record}")
+                format!("The FASTQ input is invalid at byte offset {offset}. {reason}\n{record}")
             );
         }
     }
@@ -177,7 +173,7 @@ mod tests {
         assert_eq!(
             error.to_string(),
             format!(
-                "The FASTQ header must start with '@'. The reader has read 1 line.\n{prefix}末"
+                "The FASTQ input is invalid at byte offset 1. The FASTQ header must start with '@'.\n{prefix}末"
             )
         );
     }

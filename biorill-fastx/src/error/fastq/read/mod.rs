@@ -7,8 +7,7 @@ mod parse;
 pub use self::parse::{FastqParseError, FastqParseErrorKind};
 
 /// A FASTQ source could not be read or a record could not be parsed.
-/// Parse errors include the count of completed physical lines. I/O errors do
-/// not include this count; use the reader's `offset()` method for input progress.
+/// Parse errors include the byte offset in the input.
 /// Inspect the underlying cause with `std::error::Error::source()`.
 #[derive(Debug, Error)]
 pub enum FastqReadError {
@@ -26,6 +25,9 @@ pub enum FastqReadError {
         #[from]
         source: FastqParseError,
     },
+    /// The input position would exceed the largest 64-bit byte offset.
+    #[error("Reading further would exceed the maximum 64-bit byte offset.")]
+    OffsetOverflow,
 }
 
 #[cfg(test)]
@@ -36,13 +38,13 @@ mod tests {
     use super::{FastqParseError, FastqParseErrorKind, FastqReadError};
 
     #[test]
-    fn parse_errors_preserve_the_line_and_domain_cause() {
+    fn parse_errors_preserve_the_offset_and_domain_cause() {
         let error = FastqReadError::Parse {
             source: FastqParseError::new(FastqParseErrorKind::InvalidHeader, 42, "SEQ_ID".into()),
         };
         assert_eq!(
             error.to_string(),
-            "The FASTQ header must start with '@'. The reader has read 42 lines.\nSEQ_ID"
+            "The FASTQ input is invalid at byte offset 42. The FASTQ header must start with '@'.\nSEQ_ID"
         );
         assert!(error.source().unwrap().is::<FastqParseError>());
     }
