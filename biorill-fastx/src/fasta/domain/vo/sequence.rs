@@ -37,11 +37,13 @@ impl<'a> FastaSequence<'a> {
     /// assert_eq!(lines.next(), Some(b"AC".as_slice()));
     /// assert_eq!(lines.len(), 2);
     /// ```
+    #[inline]
     pub fn len(&self) -> usize {
         self.buf.len()
     }
 
     /// Returns `true` when there are no more lines to yield.
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.buf.is_empty()
     }
