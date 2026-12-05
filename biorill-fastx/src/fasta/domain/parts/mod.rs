@@ -8,7 +8,7 @@ use stringbytes::StringBytes;
 
 mod from_record;
 
-use super::{display_sequence, write_header, write_lines, FastaSequence};
+use super::{encode, FastaSequence};
 use crate::error::{FastaError, FieldFromUtf8Error, FieldUtf8Error};
 use crate::utils::check;
 
@@ -164,29 +164,45 @@ impl<T: StringBytes> FastaParts<T> {
     }
 
     /// Writes the supplied fields with one space before a nonempty description.
-    /// Preserves sequence wrapping and normalizes line endings. Use
+    /// Writes LF after the header and each sequence line. Use
     /// [`Self::check_format`] to validate the supplied fields before writing.
-    pub fn write(&self, mut writer: impl Write) -> io::Result<()> {
-        write_header(
-            &mut writer,
+    ///
+    /// # Errors
+    /// Returns the writer's error if writing fails. A prefix may already have been written.
+    #[inline]
+    pub fn write<W: Write + ?Sized>(&self, writer: &mut W) -> io::Result<()> {
+        encode::write(
             self.seqid.as_bytes(),
             self.description.as_bytes(),
-        )?;
-        write_lines(&mut writer, self.seq.as_bytes())
+            self.seq_lines(),
+            writer,
+        )
     }
 
     /// Appends the FASTA output of [`Self::write`] to the vector.
+    #[inline]
     pub fn encode_into_vec(&self, buf: &mut Vec<u8>) {
-        self.write(buf).expect("writing to a Vec cannot fail");
+        encode::encode_into_vec(
+            self.seqid.as_bytes(),
+            self.description.as_bytes(),
+            self.seq_lines(),
+            buf,
+        )
     }
+
     /// Appends the same FASTA output as [`Self::write`] to a byte buffer.
     ///
     /// # Panics
     /// Panics if the buffer cannot hold the output. A prefix may already be written.
     #[cfg(feature = "bytes")]
+    #[inline]
     pub fn encode_into_buf<B: BufMut + ?Sized>(&self, buf: &mut B) {
-        self.write(buf.writer())
-            .expect("insufficient FASTA output capacity");
+        encode::encode_into_buf(
+            self.seqid.as_bytes(),
+            self.description.as_bytes(),
+            self.seq_lines(),
+            buf,
+        )
     }
 }
 
@@ -213,16 +229,13 @@ impl From<FastaParts<BytesMut>> for FastaParts<Bytes> {
 }
 
 impl<T: StringBytes + fmt::Display> fmt::Display for FastaParts<T> {
-    /// Formats the fields as FASTA, retaining the supplied sequence line endings.
+    /// Formats the title and sequence on separate lines, adding a space before a nonempty description.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, ">{}", self.seqid)?;
-        let last = if self.description.as_bytes().is_empty() {
-            self.seqid.as_bytes()
-        } else {
+        if !self.description.as_bytes().is_empty() {
             write!(f, " {}", self.description)?;
-            self.description.as_bytes()
-        };
-        display_sequence(f, last, &self.seq)
+        }
+        writeln!(f, "\n{}", self.seq)
     }
 }
 

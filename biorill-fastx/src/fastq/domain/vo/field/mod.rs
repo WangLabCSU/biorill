@@ -397,16 +397,16 @@ impl<T: StringBytes> FastqField<T> {
     /// ```
     #[inline]
     pub fn try_into_string_field(self) -> Result<FastqField<String>, FieldFromUtf8Error<T>> {
-        let text = |field, value: T| {
+        let try_into_string = |field, value: T| {
             value
                 .try_into_string()
                 .map_err(|source| FieldFromUtf8Error { field, source })
         };
         Ok(FastqField {
-            header: text("header", self.header)?,
-            seq: text("seq", self.seq)?,
-            sep: text("sep", self.sep)?,
-            qual: text("qual", self.qual)?,
+            header: try_into_string("header", self.header)?,
+            seq: try_into_string("seq", self.seq)?,
+            sep: try_into_string("sep", self.sep)?,
+            qual: try_into_string("qual", self.qual)?,
         })
     }
 
@@ -527,6 +527,14 @@ impl<T: StringBytes + fmt::Display> fmt::Display for FastqField<T> {
     }
 }
 
+impl<'a> FastqField<&'a [u8]> {
+    /// Splits the header without copying. The parts borrow the original slices.
+    pub fn into_parts(self) -> FastqParts<&'a [u8]> {
+        let (seqid, description) = header::components(self.header);
+        FastqParts::new(seqid, description, self.seq, self.sep, self.qual)
+    }
+}
+
 impl FastqField<Vec<u8>> {
     /// With an empty description, the sequence ID becomes the header through
     /// [`StringBytes::into_bytes`]. Otherwise, copies the ID and description
@@ -590,14 +598,6 @@ impl FastqField<Bytes> {
             }
             None => Bytes::new(),
         };
-        FastqParts::new(seqid, description, self.seq, self.sep, self.qual)
-    }
-}
-
-impl<'a> FastqField<&'a [u8]> {
-    /// Splits the header without copying. The parts borrow the original slices.
-    pub fn into_parts(self) -> FastqParts<&'a [u8]> {
-        let (seqid, description) = header::components(self.header);
         FastqParts::new(seqid, description, self.seq, self.sep, self.qual)
     }
 }

@@ -5,7 +5,9 @@
 //! borrows the full title and sequence body. [`parts()`](FastaRecord::parts) splits
 //! the title into a sequence ID and description. Both keep the original wrapping.
 //! Use [`FastaRecord::seq_lines`] to borrow one sequence line at a time.
-//! [`FastaReader::vec_field`] joins the sequence lines into one owned vector.
+//! [`FastaReader::vec_field`] copies the header and sequence, keeping their original contents.
+//! Writing appends LF after the header and each sequence line. For example,
+//! a sequence field containing `b"AC\r\nGT\n"` is written as `b"AC\nGT\n"`.
 //!
 //! Constructing or editing a [`FastaField`] or [`FastaParts`] takes the supplied
 //! bytes as they are. [`FastaField::check_format`] checks the header and sequence
@@ -33,5 +35,5 @@
 mod domain;
 mod reader;
 
-pub use self::domain::{FastaField, FastaParts, FastaRecord, FastaSequence};
+pub use self::domain::{FastaField, FastaParts, FastaRecord, FastaSequence, RecordLayout};
 pub use self::reader::FastaReader;

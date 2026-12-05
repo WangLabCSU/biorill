@@ -8,7 +8,7 @@ use stringbytes::StringBytes;
 
 mod from_record;
 
-use super::{display_sequence, write_header, write_lines, FastaParts, FastaSequence};
+use super::{encode, FastaParts, FastaSequence};
 use crate::error::{FastaError, FieldFromUtf8Error, FieldUtf8Error};
 use crate::utils::{check, header};
 
@@ -37,26 +37,16 @@ impl<T> FastaField<T> {
         FastaField::new(&self.header, &self.seq)
     }
 
-    /// Borrows each field through one level of dereference.
-    pub fn as_deref(&self) -> FastaField<&T::Target>
-    where
-        T: Deref,
-    {
-        self.as_ref().map_fields(Deref::deref)
-    }
-
     #[inline]
     fn map_fields<U>(self, map: impl Fn(T) -> U) -> FastaField<U> {
-        FastaField::new(map(self.header), map(self.seq))
+        FastaField {
+            seq: map(self.seq),
+            header: map(self.header),
+        }
     }
 }
 
 impl<T: StringBytes> FastaField<T> {
-    /// Borrows each sequence line without its LF or CRLF ending.
-    pub fn seq_lines(&self) -> FastaSequence<'_> {
-        FastaSequence::new(self.seq.as_bytes())
-    }
-
     /// Splits the header at the first ASCII space and borrows the sequence with its original wrapping.
     pub fn as_parts(&self) -> FastaParts<&[u8]> {
         let (seqid, description) = self.header_components();
@@ -78,15 +68,20 @@ impl<T: StringBytes> FastaField<T> {
         header::components(self.header.as_bytes())
     }
 
-    /// Rejects a line feed or trailing carriage return in the complete header.
-    pub fn check_header(&self) -> Result<(), FastaError> {
-        check::check_single_line("header", self.header.as_bytes()).map_err(FastaError::from)
+    /// Borrows each sequence line without its LF or CRLF ending.
+    pub fn seq_lines(&self) -> FastaSequence<'_> {
+        FastaSequence::new(self.seq.as_bytes())
     }
 
     /// Checks the header and sequence for embedded record boundaries and trailing carriage returns.
     pub fn check_format(&self) -> Result<(), FastaError> {
         self.check_header()?;
         self.check_seq()
+    }
+
+    /// Rejects a line feed or trailing carriage return in the complete header.
+    pub fn check_header(&self) -> Result<(), FastaError> {
+        check::check_single_line("header", self.header.as_bytes()).map_err(FastaError::from)
     }
 
     /// Rejects a line starting with `>` or a sequence field ending in `\r`.
@@ -110,6 +105,23 @@ impl<T: StringBytes> FastaField<T> {
     /// Reports the first invalid byte and its offset in the stored sequence, including line endings.
     pub fn check_sequence(&self) -> Result<(), FastaError> {
         check::check_fasta_sequence(self.seq.as_bytes())
+    }
+
+    /// Borrows each field through one level of dereference.
+    ///
+    /// ```
+    /// use biorill_fastx::fasta::FastaField;
+    ///
+    /// let field = FastaField::new(String::from("r"), String::from("AC\r\nGU"));
+    /// let text: FastaField<&str> = field.as_deref();
+    /// assert_eq!(text.seq, "AC\r\nGU");
+    /// ```
+    #[inline]
+    pub fn as_deref(&self) -> FastaField<&T::Target>
+    where
+        T: Deref,
+    {
+        self.as_ref().map_fields(Deref::deref)
     }
 
     /// Borrows both fields as byte slices without copying.
@@ -178,15 +190,19 @@ impl<T: StringBytes> FastaField<T> {
         ))
     }
 
-    /// Writes the header and sequence with LF endings, preserving sequence wrapping.
-    pub fn write(&self, mut writer: impl Write) -> io::Result<()> {
-        write_header(&mut writer, self.header.as_bytes(), &[])?;
-        write_lines(&mut writer, self.seq.as_bytes())
+    /// Writes the header and each sequence line followed by LF.
+    ///
+    /// # Errors
+    /// Returns the writer's error if writing fails. A prefix may already have been written.
+    #[inline]
+    pub fn write<W: Write + ?Sized>(&self, writer: &mut W) -> io::Result<()> {
+        encode::write(self.header.as_bytes(), b"", self.seq_lines(), writer)
     }
 
     /// Appends the FASTA output of [`Self::write`] to `buf`.
+    #[inline]
     pub fn encode_into_vec(&self, buf: &mut Vec<u8>) {
-        self.write(buf).expect("writing to a Vec cannot fail");
+        encode::encode_into_vec(self.header.as_bytes(), b"", self.seq_lines(), buf)
     }
 
     /// Appends the encoded field to `buf`.
@@ -194,37 +210,9 @@ impl<T: StringBytes> FastaField<T> {
     /// # Panics
     /// Panics if the buffer runs out of space. A prefix may have been written.
     #[cfg(feature = "bytes")]
+    #[inline]
     pub fn encode_into_buf<B: BufMut + ?Sized>(&self, buf: &mut B) {
-        self.write(buf.writer())
-            .expect("insufficient FASTA output capacity");
-    }
-}
-
-impl FastaField<Vec<u8>> {
-    /// Splits the header into owned fields. Only the description needs its own allocation.
-    pub fn into_parts(self) -> FastaParts<Vec<u8>> {
-        let (seqid, description) = header::into_components(self.header);
-        FastaParts::new(seqid, description, self.seq)
-    }
-
-    /// Joins the sequence ID and description into a header and takes the sequence.
-    /// An empty description allows the ID to reuse its buffer. Otherwise both
-    /// header components are copied. Sequence storage reuse follows [`StringBytes::into_bytes`].
-    pub fn from_parts<T: StringBytes>(parts: FastaParts<T>) -> Self {
-        Self::new(
-            header::join_vec(parts.seqid, parts.description.as_bytes()),
-            parts.seq.into_bytes(),
-        )
-    }
-}
-
-impl<T: StringBytes> TryFrom<FastaParts<T>> for FastaField<Vec<u8>> {
-    type Error = FastaError;
-
-    /// Checks the parts before joining them into a field.
-    fn try_from(parts: FastaParts<T>) -> Result<Self, Self::Error> {
-        parts.check_format()?;
-        Ok(Self::from_parts(parts))
+        encode::encode_into_buf(self.header.as_bytes(), b"", self.seq_lines(), buf)
     }
 }
 
@@ -251,10 +239,45 @@ impl From<FastaField<BytesMut>> for FastaField<Bytes> {
 }
 
 impl<T: StringBytes + fmt::Display> fmt::Display for FastaField<T> {
-    /// Formats the fields as FASTA, retaining the supplied sequence line endings.
+    /// Formats the header and sequence as supplied, adding a newline after each.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, ">{}", self.header)?;
-        display_sequence(f, self.header.as_bytes(), &self.seq)
+        writeln!(f, ">{}\n{}", self.header, self.seq)
+    }
+}
+
+impl<'a> FastaField<&'a [u8]> {
+    /// Splits the header without copying. The parts borrow the original slices.
+    pub fn into_parts(self) -> FastaParts<&'a [u8]> {
+        let (seqid, description) = header::components(self.header);
+        FastaParts::new(seqid, description, self.seq)
+    }
+}
+
+impl FastaField<Vec<u8>> {
+    /// Joins the sequence ID and description into a header and takes the sequence.
+    /// An empty description allows the ID to reuse its buffer. Otherwise both
+    /// header components are copied. Sequence storage reuse follows [`StringBytes::into_bytes`].
+    pub fn from_parts<T: StringBytes>(parts: FastaParts<T>) -> Self {
+        Self::new(
+            header::join_vec(parts.seqid, parts.description.as_bytes()),
+            parts.seq.into_bytes(),
+        )
+    }
+
+    /// Splits the header into owned fields. Only the description needs its own allocation.
+    pub fn into_parts(self) -> FastaParts<Vec<u8>> {
+        let (seqid, description) = header::into_components(self.header);
+        FastaParts::new(seqid, description, self.seq)
+    }
+}
+
+impl<T: StringBytes> TryFrom<FastaParts<T>> for FastaField<Vec<u8>> {
+    type Error = FastaError;
+
+    /// Checks the parts before joining them into a field.
+    fn try_from(parts: FastaParts<T>) -> Result<Self, Self::Error> {
+        parts.check_format()?;
+        Ok(Self::from_parts(parts))
     }
 }
 
@@ -292,14 +315,6 @@ impl FastaField<Bytes> {
     }
 }
 
-impl<'a> FastaField<&'a [u8]> {
-    /// Splits the header without copying. The parts borrow the original slices.
-    pub fn into_parts(self) -> FastaParts<&'a [u8]> {
-        let (seqid, description) = header::components(self.header);
-        FastaParts::new(seqid, description, self.seq)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::FastaField;
@@ -307,16 +322,9 @@ mod tests {
     use crate::fasta::FastaReader;
 
     #[test]
-    fn wrapped_protein_becomes_an_independently_editable_field() {
-        let mut reader = FastaReader::new(b">r note\nME\r\nLK*".as_slice());
-        let field = reader.vec_field().unwrap().unwrap();
-        drop(reader);
-        assert!(field.seq_lines().eq([b"MELK*"]));
-        let mut field = field.into_parts();
-        field.description = b"edited".to_vec();
-        let mut encoded = Vec::new();
-        field.encode_into_vec(&mut encoded);
-        assert_eq!(encoded, b">r edited\nMELK*\n");
+    fn display_appends_a_newline_after_each_supplied_field() {
+        let field = FastaField::new("r\r", "AC\n");
+        assert_eq!(field.to_string(), ">r\r\nAC\n\n");
     }
 
     #[test]
@@ -396,12 +404,10 @@ mod tests {
 
     #[cfg(feature = "bytes")]
     #[test]
-    fn buf_encoders_append_the_record_or_unwrapped_field() {
-        let mut reader = FastaReader::new(b">r\nAC\nGT".as_slice());
-        let record = reader.slice_record().unwrap().unwrap();
-        let mut buf = bytes::BytesMut::new();
-        record.encode_into_buf(&mut buf);
-        FastaField::<Vec<u8>>::from_record(&record).encode_into_buf(&mut buf);
-        assert_eq!(&buf[..], b">r\nAC\nGT\n>r\nACGT\n");
+    fn encode_into_buf_appends_a_wrapped_field_with_lf_endings() {
+        let field = FastaField::new("r", "AC\r\nGT");
+        let mut buf = bytes::BytesMut::from(b"prefix\n".as_slice());
+        field.encode_into_buf(&mut buf);
+        assert_eq!(&buf[..], b"prefix\n>r\nAC\nGT\n");
     }
 }

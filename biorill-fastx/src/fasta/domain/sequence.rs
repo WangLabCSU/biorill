@@ -25,11 +25,34 @@ impl<'a> FastaSequence<'a> {
     pub(super) fn new(buf: &'a [u8]) -> Self {
         Self { buf }
     }
+
+    /// Returns the number of source bytes remaining, including line endings.
+    ///
+    /// ```
+    /// use biorill_fastx::fasta::FastaField;
+    ///
+    /// let field = FastaField::new("r", "AC\r\nGT");
+    /// let mut lines = field.seq_lines();
+    /// assert_eq!(lines.len(), 6);
+    /// assert_eq!(lines.next(), Some(b"AC".as_slice()));
+    /// assert_eq!(lines.len(), 2);
+    /// ```
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.buf.len()
+    }
+
+    /// Returns `true` when there are no more lines to yield.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.buf.is_empty()
+    }
 }
 
 impl<'a> Iterator for FastaSequence<'a> {
     type Item = &'a [u8];
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         let buf = self.buf;
         if buf.is_empty() {

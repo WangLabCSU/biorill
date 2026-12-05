@@ -8,7 +8,7 @@ use stringbytes::StringBytes;
 
 use super::domain::parser::{FastaParser, ParsingStep, ReadingState};
 use crate::error::FastaReadError;
-use crate::fasta::{FastaField, FastaRecord};
+use crate::fasta::{FastaField, FastaRecord, RecordLayout};
 
 /// A buffered FASTA reader for single-line and wrapped sequences.
 ///
@@ -96,10 +96,10 @@ impl<R: Read> FastaReader<R> {
         Ok(self.slice_record()?.map(FastaField::from))
     }
 
-    /// Copies the next header and joins its sequence lines into one byte vector.
+    /// Copies the next header and sequence into separate vectors, preserving line endings.
     /// Both fields can outlive the reader. Returns `None` at EOF.
     pub fn vec_field(&mut self) -> Result<Option<FastaField<Vec<u8>>>, FastaReadError> {
-        Ok(self.slice_record()?.map(FastaField::<Vec<u8>>::from_record))
+        Ok(self.slice_field()?.map(FastaField::into_vec_field))
     }
 
     fn read_with<'a, T: StringBytes>(
@@ -111,7 +111,13 @@ impl<R: Read> FastaReader<R> {
             let buf = take(&mut this.reader, len);
             // SAFETY: take extracts exactly the prefix whose header and sequence were parsed.
             Ok(Some(unsafe {
-                FastaRecord::from_parsed(buf, header_end, sequence_start)
+                FastaRecord::from_parsed(
+                    buf,
+                    RecordLayout {
+                        header_end,
+                        sequence_start,
+                    },
+                )
             }))
         };
         loop {
@@ -195,6 +201,16 @@ mod tests {
             assert_eq!(reader.offset(), 30);
             assert!(reader.slice_record().unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn vec_field_keeps_original_sequence_bytes_after_the_reader_is_dropped() {
+        let input = b">r note\r\nAC\r\n\nGU\n>next";
+        let mut reader = FastaReader::with_capacity(2, input.as_slice());
+        let field = reader.vec_field().unwrap().unwrap();
+        drop(reader);
+        assert_eq!(field.header, b"r note");
+        assert_eq!(field.seq, b"AC\r\n\nGU\n");
     }
 
     #[test]

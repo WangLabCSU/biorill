@@ -3,23 +3,30 @@ use std::ops::Deref;
 
 #[cfg(feature = "bytes")]
 use bytes::{Buf, BufMut, Bytes, BytesMut};
+use memchr::memchr;
 use stringbytes::{FromUtf8Error, StringBytes, Utf8Error};
 
-use super::{write_line, write_lines, FastaField, FastaParts, FastaSequence};
+use super::{encode, FastaField, FastaParts, FastaSequence};
 use crate::error::FastaError;
 use crate::utils::{check, header};
 
 /// A complete FASTA record, including the original header, wrapping, and line endings.
 ///
-/// Use [`Self::seq_lines`] to iterate over the sequence lines. For an editable
-/// contiguous sequence, use [`crate::fasta::FastaField::from_record`].
+/// Use [`Self::seq_lines`] to borrow individual lines or [`Self::field`] to borrow
+/// the header and the complete sequence body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FastaRecord<T> {
     buf: T,
-    // 1 <= header_end <= sequence_start <= buf.len(). The intervening bytes
-    // are the header's line ending. StringBytes conversions preserve these offsets.
-    header_end: usize,
-    sequence_start: usize,
+    layout: RecordLayout,
+}
+
+/// Byte offsets into the complete FASTA record, including its leading `>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordLayout {
+    /// Exclusive end of the header text, before its line ending.
+    pub header_end: usize,
+    /// Start of the sequence body. For a header ending at EOF, this equals `header_end`.
+    pub sequence_start: usize,
 }
 
 impl<T> FastaRecord<T> {
@@ -27,14 +34,24 @@ impl<T> FastaRecord<T> {
     pub fn as_ref(&self) -> FastaRecord<&T> {
         FastaRecord {
             buf: &self.buf,
-            header_end: self.header_end,
-            sequence_start: self.sequence_start,
+            layout: self.layout.clone(),
         }
     }
 
-    /// Returns the complete buffer and the byte offset where the sequence body starts.
-    pub fn into_parts(self) -> (T, usize) {
-        (self.buf, self.sequence_start)
+    /// Returns the original buffer and its field boundaries, consuming the record.
+    ///
+    /// ```
+    /// use biorill_fastx::fasta::{FastaReader, RecordLayout};
+    ///
+    /// let mut reader = FastaReader::new(b">read\r\nAC\n".as_slice());
+    /// let (bytes, layout) = reader.slice_record()?.unwrap().into_parts();
+    /// assert_eq!(layout, RecordLayout { header_end: 5, sequence_start: 7 });
+    /// assert_eq!(&bytes[1..layout.header_end], b"read");
+    /// assert_eq!(&bytes[layout.sequence_start..], b"AC\n");
+    /// # Ok::<(), biorill_fastx::error::FastaReadError>(())
+    /// ```
+    pub fn into_parts(self) -> (T, RecordLayout) {
+        (self.buf, self.layout)
     }
 
     /// Assembles the record from a parsed buffer.
@@ -44,12 +61,8 @@ impl<T> FastaRecord<T> {
     /// `header_end` must be the exclusive end of the header contents, and
     /// `sequence_start` must follow the header's line ending. For an unterminated
     /// header at EOF, both offsets must equal the buffer length.
-    pub(crate) unsafe fn from_parsed(buf: T, header_end: usize, sequence_start: usize) -> Self {
-        Self {
-            buf,
-            header_end,
-            sequence_start,
-        }
+    pub(in crate::fasta) unsafe fn from_parsed(buf: T, layout: RecordLayout) -> Self {
+        Self { buf, layout }
     }
 }
 
@@ -61,15 +74,14 @@ impl<T: StringBytes> FastaRecord<T> {
     {
         FastaRecord {
             buf: self.buf.deref(),
-            header_end: self.header_end,
-            sequence_start: self.sequence_start,
+            layout: self.layout.clone(),
         }
     }
 
     /// Borrows the header without the leading `>` or line ending.
     pub fn header(&self) -> &[u8] {
         // SAFETY: the record starts with '>' and header_end is within its buffer.
-        unsafe { self.buf.as_bytes().get_unchecked(1..self.header_end) }
+        unsafe { self.buf.as_bytes().get_unchecked(1..self.layout.header_end) }
     }
 
     /// Splits the title at the first ASCII space, borrowing both components.
@@ -90,7 +102,11 @@ impl<T: StringBytes> FastaRecord<T> {
     /// Borrows the sequence body, including all of its original line endings.
     pub fn raw_seq(&self) -> &[u8] {
         // SAFETY: sequence_start is at or before the end of this record's buffer.
-        unsafe { self.buf.as_bytes().get_unchecked(self.sequence_start..) }
+        unsafe {
+            self.buf
+                .as_bytes()
+                .get_unchecked(self.layout.sequence_start..)
+        }
     }
 
     /// Returns an iterator over the sequence lines.
@@ -126,8 +142,7 @@ impl<T: StringBytes> FastaRecord<T> {
     pub fn as_slice_record(&self) -> FastaRecord<&[u8]> {
         FastaRecord {
             buf: self.buf.as_bytes(),
-            header_end: self.header_end,
-            sequence_start: self.sequence_start,
+            layout: self.layout.clone(),
         }
     }
 
@@ -135,8 +150,7 @@ impl<T: StringBytes> FastaRecord<T> {
     pub fn into_vec_record(self) -> FastaRecord<Vec<u8>> {
         FastaRecord {
             buf: self.buf.into_bytes(),
-            header_end: self.header_end,
-            sequence_start: self.sequence_start,
+            layout: self.layout,
         }
     }
 
@@ -144,8 +158,7 @@ impl<T: StringBytes> FastaRecord<T> {
     pub fn into_boxed_record(self) -> FastaRecord<Box<[u8]>> {
         FastaRecord {
             buf: self.buf.into_bytes().into_boxed_slice(),
-            header_end: self.header_end,
-            sequence_start: self.sequence_start,
+            layout: self.layout,
         }
     }
 
@@ -154,8 +167,7 @@ impl<T: StringBytes> FastaRecord<T> {
     pub fn into_bytes_record(self) -> FastaRecord<Bytes> {
         FastaRecord {
             buf: Bytes::from(self.buf.into_bytes()),
-            header_end: self.header_end,
-            sequence_start: self.sequence_start,
+            layout: self.layout,
         }
     }
 
@@ -164,8 +176,7 @@ impl<T: StringBytes> FastaRecord<T> {
     pub fn into_bytes_mut_record(self) -> FastaRecord<BytesMut> {
         FastaRecord {
             buf: BytesMut::from(Bytes::from(self.buf.into_bytes())),
-            header_end: self.header_end,
-            sequence_start: self.sequence_start,
+            layout: self.layout,
         }
     }
 
@@ -173,8 +184,7 @@ impl<T: StringBytes> FastaRecord<T> {
     pub fn try_str_record(&self) -> Result<FastaRecord<&str>, Utf8Error> {
         Ok(FastaRecord {
             buf: self.buf.try_borrow_str()?,
-            header_end: self.header_end,
-            sequence_start: self.sequence_start,
+            layout: self.layout.clone(),
         })
     }
 
@@ -182,9 +192,59 @@ impl<T: StringBytes> FastaRecord<T> {
     pub fn try_into_string_record(self) -> Result<FastaRecord<String>, FromUtf8Error<T>> {
         Ok(FastaRecord {
             buf: self.buf.try_into_string()?,
-            header_end: self.header_end,
-            sequence_start: self.sequence_start,
+            layout: self.layout,
         })
+    }
+
+    /// Writes the header and each sequence line followed by LF, preserving empty lines.
+    ///
+    /// # Errors
+    /// Returns the writer's error if writing fails. A prefix may already have been written.
+    #[inline]
+    pub fn write<W: Write + ?Sized>(&self, writer: &mut W) -> io::Result<()> {
+        if let Some(record) = self.lf_terminated_bytes() {
+            return writer.write_all(record);
+        }
+        encode::write(self.header(), b"", self.seq_lines(), writer)
+    }
+
+    /// Appends the encoded record to `buf`.
+    ///
+    /// # Panics
+    /// Panics if the buffer runs out of space. A prefix may have been written.
+    #[cfg(feature = "bytes")]
+    #[inline]
+    pub fn encode_into_buf<B: BufMut + ?Sized>(&self, buf: &mut B) {
+        if let Some(record) = self.lf_terminated_bytes() {
+            // A short fixed buffer can still accept a prefix one field at a time.
+            if buf.remaining_mut() >= record.len() {
+                buf.put_slice(record);
+                return;
+            }
+        }
+        encode::encode_into_buf(self.header(), b"", self.seq_lines(), buf)
+    }
+
+    /// Appends the FASTA output of [`Self::write`] to `buf`.
+    #[inline]
+    pub fn encode_into_vec(&self, buf: &mut Vec<u8>) {
+        if let Some(record) = self.lf_terminated_bytes() {
+            buf.extend_from_slice(record);
+        } else {
+            encode::encode_into_vec(self.header(), b"", self.seq_lines(), buf);
+        }
+    }
+
+    #[inline]
+    fn lf_terminated_bytes(&self) -> Option<&[u8]> {
+        let bytes = self.buf.as_bytes();
+        // The parser records the header ending. In the wrapped body, a CR may
+        // belong to CRLF, so let the line encoder handle it. A final LF means
+        // there is no unterminated line for the encoder to finish.
+        (self.layout.sequence_start - self.layout.header_end == 1
+            && bytes.ends_with(b"\n")
+            && memchr(b'\r', self.raw_seq()).is_none())
+        .then_some(bytes)
     }
 
     /// Borrows the header and the sequence body, including its original line endings.
@@ -196,35 +256,6 @@ impl<T: StringBytes> FastaRecord<T> {
     pub fn parts(&self) -> FastaParts<&[u8]> {
         let (seqid, description) = self.header_components();
         FastaParts::new(seqid, description, self.raw_seq())
-    }
-
-    /// Writes the record with LF endings, preserving header spacing and sequence wrapping.
-    /// The last line receives a terminator even when the input omitted it.
-    pub fn write(&self, mut writer: impl Write) -> io::Result<()> {
-        // SAFETY: header_end is within the buffer. This prefix includes the '>' marker.
-        let header = unsafe { self.buf.as_bytes().get_unchecked(..self.header_end) };
-        write_line(&mut writer, header)?;
-        let seq = self.raw_seq();
-        if !seq.is_empty() {
-            write_lines(&mut writer, seq)?;
-        }
-        Ok(())
-    }
-
-    /// Appends the FASTA output of [`Self::write`] to `buf`.
-    pub fn encode_into_vec(&self, buf: &mut Vec<u8>) {
-        buf.reserve(self.buf.as_bytes().len());
-        self.write(buf).expect("writing to a Vec cannot fail");
-    }
-
-    /// Appends the encoded record to `buf`.
-    ///
-    /// # Panics
-    /// Panics if the buffer runs out of space. A prefix may have been written.
-    #[cfg(feature = "bytes")]
-    pub fn encode_into_buf<B: BufMut + ?Sized>(&self, buf: &mut B) {
-        self.write(buf.writer())
-            .expect("insufficient FASTA output capacity");
     }
 }
 
@@ -238,46 +269,6 @@ impl<'a, T: StringBytes> TryFrom<&'a FastaRecord<T>> for FastaRecord<&'a str> {
     type Error = Utf8Error;
     fn try_from(record: &'a FastaRecord<T>) -> Result<Self, Self::Error> {
         record.try_str_record()
-    }
-}
-
-#[cfg(feature = "bytes")]
-impl FastaRecord<Bytes> {
-    /// Shares the header and wrapped sequence without copying their bytes.
-    pub fn slice_bytes_field(&self) -> FastaField<Bytes> {
-        FastaField::new(
-            self.buf.slice_ref(self.header()),
-            self.buf.slice_ref(self.raw_seq()),
-        )
-    }
-}
-
-#[cfg(feature = "bytes")]
-impl FastaRecord<BytesMut> {
-    /// Splits off the header and wrapped sequence without copying the field bytes.
-    /// Splitting may allocate.
-    pub fn split_bytes_mut_field(self) -> FastaField<BytesMut> {
-        let mut header = self.buf;
-        let seq = header.split_off(self.sequence_start);
-        header.truncate(self.header_end);
-        header.advance(1);
-        FastaField::new(header, seq)
-    }
-
-    /// Freezes the complete record into shared byte storage without copying it.
-    pub fn freeze(self) -> FastaRecord<Bytes> {
-        FastaRecord {
-            buf: self.buf.freeze(),
-            header_end: self.header_end,
-            sequence_start: self.sequence_start,
-        }
-    }
-}
-
-#[cfg(feature = "bytes")]
-impl From<FastaRecord<BytesMut>> for FastaRecord<Bytes> {
-    fn from(record: FastaRecord<BytesMut>) -> Self {
-        record.freeze()
     }
 }
 
@@ -326,8 +317,10 @@ impl FastaRecord<Vec<u8>> {
         let header_end = 1 + header_len;
         Self {
             buf,
-            header_end,
-            sequence_start: header_end + 1,
+            layout: RecordLayout {
+                header_end,
+                sequence_start: header_end + 1,
+            },
         }
     }
 }
@@ -350,6 +343,45 @@ impl<T: StringBytes> TryFrom<FastaParts<T>> for FastaRecord<Vec<u8>> {
     }
 }
 
+#[cfg(feature = "bytes")]
+impl FastaRecord<Bytes> {
+    /// Shares the header and wrapped sequence without copying their bytes.
+    pub fn slice_bytes_field(&self) -> FastaField<Bytes> {
+        FastaField::new(
+            self.buf.slice_ref(self.header()),
+            self.buf.slice_ref(self.raw_seq()),
+        )
+    }
+}
+
+#[cfg(feature = "bytes")]
+impl FastaRecord<BytesMut> {
+    /// Freezes the complete record into shared byte storage without copying it.
+    pub fn freeze(self) -> FastaRecord<Bytes> {
+        FastaRecord {
+            buf: self.buf.freeze(),
+            layout: self.layout,
+        }
+    }
+
+    /// Splits off the header and wrapped sequence without copying the field bytes.
+    /// Splitting may allocate.
+    pub fn split_bytes_mut_field(self) -> FastaField<BytesMut> {
+        let mut header = self.buf;
+        let seq = header.split_off(self.layout.sequence_start);
+        header.truncate(self.layout.header_end);
+        header.advance(1);
+        FastaField::new(header, seq)
+    }
+}
+
+#[cfg(feature = "bytes")]
+impl From<FastaRecord<BytesMut>> for FastaRecord<Bytes> {
+    fn from(record: FastaRecord<BytesMut>) -> Self {
+        record.freeze()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::error::{FastaError, FormatError};
@@ -365,8 +397,9 @@ mod tests {
             (b">", (1, 1)),
         ] {
             let mut reader = FastaReader::with_capacity(1, input);
-            let record = reader.slice_record().unwrap().unwrap();
-            assert_eq!((record.header_end, record.sequence_start), expected);
+            let (buf, layout) = reader.slice_record().unwrap().unwrap().into_parts();
+            assert_eq!(buf, input);
+            assert_eq!((layout.header_end, layout.sequence_start), expected);
         }
     }
 
@@ -411,6 +444,19 @@ mod tests {
         let mut output = b"prefix\n".to_vec();
         record.encode_into_vec(&mut output);
         assert_eq!(output, b"prefix\n>r  note\nAC\n\nGU\n");
+    }
+
+    #[cfg(feature = "bytes")]
+    #[test]
+    fn encode_into_buf_keeps_the_header_when_a_fixed_buffer_fills() {
+        let mut reader = FastaReader::new(b">r\nAC\n".as_slice());
+        let record = reader.slice_record().unwrap().unwrap();
+        let mut out = [0; 3];
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            record.encode_into_buf(&mut out.as_mut_slice());
+        }));
+        assert!(result.is_err());
+        assert_eq!(&out, b">r\n");
     }
 
     #[test]
@@ -490,7 +536,7 @@ mod tests {
     }
 
     #[test]
-    fn a_literal_trailing_carriage_return_survives_writing_and_reading() {
+    fn writing_preserves_a_literal_cr_and_appends_one_lf_per_line() {
         let mut source = FastaReader::new(b">r\r\r\nAC\r\r\n".as_slice());
         let record = source.slice_record().unwrap().unwrap();
         assert_eq!(
@@ -502,9 +548,6 @@ mod tests {
         );
         let mut encoded = Vec::new();
         record.write(&mut encoded).unwrap();
-        let mut reader = FastaReader::new(&encoded[..]);
-        let record = reader.slice_record().unwrap().unwrap();
-        assert_eq!(record.seqid(), b"r\r");
-        assert!(record.seq_lines().eq([b"AC\r"]));
+        assert_eq!(encoded, b">r\r\nAC\r\n");
     }
 }
