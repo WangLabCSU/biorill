@@ -778,7 +778,7 @@ mod tests {
         );
         assert_eq!(
             error.to_string(),
-            "FASTQ sequence: b'?' at byte offset 2 is outside the allowed alphabet"
+            "The FASTQ sequence contains an unexpected '?' at byte offset 2."
         );
     }
 

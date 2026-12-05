@@ -30,11 +30,28 @@ pub enum FastaError {
     #[error("invalid FASTA: {0}")]
     Format(#[from] FormatError),
     /// A sequence byte falls outside the allowed alphabet.
-    #[error("FASTA sequence: b'{}' at byte offset {index} is outside the allowed alphabet", escape_default(*.byte))]
+    #[error("The FASTA sequence contains an unexpected '{}' at byte offset {index}.", escape_default(*.byte))]
     Sequence {
         /// Zero-based offset in the stored sequence, including line endings.
         index: usize,
         /// The rejected byte.
         byte: u8,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FastaError;
+
+    #[test]
+    fn sequence_message_escapes_a_non_ascii_byte() {
+        let error = FastaError::Sequence {
+            index: 4,
+            byte: 0xff,
+        };
+        assert_eq!(
+            error.to_string(),
+            r"The FASTA sequence contains an unexpected '\xff' at byte offset 4."
+        );
+    }
 }

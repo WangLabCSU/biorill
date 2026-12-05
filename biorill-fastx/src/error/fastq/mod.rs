@@ -17,7 +17,7 @@ pub enum FastqError {
     #[error("invalid FASTQ: {0}")]
     Format(#[from] FormatError),
     /// A sequence byte falls outside the allowed alphabet.
-    #[error("FASTQ sequence: b'{}' at byte offset {index} is outside the allowed alphabet", escape_default(*.byte))]
+    #[error("The FASTQ sequence contains an unexpected '{}' at byte offset {index}.", escape_default(*.byte))]
     Sequence {
         /// Zero-based byte offset in the sequence.
         index: usize,
