@@ -271,7 +271,8 @@ impl<T: StringBytes> FastqParts<T> {
         })
     }
 
-    /// Writes the FASTQ record with LF endings and one space before a nonempty description.
+    /// Writes the fields as supplied, with LF endings and one space before a nonempty description.
+    /// To validate the parts before writing, call [`Self::check_format`].
     /// A write error can leave a prefix of the record in the writer.
     pub fn write<W: Write + ?Sized>(&self, writer: &mut W) -> io::Result<()> {
         encode::write(
@@ -284,7 +285,7 @@ impl<T: StringBytes> FastqParts<T> {
         )
     }
 
-    /// Appends the encoded FASTQ record to the vector.
+    /// Appends the record to the vector in the same FASTQ format as [`Self::write`].
     pub fn encode_into_vec(&self, buf: &mut Vec<u8>) {
         encode::encode_into_vec(
             self.seqid.as_bytes(),
@@ -296,7 +297,7 @@ impl<T: StringBytes> FastqParts<T> {
         )
     }
 
-    /// Appends the encoded FASTQ record to the buffer.
+    /// Appends the record to the buffer in the same FASTQ format as [`Self::write`].
     ///
     /// # Panics
     /// Panics if the buffer cannot hold the record.

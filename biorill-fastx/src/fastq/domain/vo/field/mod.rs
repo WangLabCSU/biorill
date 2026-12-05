@@ -455,8 +455,8 @@ impl<T: StringBytes> FastqField<T> {
     }
 
     /// Writes the supplied fields with FASTQ markers and LF endings.
-    /// Writes the complete header verbatim.
-    /// Field contents are written as-is, including non-UTF-8 bytes.
+    /// Writes all field bytes verbatim, including the complete header.
+    /// To validate the fields before writing, call [`Self::check_format`].
     /// If a line's contents end in a carriage return, [`crate::fastq::FastqReader`]
     /// reads that byte and the following LF as a single line ending.
     ///

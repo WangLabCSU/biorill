@@ -352,9 +352,9 @@ impl<T: StringBytes> FastqRecord<T> {
         })
     }
 
-    /// Writes the complete record, preserving the header and field contents.
-    /// Each line ends in LF, or CRLF when its contents end in a literal carriage
-    /// return. Reading the output back preserves that final carriage return.
+    /// Writes the fields as supplied, with FASTQ markers and LF line endings.
+    /// As with [`FastqField::write`], a carriage return at the end of a field
+    /// becomes part of the line ending when the output is read back.
     ///
     /// # Errors
     /// Returns the writer's error if the record cannot be written in full.
@@ -364,12 +364,7 @@ impl<T: StringBytes> FastqRecord<T> {
         if let Some(record) = self.lf_terminated_bytes() {
             return writer.write_all(record);
         }
-        writer.write_all(b"@")?;
-        for (field, suffix) in self.output_lines() {
-            writer.write_all(field)?;
-            writer.write_all(suffix)?;
-        }
-        Ok(())
+        self.field().write(writer)
     }
 
     /// Appends the record to `buf` in the same FASTQ format as [`Self::write`].
@@ -384,18 +379,14 @@ impl<T: StringBytes> FastqRecord<T> {
     pub fn encode_into_buf<B: BufMut + ?Sized>(&self, buf: &mut B) {
         if let Some(record) = self.lf_terminated_bytes() {
             // On a short fixed slice, putting the whole record would panic before
-            // copying anything. Writing each field separately can still produce
+            // copying anything. Fall through so the field encoder can still write
             // a prefix, e.g. b"@r\n" into three bytes before b"AC" no longer fits.
             if buf.remaining_mut() >= record.len() {
                 buf.put_slice(record);
                 return;
             }
         }
-        buf.put_u8(b'@');
-        for (field, suffix) in self.output_lines() {
-            buf.put_slice(field);
-            buf.put_slice(suffix);
-        }
+        self.field().encode_into_buf(buf);
     }
 
     /// Appends the record to `buf` in the same FASTQ format as [`Self::write`].
@@ -405,18 +396,7 @@ impl<T: StringBytes> FastqRecord<T> {
         if let Some(record) = self.lf_terminated_bytes() {
             buf.extend_from_slice(record);
         } else {
-            let lines = self.output_lines();
-            buf.reserve(
-                1 + lines
-                    .iter()
-                    .map(|(field, suffix)| field.len() + suffix.len())
-                    .sum::<usize>(),
-            );
-            buf.push(b'@');
-            for (field, suffix) in lines {
-                buf.extend_from_slice(field);
-                buf.extend_from_slice(suffix);
-            }
+            self.field().encode_into_vec(buf);
         }
     }
 
@@ -433,35 +413,6 @@ impl<T: StringBytes> FastqRecord<T> {
         // ending has width 0 (00). Only four LFs leave bit 0 set in all four.
         ((header_ending & sequence_ending & separator_ending & quality_ending) == 1)
             .then_some(bytes)
-    }
-
-    fn output_lines(&self) -> [(&[u8], &'static [u8]); 4] {
-        let header = self.header();
-        let sequence = self.sequence();
-        let separator = self.separator();
-        let quality = self.quality();
-        // A parsed field may end in a literal CR. Append CRLF in that case
-        // so the reader strips the added CR and leaves the field intact.
-        let ending = |field: &[u8]| -> &'static [u8] {
-            if field.ends_with(b"\r") {
-                b"\r\n"
-            } else {
-                b"\n"
-            }
-        };
-        [
-            (header, ending(header)),
-            (
-                sequence,
-                if sequence.ends_with(b"\r") {
-                    b"\r\n+"
-                } else {
-                    b"\n+"
-                },
-            ),
-            (separator, ending(separator)),
-            (quality, ending(quality)),
-        ]
     }
 
     /// Borrows the fields as byte slices.
@@ -1385,9 +1336,9 @@ mod tests {
     }
 
     #[test]
-    fn record_output_preserves_a_literal_carriage_return_at_eof() {
+    fn encoders_append_lf_after_a_trailing_carriage_return_in_quality() {
         let record = read_record(b"@r\r\nAC\n+\n!\r");
-        let expected = b"@r\nAC\n+\n!\r\r\n";
+        let expected = b"@r\nAC\n+\n!\r\n";
         let mut output = Vec::new();
         record.write(&mut output).unwrap();
         assert_eq!(output, expected);
