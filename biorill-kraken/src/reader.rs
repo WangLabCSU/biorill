@@ -86,10 +86,11 @@ pub fn load_kreport<R: Read>(reader: R, entry_spec: EntrySpec) -> Result<KrakenR
 /// assert!(reader.read_entry()?.is_none());
 /// # Ok::<(), biorill_kraken::Error>(())
 /// ```
-pub struct KrakenReportReader<R: Read> {
-    reader: LeftoverReader<BufReader<R>>,
+pub struct KrakenReportReader<R: Read + ?Sized> {
     parser: KrakenReportParser,
     entry_spec: EntrySpec,
+    // Keep the input last so a reader can be borrowed as KrakenReportReader<dyn Read>.
+    reader: LeftoverReader<BufReader<R>>,
 }
 
 impl<R: Read> KrakenReportReader<R> {
@@ -132,12 +133,14 @@ impl<R: Read> KrakenReportReader<R> {
     /// with the requested input capacity in bytes.
     pub fn with_capacity_and_entry_spec(capacity: usize, entry_spec: EntrySpec, reader: R) -> Self {
         Self {
-            reader: LeftoverReader::new(BufReader::with_capacity(capacity.max(1), reader)),
             parser: KrakenReportParser::new(),
             entry_spec,
+            reader: LeftoverReader::new(BufReader::with_capacity(capacity.max(1), reader)),
         }
     }
+}
 
+impl<R: Read + ?Sized> KrakenReportReader<R> {
     /// Number of physical lines read, including blank, unclassified and unselected rows.
     pub fn offset(&self) -> usize {
         self.parser.offset()
@@ -190,9 +193,11 @@ impl<R: Read> KrakenReportReader<R> {
     /// After a parsing error, iteration can continue with the following report line.
     ///
     /// ```
+    /// use std::io::Read;
     /// use biorill_kraken::{Entries, KrakenReportReader};
     /// let input = b"100\t2\t2\tD\t2\tBacteria\n";
     /// let mut reader = KrakenReportReader::new(input.as_slice());
+    /// let reader: &mut KrakenReportReader<dyn Read + '_> = &mut reader;
     /// let entries: Entries<'_, _> = reader.entries();
     /// for entry in entries {
     ///     println!("{}", entry?.taxon().term());
@@ -205,11 +210,11 @@ impl<R: Read> KrakenReportReader<R> {
 }
 
 /// An iterator over selected report entries with their ancestor lineages, in report order.
-pub struct Entries<'a, R: Read> {
+pub struct Entries<'a, R: Read + ?Sized> {
     reader: &'a mut KrakenReportReader<R>,
 }
 
-impl<R: Read> Iterator for Entries<'_, R> {
+impl<R: Read + ?Sized> Iterator for Entries<'_, R> {
     type Item = Result<KrakenReportEntry, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
