@@ -9,7 +9,7 @@ use stringbytes::StringBytes;
 mod from_record;
 
 use super::{display_sequence, write_header, write_lines, FastaParts, FastaSequence};
-use crate::error::{FastaError, FieldFromUtf8Error, FieldUtf8Error, FormatError};
+use crate::error::{FastaError, FieldFromUtf8Error, FieldUtf8Error};
 use crate::utils::{check, header};
 
 /// An editable FASTA header and a sequence with optional line breaks.
@@ -53,7 +53,7 @@ impl<T> FastaField<T> {
 
 impl<T: StringBytes> FastaField<T> {
     /// Borrows each sequence line without its LF or CRLF ending.
-    pub fn seq(&self) -> FastaSequence<'_> {
+    pub fn seq_lines(&self) -> FastaSequence<'_> {
         FastaSequence::new(self.seq.as_bytes())
     }
 
@@ -79,14 +79,14 @@ impl<T: StringBytes> FastaField<T> {
     }
 
     /// Rejects a line feed or trailing carriage return in the complete header.
-    pub fn check_header(&self) -> Result<(), FormatError> {
-        check::check_single_line("header", self.header.as_bytes())
+    pub fn check_header(&self) -> Result<(), FastaError> {
+        check::check_single_line("header", self.header.as_bytes()).map_err(FastaError::from)
     }
 
     /// Checks the header and sequence for embedded record boundaries and trailing carriage returns.
     pub fn check_format(&self) -> Result<(), FastaError> {
         self.check_header()?;
-        self.check_seq().map_err(FastaError::from)
+        self.check_seq()
     }
 
     /// Rejects a line starting with `>` or a sequence field ending in `\r`.
@@ -98,12 +98,12 @@ impl<T: StringBytes> FastaField<T> {
     ///
     /// assert!(FastaField::new("r", "AC>G").check_seq().is_ok());
     /// let field = FastaField::new("r", "AC\n>G");
-    /// assert_eq!(field.check_seq(), Err(FormatError::UnexpectedGt { field: "seq", index: 3 }));
+    /// assert_eq!(field.check_seq(), Err(FastaError::Format(FormatError::UnexpectedGt { field: "seq", index: 3 })));
     /// let error = field.check_sequence().unwrap_err();
     /// assert_eq!(error, FastaError::Sequence { index: 3, byte: b'>' });
     /// ```
-    pub fn check_seq(&self) -> Result<(), FormatError> {
-        check::check_fasta_seq(self.seq.as_bytes())
+    pub fn check_seq(&self) -> Result<(), FastaError> {
+        check::check_fasta_seq(self.seq.as_bytes()).map_err(FastaError::from)
     }
 
     /// Checks for IUPAC nucleotide symbols, ignoring ASCII case.
@@ -311,7 +311,7 @@ mod tests {
         let mut reader = FastaReader::new(b">r note\nME\r\nLK*".as_slice());
         let field = reader.vec_field().unwrap().unwrap();
         drop(reader);
-        assert!(field.seq().eq([b"MELK*"]));
+        assert!(field.seq_lines().eq([b"MELK*"]));
         let mut field = field.into_parts();
         field.description = b"edited".to_vec();
         let mut encoded = Vec::new();
@@ -387,10 +387,10 @@ mod tests {
         assert_eq!(field.seq, "A\r\n>next");
         assert!(matches!(
             field.check_seq(),
-            Err(FormatError::UnexpectedGt {
+            Err(FastaError::Format(FormatError::UnexpectedGt {
                 field: "seq",
                 index: 3
-            })
+            }))
         ));
     }
 

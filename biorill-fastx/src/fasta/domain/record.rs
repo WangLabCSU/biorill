@@ -5,13 +5,13 @@ use std::ops::Deref;
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use stringbytes::{FromUtf8Error, StringBytes, Utf8Error};
 
-use super::{write_header, write_line, write_lines, FastaField, FastaParts, FastaSequence};
-use crate::error::{FastaError, FormatError};
+use super::{write_line, write_lines, FastaField, FastaParts, FastaSequence};
+use crate::error::FastaError;
 use crate::utils::{check, header};
 
 /// A complete FASTA record, including the original header, wrapping, and line endings.
 ///
-/// Use [`Self::seq`] to iterate over the sequence lines. For an editable
+/// Use [`Self::seq_lines`] to iterate over the sequence lines. For an editable
 /// contiguous sequence, use [`crate::fasta::FastaField::from_record`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FastaRecord<T> {
@@ -72,11 +72,6 @@ impl<T: StringBytes> FastaRecord<T> {
         unsafe { self.buf.as_bytes().get_unchecked(1..self.header_end) }
     }
 
-    /// Rejects a line feed or trailing carriage return in the complete header.
-    pub fn check_header(&self) -> Result<(), FormatError> {
-        check::check_single_line("header", self.header())
-    }
-
     /// Splits the title at the first ASCII space, borrowing both components.
     pub fn header_components(&self) -> (&[u8], &[u8]) {
         header::components(self.header())
@@ -99,14 +94,26 @@ impl<T: StringBytes> FastaRecord<T> {
     }
 
     /// Returns an iterator over the sequence lines.
-    pub fn seq(&self) -> FastaSequence<'_> {
+    pub fn seq_lines(&self) -> FastaSequence<'_> {
         FastaSequence::new(self.raw_seq())
     }
 
-    /// Rejects a line starting with `>` or a sequence field ending in `\r`.
-    /// LF and CRLF line endings are accepted.
-    pub fn check_seq(&self) -> Result<(), FormatError> {
-        check::check_fasta_seq(self.raw_seq())
+    /// Checks the header and sequence body for a trailing carriage return.
+    /// LF and CRLF line endings are accepted. Use [`Self::check_sequence`]
+    /// to check the nucleotide alphabet.
+    pub fn check_format(&self) -> Result<(), FastaError> {
+        self.check_header()?;
+        self.check_seq()
+    }
+
+    /// Rejects a carriage return at the end of the header contents.
+    pub fn check_header(&self) -> Result<(), FastaError> {
+        check::check_trailing_cr("header", self.header()).map_err(FastaError::from)
+    }
+
+    /// Rejects a carriage return at the end of the stored sequence body.
+    pub fn check_seq(&self) -> Result<(), FastaError> {
+        check::check_trailing_cr("seq", self.raw_seq()).map_err(FastaError::from)
     }
 
     /// Checks each sequence line for IUPAC nucleotides, ignoring ASCII case.
@@ -275,49 +282,71 @@ impl From<FastaRecord<BytesMut>> for FastaRecord<Bytes> {
 }
 
 impl FastaRecord<Vec<u8>> {
-    /// Copies and encodes the supplied fields, preserving sequence wrapping.
-    /// Use [`FastaField::check_format`] first to check for embedded record boundaries.
-    pub fn from_field<T: StringBytes>(field: FastaField<T>) -> Self {
-        Self::encode(field.header.as_bytes(), &[], field.seq.as_bytes())
+    /// Checks and copies the full header and wrapped sequence into one FASTA record.
+    ///
+    /// # Errors
+    /// Returns the first error from [`FastaField::check_format`].
+    ///
+    /// ```
+    /// use biorill_fastx::fasta::{FastaField, FastaRecord};
+    ///
+    /// let record = FastaRecord::try_from_field(FastaField::new("r protein", "ME\r\nLK*"))?;
+    /// assert_eq!(record.header(), b"r protein");
+    /// assert!(record.seq_lines().eq([b"ME".as_slice(), b"LK*"]));
+    /// # Ok::<(), biorill_fastx::error::FastaError>(())
+    /// ```
+    pub fn try_from_field<T: StringBytes>(field: FastaField<T>) -> Result<Self, FastaError> {
+        field.check_format()?;
+        let field = field.as_slice_field();
+        let mut buf = Vec::new();
+        field.encode_into_vec(&mut buf);
+        Ok(Self::from_encoded(buf, field.header.len()))
     }
 
-    fn encode(maybe_seqid: &[u8], maybe_desc: &[u8], seq: &[u8]) -> Self {
+    /// Checks and copies the parts into one FASTA record. A nonempty description
+    /// follows the sequence ID with one separating space.
+    ///
+    /// # Errors
+    /// Returns the first error from [`FastaParts::check_format`].
+    pub fn try_from_parts<T: StringBytes>(parts: FastaParts<T>) -> Result<Self, FastaError> {
+        parts.check_format()?;
+        let parts = parts.as_slice_parts();
         let mut buf = Vec::new();
-        write_header(&mut buf, maybe_seqid, maybe_desc).expect("writing to a Vec cannot fail");
-        let sequence_start = buf.len();
-        // SAFETY: write_header wrote at least the '>' marker and the final LF.
-        let header_end = if unsafe { *buf.get_unchecked(sequence_start - 2) } == b'\r' {
-            sequence_start - 2
+        parts.encode_into_vec(&mut buf);
+        let header_len = if parts.description.is_empty() {
+            parts.seqid.len()
         } else {
-            sequence_start - 1
+            parts.seqid.len() + 1 + parts.description.len()
         };
-        write_lines(&mut buf, seq).expect("writing to a Vec cannot fail");
+        Ok(Self::from_encoded(buf, header_len))
+    }
+
+    fn from_encoded(buf: Vec<u8>, header_len: usize) -> Self {
+        // The encoder surrounds the checked header with a leading '>' and one LF.
+        let header_end = 1 + header_len;
         Self {
             buf,
             header_end,
-            sequence_start,
+            sequence_start: header_end + 1,
         }
     }
 }
 
-impl<T: StringBytes> From<FastaField<T>> for FastaRecord<Vec<u8>> {
-    /// Encodes the fields into a new record buffer with [`Self::from_field`].
-    fn from(field: FastaField<T>) -> Self {
-        Self::from_field(field)
+impl<T: StringBytes> TryFrom<FastaField<T>> for FastaRecord<Vec<u8>> {
+    type Error = FastaError;
+
+    /// Checks and encodes the fields with [`Self::try_from_field`].
+    fn try_from(field: FastaField<T>) -> Result<Self, Self::Error> {
+        Self::try_from_field(field)
     }
 }
 
 impl<T: StringBytes> TryFrom<FastaParts<T>> for FastaRecord<Vec<u8>> {
     type Error = FastaError;
 
-    /// Checks the header components and sequence structure, then encodes an owned record.
+    /// Checks and encodes the parts with [`Self::try_from_parts`].
     fn try_from(parts: FastaParts<T>) -> Result<Self, Self::Error> {
-        parts.check_format()?;
-        Ok(Self::encode(
-            parts.seqid.as_bytes(),
-            parts.description.as_bytes(),
-            parts.seq.as_bytes(),
-        ))
+        Self::try_from_parts(parts)
     }
 }
 
@@ -401,7 +430,14 @@ mod tests {
         let record = FastaRecord::try_from(parts).unwrap();
         assert_eq!(record.desc(), b"note");
         assert_eq!(record.raw_seq(), b"AC\n\nGU\n");
-        assert!(record.seq().eq([b"AC".as_slice(), b"", b"GU"]));
+        assert!(record.seq_lines().eq([b"AC".as_slice(), b"", b"GU"]));
+    }
+
+    #[test]
+    fn an_empty_description_places_the_header_terminator_immediately_after_the_id() {
+        let record = FastaRecord::try_from_parts(FastaParts::new("r", "", "AC")).unwrap();
+        assert_eq!(record.header(), b"r");
+        assert_eq!(record.raw_seq(), b"AC\n");
     }
 
     #[test]
@@ -417,26 +453,58 @@ mod tests {
     }
 
     #[test]
-    fn embedded_header_newlines_remain_in_the_header_when_encoded() {
+    fn try_from_field_rejects_an_embedded_header_line_feed() {
         let field = FastaField::new("r\r\n>continued", "AC");
-        let record = FastaRecord::from_field(field);
-        assert_eq!(record.seqid(), b"r\r\n>continued");
-        assert!(record.check_header().is_err());
-        assert_eq!(record.raw_seq(), b"AC\n");
-        let mut output = Vec::new();
-        record.write(&mut output).unwrap();
-        assert_eq!(output, b">r\r\n>continued\nAC\n");
+        assert_eq!(
+            FastaRecord::try_from(field),
+            Err(FastaError::Format(FormatError::UnexpectedLineFeed {
+                field: "header",
+                index: 2
+            }))
+        );
+    }
+
+    #[test]
+    fn try_from_field_rejects_a_second_record_in_the_sequence() {
+        let field = FastaField::new("r", "AC\n>next\nGU");
+        assert_eq!(
+            FastaRecord::try_from_field(field),
+            Err(FastaError::Format(FormatError::UnexpectedGt {
+                field: "seq",
+                index: 3
+            }))
+        );
+    }
+
+    #[test]
+    fn check_format_reports_a_bare_carriage_return_at_sequence_eof() {
+        let mut reader = FastaReader::new(b">r\nAC\r".as_slice());
+        let record = reader.slice_record().unwrap().unwrap();
+        assert_eq!(
+            record.check_format(),
+            Err(FastaError::Format(FormatError::TrailingCarriageReturn {
+                field: "seq",
+                index: 2,
+            }))
+        );
     }
 
     #[test]
     fn a_literal_trailing_carriage_return_survives_writing_and_reading() {
-        let record = FastaRecord::from_field(FastaField::new("r\r", "AC\r"));
-        assert_eq!(record.as_slice_record().into_parts().0, b">r\r\r\nAC\r\r\n");
+        let mut source = FastaReader::new(b">r\r\r\nAC\r\r\n".as_slice());
+        let record = source.slice_record().unwrap().unwrap();
+        assert_eq!(
+            record.check_format(),
+            Err(FastaError::Format(FormatError::TrailingCarriageReturn {
+                field: "header",
+                index: 1
+            }))
+        );
         let mut encoded = Vec::new();
         record.write(&mut encoded).unwrap();
         let mut reader = FastaReader::new(&encoded[..]);
         let record = reader.slice_record().unwrap().unwrap();
         assert_eq!(record.seqid(), b"r\r");
-        assert!(record.seq().eq([b"AC\r"]));
+        assert!(record.seq_lines().eq([b"AC\r"]));
     }
 }

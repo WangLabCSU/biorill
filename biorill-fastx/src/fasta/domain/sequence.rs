@@ -12,7 +12,7 @@ use memchr::memchr;
 ///
 /// let field = FastaField::new("r1", "AC\r\n\nGU");
 /// assert_eq!(field.seq, "AC\r\n\nGU");
-/// let mut lines = field.seq();
+/// let mut lines = field.seq_lines();
 /// assert_eq!(lines.next(), Some(b"AC".as_slice()));
 /// assert!(lines.eq([b"".as_slice(), b"GU"]));
 /// ```

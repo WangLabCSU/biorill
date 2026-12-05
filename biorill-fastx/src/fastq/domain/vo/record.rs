@@ -559,8 +559,8 @@ impl FastqRecord<Vec<u8>> {
     /// # Ok::<(), biorill_fastx::error::FastqError>(())
     /// ```
     pub fn try_from_parts<T: StringBytes>(parts: FastqParts<T>) -> Result<Self, FastqError> {
-        let parts = parts.as_slice_parts();
         parts.check_format()?;
+        let parts = parts.as_slice_parts();
         let mut buf = Vec::new();
         parts.encode_into_vec(&mut buf);
         Ok(Self::from_encoded(

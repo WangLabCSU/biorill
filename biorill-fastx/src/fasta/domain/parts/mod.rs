@@ -9,7 +9,7 @@ use stringbytes::StringBytes;
 mod from_record;
 
 use super::{display_sequence, write_header, write_lines, FastaSequence};
-use crate::error::{FastaError, FieldFromUtf8Error, FieldUtf8Error, FormatError};
+use crate::error::{FastaError, FieldFromUtf8Error, FieldUtf8Error};
 use crate::utils::check;
 
 /// An editable FASTA sequence ID, description and sequence.
@@ -61,7 +61,7 @@ impl<T> FastaParts<T> {
 impl<T: StringBytes> FastaParts<T> {
     /// Borrows each sequence line without its LF or CRLF ending.
     #[inline]
-    pub fn seq(&self) -> FastaSequence<'_> {
+    pub fn seq_lines(&self) -> FastaSequence<'_> {
         FastaSequence::new(self.seq.as_bytes())
     }
 
@@ -69,24 +69,26 @@ impl<T: StringBytes> FastaParts<T> {
     pub fn check_format(&self) -> Result<(), FastaError> {
         self.check_seqid()?;
         self.check_desc()?;
-        self.check_seq().map_err(FastaError::from)
+        self.check_seq()
     }
 
     /// Rejects a space or line feed in the sequence ID. An ID with no description
     /// also ends the header, so it cannot end in a carriage return.
-    pub fn check_seqid(&self) -> Result<(), FormatError> {
+    pub fn check_seqid(&self) -> Result<(), FastaError> {
         check::check_seqid(self.seqid.as_bytes(), self.description.as_bytes())
+            .map_err(FastaError::from)
     }
 
     /// Rejects a line feed or trailing carriage return in the description.
-    pub fn check_desc(&self) -> Result<(), FormatError> {
+    pub fn check_desc(&self) -> Result<(), FastaError> {
         check::check_single_line("description", self.description.as_bytes())
+            .map_err(FastaError::from)
     }
 
     /// Rejects a line starting with `>` or a sequence field ending in `\r`.
     /// LF and CRLF line endings are accepted.
-    pub fn check_seq(&self) -> Result<(), FormatError> {
-        check::check_fasta_seq(self.seq.as_bytes())
+    pub fn check_seq(&self) -> Result<(), FastaError> {
+        check::check_fasta_seq(self.seq.as_bytes()).map_err(FastaError::from)
     }
 
     /// Checks all sequence lines for IUPAC nucleotide symbols, ignoring ASCII case.

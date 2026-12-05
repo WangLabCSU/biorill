@@ -13,7 +13,7 @@ impl FastaField<Vec<u8>> {
     pub fn from_record<T: StringBytes>(record: impl Borrow<FastaRecord<T>>) -> Self {
         let record = record.borrow();
         let mut seq = Vec::with_capacity(record.raw_seq().len());
-        for line in record.seq() {
+        for line in record.seq_lines() {
             seq.extend_from_slice(line);
         }
         Self::new(record.header().to_vec(), seq)
