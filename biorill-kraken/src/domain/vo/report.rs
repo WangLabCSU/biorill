@@ -200,14 +200,6 @@ mod tests {
     use super::{KrakenReport, KrakenReportEntry};
     use crate::domain::{Taxid, Taxon, TaxonLevel};
 
-    fn taxon(level: &str, taxid: &str, term: &str) -> Taxon {
-        Taxon::new(
-            TaxonLevel::parse(level).unwrap(),
-            Taxid::new(taxid.to_owned()).unwrap(),
-            term.to_owned(),
-        )
-    }
-
     #[test]
     fn empty_report_has_zero_length() {
         let report = KrakenReport::new(Vec::new());
@@ -347,5 +339,13 @@ mod tests {
             assert_eq!(parts.taxon, genus);
             assert_eq!(parts.lineage, lineage);
         }
+    }
+
+    fn taxon(level: &str, taxid: &str, term: &str) -> Taxon {
+        Taxon::new(
+            TaxonLevel::parse(level).unwrap(),
+            Taxid::new(taxid.to_owned()).unwrap(),
+            term.to_owned(),
+        )
     }
 }

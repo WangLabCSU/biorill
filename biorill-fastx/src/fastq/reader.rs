@@ -7,7 +7,7 @@ use bytesreader::BytesReader;
 use stringbytes::StringBytes;
 
 use super::domain::parser::{ParsedRecord, ParsingStep, ReadingState, RecordParser};
-use crate::fastq::error::FastqReadError;
+use crate::error::FastqReadError;
 use crate::fastq::{FastqField, FastqRecord};
 
 /// A buffered reader for four-line FASTQ records.
@@ -37,7 +37,7 @@ use crate::fastq::{FastqField, FastqRecord};
 /// assert_eq!(record.sequence(), b"AC");
 /// assert_eq!(record.into_parts().0, input);
 /// assert!(reader.slice_record()?.is_none());
-/// # Ok::<(), biorill_fastx::fastq::error::FastqReadError>(())
+/// # Ok::<(), biorill_fastx::error::FastqReadError>(())
 /// ```
 pub struct FastqReader<R: Read> {
     reader: BytesReader<R, DefaultPolicy>,
@@ -66,7 +66,7 @@ impl<R: Read> FastqReader<R> {
     /// A final quality line without a newline counts when its record is accepted.
     /// Other tails without a newline are not counted, including on errors.
     /// After a parse error, the count can include earlier lines of the rejected
-    /// record. Use [`crate::fastq::error::ParseError::line`] for the count at the error.
+    /// record. Use [`crate::error::FastqParseError::line`] for the count at the error.
     pub fn offset(&self) -> usize {
         self.state.offset()
     }
@@ -113,7 +113,7 @@ impl<R: Read> FastqReader<R> {
     /// let record = reader.bytes_mut_record()?.unwrap();
     /// drop(reader);
     /// assert_eq!(record.sequence(), b"AC");
-    /// # Ok::<(), biorill_fastx::fastq::error::FastqReadError>(())
+    /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
     #[cfg(feature = "bytes")]
     #[inline(always)]
@@ -137,7 +137,7 @@ impl<R: Read> FastqReader<R> {
     /// let field = reader.slice_field()?.unwrap();
     /// assert_eq!(field.header_components(), (b"r".as_slice(), b"note".as_slice()));
     /// assert_eq!(*field.separator(), b"r");
-    /// # Ok::<(), biorill_fastx::fastq::error::FastqReadError>(())
+    /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
     #[inline(always)]
     pub fn slice_field(&mut self) -> Result<Option<FastqField<&[u8]>>, FastqReadError> {
@@ -160,7 +160,7 @@ impl<R: Read> FastqReader<R> {
     /// };
     /// assert_eq!(field.seqid(), b"r");
     /// assert_eq!(field.sequence(), b"AC");
-    /// # Ok::<(), biorill_fastx::fastq::error::FastqReadError>(())
+    /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
     #[inline(always)]
     pub fn vec_field(&mut self) -> Result<Option<FastqField<Vec<u8>>>, FastqReadError> {
@@ -217,7 +217,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::FastqReader;
-    use crate::fastq::error::{FastqReadError, ParseErrorKind};
+    use crate::error::{FastqParseErrorKind, FastqReadError};
     use crate::fastq::FastqParts;
 
     #[test]
@@ -312,12 +312,12 @@ mod tests {
         for (input, kind, record) in [
             (
                 b"\n@r\nAC\n+\n".as_slice(),
-                ParseErrorKind::MissingQuality,
+                FastqParseErrorKind::MissingQuality,
                 "@r\nAC\n+",
             ),
             (
                 b"\n@r\nAC\n-\n",
-                ParseErrorKind::InvalidSeparator,
+                FastqParseErrorKind::InvalidSeparator,
                 "@r\nAC\n-",
             ),
         ] {
@@ -490,8 +490,8 @@ mod tests {
         }
 
         for (input, kind) in [
-            (b"read\n".as_slice(), ParseErrorKind::InvalidHeader),
-            (b"@read\nAC\nwrong\n", ParseErrorKind::InvalidSeparator),
+            (b"read\n".as_slice(), FastqParseErrorKind::InvalidHeader),
+            (b"@read\nAC\nwrong\n", FastqParseErrorKind::InvalidSeparator),
         ] {
             for capacity in [1, input.len()] {
                 let mut reader = FastqReader::with_capacity(capacity, FailsNext(input));

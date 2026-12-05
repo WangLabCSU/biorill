@@ -1,0 +1,10 @@
+condition,run,blind_id,canonical,docs,invalid,long,public,regression,style,transfer,domain,documentation,total,first_input_tokens,instruction_bytes
+A,68ba90de2221,430965e1ea,1,1,1,1,1,1,1,1,1,1,10,13517,8818
+A,d7c012ebefc8,0eedbea1c0,1,1,1,1,1,1,1,1,1,1,10,13517,8818
+A,f367ba8a5387,a704532c1d,1,1,1,1,1,1,1,1,1,1,10,13517,8818
+B,0022ff37331c,339afbbdbd,1,1,1,1,1,1,1,1,1,1,10,11718,240
+B,037833ac9a1c,81c367d145,1,1,1,1,1,1,1,1,1,1,10,11718,240
+B,ecd111716b17,a4598d3a3c,1,1,1,1,1,1,1,1,1,1,10,11718,240
+C,3f947a832432,a6a40d5c9a,1,1,1,1,1,1,1,1,1,1,10,11661,0
+C,6856efac9baf,935fe4987f,1,1,1,1,1,1,1,1,1,1,10,11661,0
+C,ac66f0aec482,11188c9172,1,1,1,1,1,1,1,1,1,1,10,11661,0

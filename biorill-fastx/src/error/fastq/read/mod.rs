@@ -4,7 +4,7 @@ use thiserror::Error;
 
 mod parse;
 
-pub use self::parse::{ParseError, ParseErrorKind};
+pub use self::parse::{FastqParseError, FastqParseErrorKind};
 
 /// A FASTQ source could not be read or a record could not be parsed.
 /// Parse errors include the count of completed physical lines. I/O errors do
@@ -24,7 +24,7 @@ pub enum FastqReadError {
     Parse {
         /// The underlying record failure.
         #[from]
-        source: ParseError,
+        source: FastqParseError,
     },
 }
 
@@ -33,18 +33,18 @@ mod tests {
     use std::error::Error as _;
     use std::io;
 
-    use super::{FastqReadError, ParseError, ParseErrorKind};
+    use super::{FastqParseError, FastqParseErrorKind, FastqReadError};
 
     #[test]
     fn parse_errors_preserve_the_line_and_domain_cause() {
         let error = FastqReadError::Parse {
-            source: ParseError::new(ParseErrorKind::InvalidHeader, 42, "SEQ_ID".into()),
+            source: FastqParseError::new(FastqParseErrorKind::InvalidHeader, 42, "SEQ_ID".into()),
         };
         assert_eq!(
             error.to_string(),
             "expected a FASTQ header starting with '@' (lines read: 42)\nSEQ_ID"
         );
-        assert!(error.source().unwrap().is::<ParseError>());
+        assert!(error.source().unwrap().is::<FastqParseError>());
     }
 
     #[test]

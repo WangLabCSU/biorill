@@ -425,17 +425,6 @@ mod tests {
         LineagePathError, ParseError, Taxid, Taxon, TaxonLevel,
     };
 
-    fn parse(contents: &[u8]) -> Result<Vec<KrakenReportEntry>, ParseError> {
-        let parser = KrakenReportParser::new();
-        let mut path = LineagePath::new();
-        contents
-            .strip_suffix(b"\n")
-            .unwrap_or(contents)
-            .split(|byte| *byte == b'\n')
-            .map(|line| parser.parse_entry(line, &mut path))
-            .collect()
-    }
-
     #[test]
     fn classified_rows_preserve_report_order() {
         let entries = parse(
@@ -697,14 +686,6 @@ mod tests {
                 ..
             }))
         ));
-    }
-
-    fn taxon(level: &str, taxid: &str) -> Taxon {
-        Taxon::new(
-            TaxonLevel::parse(level).unwrap(),
-            Taxid::new(taxid.to_owned()).unwrap(),
-            taxid.to_owned(),
-        )
     }
 
     #[test]
@@ -981,6 +962,17 @@ mod tests {
         }
     }
 
+    fn parse(contents: &[u8]) -> Result<Vec<KrakenReportEntry>, ParseError> {
+        let parser = KrakenReportParser::new();
+        let mut path = LineagePath::new();
+        contents
+            .strip_suffix(b"\n")
+            .unwrap_or(contents)
+            .split(|byte| *byte == b'\n')
+            .map(|line| parser.parse_entry(line, &mut path))
+            .collect()
+    }
+
     #[test]
     fn root_rank_ancestors_remain_available_for_path_traversal() {
         let parser = KrakenReportParser::new();
@@ -1027,5 +1019,13 @@ mod tests {
         path.descend(genus.clone(), 1).unwrap();
         path.ascend(1).unwrap();
         assert_eq!(path.lineage, [bacteria, genus]);
+    }
+
+    fn taxon(level: &str, taxid: &str) -> Taxon {
+        Taxon::new(
+            TaxonLevel::parse(level).unwrap(),
+            Taxid::new(taxid.to_owned()).unwrap(),
+            taxid.to_owned(),
+        )
     }
 }

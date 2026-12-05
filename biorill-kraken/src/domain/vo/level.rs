@@ -102,14 +102,6 @@ pub struct TaxonLevel {
 }
 
 impl TaxonLevel {
-    fn new(rank: Rank) -> Self {
-        Self { rank, depth: 0 }
-    }
-
-    fn with_depth(depth: u8, rank: Rank) -> Self {
-        Self { rank, depth }
-    }
-
     pub(crate) fn parse(level: &str) -> Result<Self, TaxonLevelParseError> {
         let mut chars = level.chars();
         let rank = match chars.next().ok_or(TaxonLevelParseError::Empty)? {
@@ -136,6 +128,14 @@ impl TaxonLevel {
             return Err(TaxonLevelParseError::InvalidDepthFormat);
         }
         Ok(Self::with_depth(depth.parse()?, rank))
+    }
+
+    fn with_depth(depth: u8, rank: Rank) -> Self {
+        Self { rank, depth }
+    }
+
+    fn new(rank: Rank) -> Self {
+        Self { rank, depth: 0 }
     }
 
     /// The major rank of the taxon or its nearest ancestor at a major rank.

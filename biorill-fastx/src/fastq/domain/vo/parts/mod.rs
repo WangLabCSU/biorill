@@ -9,9 +9,8 @@ use stringbytes::StringBytes;
 mod from_record;
 
 use super::encode;
-use crate::error::{FieldFromUtf8Error, FieldUtf8Error};
-use crate::fastq::domain::validation;
-use crate::fastq::error::{FastqError, LengthMismatch};
+use crate::error::{FastqError, FieldFromUtf8Error, FieldUtf8Error, FormatError};
+use crate::utils::validation;
 
 /// FASTQ fields with a separate sequence ID and description.
 /// Use [`crate::fastq::FastqField::as_parts`] to split a complete header without copying.
@@ -161,33 +160,36 @@ impl<T: StringBytes> FastqParts<T> {
 
     /// Rejects a space or line feed in the sequence ID. When the description is
     /// empty, also rejects a trailing carriage return because the ID ends the header.
-    pub fn check_seqid(&self) -> Result<(), FastqError> {
+    pub fn check_seqid(&self) -> Result<(), FormatError> {
         validation::check_seqid(self.seqid(), self.desc())
     }
 
     /// Rejects a line feed or trailing carriage return in the description.
-    pub fn check_desc(&self) -> Result<(), FastqError> {
-        validation::check_desc(self.desc())
+    pub fn check_desc(&self) -> Result<(), FormatError> {
+        validation::check_single_line("description", self.desc())
     }
 
     /// Rejects a line feed or trailing carriage return in the sequence.
-    pub fn check_sequence_format(&self) -> Result<(), FastqError> {
-        validation::check_sequence_format(self.sequence.as_bytes())
+    pub fn check_sequence_format(&self) -> Result<(), FormatError> {
+        validation::check_single_line("sequence", self.sequence.as_bytes())
     }
 
     /// Rejects a line feed or trailing carriage return after the separator marker.
-    pub fn check_separator(&self) -> Result<(), FastqError> {
-        validation::check_separator(self.separator.as_bytes())
+    pub fn check_separator(&self) -> Result<(), FormatError> {
+        validation::check_single_line("separator", self.separator.as_bytes())
     }
 
     /// Rejects a line feed or trailing carriage return in the quality scores.
-    pub fn check_quality_format(&self) -> Result<(), FastqError> {
-        validation::check_quality_format(self.quality.as_bytes())
+    pub fn check_quality_format(&self) -> Result<(), FormatError> {
+        validation::check_single_line("quality", self.quality.as_bytes())
     }
 
     /// Returns both byte lengths if the sequence and quality differ in length.
-    pub fn check_lengths(&self) -> Result<(), LengthMismatch> {
-        validation::validate_lengths(self.sequence.as_bytes(), self.quality.as_bytes())
+    pub fn check_lengths(&self) -> Result<(), FormatError> {
+        validation::validate_lengths(
+            self.sequence.as_bytes().len(),
+            self.quality.as_bytes().len(),
+        )
     }
 
     /// Checks the sequence for IUPAC nucleotide symbols.
@@ -351,23 +353,25 @@ impl<T: StringBytes + fmt::Display> fmt::Display for FastqParts<T> {
 #[cfg(test)]
 mod tests {
     use super::FastqParts;
-    use crate::error::HeaderError;
-    use crate::fastq::error::FastqError;
+    use crate::error::{FastqError, FormatError};
 
     #[test]
     fn check_format_identifies_the_invalid_header_component() {
         let mut parts = FastqParts::new("read 1", "ok", "A", "", "!");
         assert!(matches!(
             parts.check_format(),
-            Err(FastqError::InvalidHeader(HeaderError::InvalidSeqid))
+            Err(FastqError::Format(FormatError::UnexpectedSpace {
+                field: "seqid",
+                index: 4
+            }))
         ));
         parts.set_seqid("read1");
         parts.set_desc("a\nb");
         assert!(matches!(
             parts.check_format(),
-            Err(FastqError::InvalidHeader(HeaderError::InvalidDescription {
-                index: 1,
-                ..
+            Err(FastqError::Format(FormatError::UnexpectedLineFeed {
+                field: "description",
+                index: 1
             }))
         ));
     }
@@ -379,18 +383,18 @@ mod tests {
         parts.set_desc("");
         assert!(matches!(
             parts.check_format(),
-            Err(FastqError::TrailingCarriageReturn {
+            Err(FastqError::Format(FormatError::TrailingCarriageReturn {
                 field: "seqid",
                 index: 1
-            })
+            }))
         ));
         parts.set_desc("note\r");
         assert!(matches!(
             parts.check_format(),
-            Err(FastqError::TrailingCarriageReturn {
+            Err(FastqError::Format(FormatError::TrailingCarriageReturn {
                 field: "description",
                 index: 4
-            })
+            }))
         ));
     }
 

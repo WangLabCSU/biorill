@@ -35,6 +35,7 @@ pub(super) unsafe fn neon(quality: &[u8]) -> Option<usize> {
         // SAFETY: 4 <= len < 8, so both four-byte reads stay inside quality.
         // read_unaligned accepts the byte alignment of the input slice.
         let prefix = unsafe { ptr.cast::<u32>().read_unaligned() };
+        // SAFETY: last is len - 4, leaving 4 bytes for the unaligned load.
         let suffix = unsafe { ptr.add(last).cast::<u32>().read_unaligned() };
         // Reading a native-order u32 and storing it in an array restores its
         // original four bytes on both little- and big-endian targets. For
@@ -66,6 +67,7 @@ pub(super) unsafe fn neon(quality: &[u8]) -> Option<usize> {
         // SAFETY: 8 <= len < 16, so both eight-byte reads stay inside quality.
         // read_unaligned accepts the byte alignment of the input slice.
         let prefix = unsafe { ptr.cast::<u64>().read_unaligned() };
+        // SAFETY: last is len - 8, leaving 8 bytes for the unaligned load.
         let suffix = unsafe { ptr.add(last).cast::<u64>().read_unaligned() };
         let packed: [u64; 2] = [prefix, suffix];
         // SAFETY: two initialized u64 values provide sixteen bytes.

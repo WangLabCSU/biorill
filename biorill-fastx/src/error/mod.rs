@@ -1,8 +1,11 @@
-//! Header validation and UTF-8 conversion errors shared by FASTA and FASTQ.
-//! For format-specific errors, see [`crate::fasta::error`] and [`crate::fastq::error`].
+//! Errors returned when reading, validating, or converting FASTA and FASTQ records.
 
-mod header;
+mod fasta;
+mod fastq;
+mod format;
 mod utf8;
 
-pub use self::header::HeaderError;
+pub use self::fasta::{FastaError, FastaParseError, FastaReadError};
+pub use self::fastq::{FastqError, FastqParseError, FastqParseErrorKind, FastqReadError};
+pub use self::format::FormatError;
 pub use self::utf8::{FieldFromUtf8Error, FieldUtf8Error};

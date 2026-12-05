@@ -1,7 +1,5 @@
-use memchr::{memchr, memchr2};
+use memchr::memchr;
 use stringbytes::StringBytes;
-
-use crate::error::HeaderError;
 
 #[inline(always)]
 pub(crate) fn components(header: &[u8]) -> (&[u8], &[u8]) {
@@ -22,6 +20,7 @@ pub(crate) fn into_components(mut header: Vec<u8>) -> (Vec<u8>, Vec<u8>) {
     (header, description)
 }
 
+#[inline(always)]
 pub(crate) fn join_vec(seqid: impl StringBytes, description: &[u8]) -> Vec<u8> {
     if description.is_empty() {
         return seqid.into_bytes();
@@ -32,27 +31,6 @@ pub(crate) fn join_vec(seqid: impl StringBytes, description: &[u8]) -> Vec<u8> {
     header.push(b' ');
     header.extend_from_slice(description);
     header
-}
-
-pub(crate) fn check_header(header: &[u8]) -> Result<(), HeaderError> {
-    if let Some(index) = memchr(b'\n', header) {
-        return Err(HeaderError::InvalidHeader { index, byte: b'\n' });
-    }
-    Ok(())
-}
-
-pub(crate) fn check_seqid(seqid: &[u8]) -> Result<(), HeaderError> {
-    if memchr2(b' ', b'\n', seqid).is_some() {
-        return Err(HeaderError::InvalidSeqid);
-    }
-    Ok(())
-}
-
-pub(crate) fn check_description(description: &[u8]) -> Result<(), HeaderError> {
-    if let Some(index) = memchr(b'\n', description) {
-        return Err(HeaderError::InvalidDescription { index, byte: b'\n' });
-    }
-    Ok(())
 }
 
 #[cfg(test)]

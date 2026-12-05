@@ -5,7 +5,6 @@ use bytes::{Bytes, BytesMut};
 use stringbytes::StringBytes;
 
 use super::FastaField;
-use crate::fasta::domain::line_contents;
 use crate::fasta::FastaRecord;
 
 impl FastaField<Vec<u8>> {
@@ -13,10 +12,11 @@ impl FastaField<Vec<u8>> {
     /// Use `record.field().into_vec_field()` to copy the original wrapping.
     pub fn from_record<T: StringBytes>(record: impl Borrow<FastaRecord<T>>) -> Self {
         let record = record.borrow();
-        Self::new(
-            record.header().to_vec(),
-            record.sequence().to_unwrapped_vec(),
-        )
+        let mut sequence = Vec::with_capacity(record.raw_sequence().len());
+        for line in record.sequence() {
+            sequence.extend_from_slice(line);
+        }
+        Self::new(record.header().to_vec(), sequence)
     }
 }
 
@@ -44,8 +44,16 @@ impl<'a, T: StringBytes> From<&'a FastaRecord<T>> for FastaField<&'a [u8]> {
 impl<'a> From<FastaRecord<&'a [u8]>> for FastaField<&'a [u8]> {
     /// Consumes the record, borrowing from its original input slice.
     fn from(record: FastaRecord<&'a [u8]>) -> Self {
-        let (buf, start) = record.into_parts();
-        Self::new(line_contents(&buf[1..start]), &buf[start..])
+        let header_end = 1 + record.header().len();
+        let (buf, sequence_start) = record.into_parts();
+        // SAFETY: the header starts after '>', and both offsets came from this record.
+        let (header, sequence) = unsafe {
+            (
+                buf.get_unchecked(1..header_end),
+                buf.get_unchecked(sequence_start..),
+            )
+        };
+        Self::new(header, sequence)
     }
 }
 
@@ -93,6 +101,6 @@ mod tests {
             .unwrap()
             .unwrap();
         let field: FastaField<Vec<u8>> = record.into();
-        assert_eq!(field.sequence().as_bytes(), b"AC\r\nGU\n");
+        assert_eq!(field.raw_sequence(), b"AC\r\nGU\n");
     }
 }

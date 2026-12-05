@@ -9,9 +9,8 @@ use stringbytes::StringBytes;
 mod from_record;
 
 use super::{display_sequence, write_header, write_lines, FastaParts, FastaSequence};
-use crate::error::{FieldFromUtf8Error, FieldUtf8Error};
-use crate::fasta::error::FastaError;
-use crate::header;
+use crate::error::{FastaError, FieldFromUtf8Error, FieldUtf8Error, FormatError};
+use crate::utils::{header, validation};
 
 /// An editable FASTA header and a sequence with optional line breaks.
 ///
@@ -21,17 +20,14 @@ use crate::header;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FastaField<T> {
     header: T,
-    sequence: FastaSequence<T>,
+    sequence: T,
 }
 
 impl<T> FastaField<T> {
     /// Takes the complete header and sequence as supplied. Use [`Self::check_format`]
     /// to check record boundaries before writing.
     pub fn new(header: T, sequence: T) -> Self {
-        Self {
-            header,
-            sequence: FastaSequence::new(sequence),
-        }
+        Self { header, sequence }
     }
 
     /// Borrows the header.
@@ -44,19 +40,14 @@ impl<T> FastaField<T> {
         self.header = header;
     }
 
-    /// Borrows the stored sequence, including any supplied line endings.
-    pub fn sequence(&self) -> &FastaSequence<T> {
-        &self.sequence
-    }
-
     /// Replaces the sequence, retaining its original line endings.
     pub fn set_sequence(&mut self, sequence: T) {
-        self.sequence = FastaSequence::new(sequence);
+        self.sequence = sequence;
     }
 
     /// Borrows the stored header and sequence.
     pub fn as_ref(&self) -> FastaField<&T> {
-        FastaField::new(&self.header, self.sequence.as_ref())
+        FastaField::new(&self.header, &self.sequence)
     }
 
     /// Borrows each field through one level of dereference.
@@ -69,15 +60,20 @@ impl<T> FastaField<T> {
 
     #[inline]
     fn map_fields<U>(self, map: impl Fn(T) -> U) -> FastaField<U> {
-        FastaField::new(map(self.header), map(self.sequence.into_inner()))
+        FastaField::new(map(self.header), map(self.sequence))
     }
 }
 
 impl<T: StringBytes> FastaField<T> {
+    /// Returns an iterator over the sequence lines.
+    pub fn sequence(&self) -> FastaSequence<'_> {
+        FastaSequence::new(self.raw_sequence())
+    }
+
     /// Splits the header at the first ASCII space and borrows the sequence with its original wrapping.
     pub fn as_parts(&self) -> FastaParts<&[u8]> {
         let (seqid, description) = self.header_components();
-        FastaParts::new(seqid, description, self.sequence.as_bytes())
+        FastaParts::new(seqid, description, self.raw_sequence())
     }
 
     /// Borrows the sequence ID up to the first ASCII space.
@@ -95,27 +91,38 @@ impl<T: StringBytes> FastaField<T> {
         header::components(self.header.as_bytes())
     }
 
-    /// Checks that the complete header fits on one line.
-    pub fn check_header(&self) -> Result<(), FastaError> {
-        Ok(header::check_header(self.header.as_bytes())?)
+    /// Rejects a line feed or trailing carriage return in the complete header.
+    pub fn check_header(&self) -> Result<(), FormatError> {
+        validation::check_single_line("header", self.header.as_bytes())
     }
 
-    /// Checks the header and then the sequence for embedded record boundaries.
+    /// Checks the header and sequence for embedded record boundaries and trailing carriage returns.
     pub fn check_format(&self) -> Result<(), FastaError> {
         self.check_header()?;
-        self.check_sequence_format()
+        self.check_sequence_format().map_err(FastaError::from)
     }
 
-    /// Checks for a header marker at the start of a sequence line.
-    pub fn check_sequence_format(&self) -> Result<(), FastaError> {
-        self.sequence.check_format()
+    /// Rejects a line starting with `>` or a sequence field ending in `\r`.
+    /// LF and CRLF line endings are accepted.
+    ///
+    /// ```
+    /// use biorill_fastx::error::{FastaError, FormatError};
+    /// use biorill_fastx::fasta::FastaField;
+    ///
+    /// assert!(FastaField::new("r", "AC>G").check_sequence_format().is_ok());
+    /// let field = FastaField::new("r", "AC\n>G");
+    /// assert_eq!(field.check_sequence_format(), Err(FormatError::UnexpectedGt { field: "sequence", index: 3 }));
+    /// let error = field.check_sequence().unwrap_err();
+    /// assert_eq!(error, FastaError::Sequence { index: 3, byte: b'>' });
+    /// ```
+    pub fn check_sequence_format(&self) -> Result<(), FormatError> {
+        validation::check_fasta_sequence_format(self.raw_sequence())
     }
 
     /// Checks for IUPAC nucleotide symbols, ignoring ASCII case.
-    /// [`FastaError::InvalidSequence`] identifies the first invalid byte, excluding
-    /// line endings from the offset.
+    /// Reports the first invalid byte and its offset in the stored sequence, including line endings.
     pub fn check_sequence(&self) -> Result<(), FastaError> {
-        self.sequence.check()
+        validation::check_fasta_sequence(self.raw_sequence())
     }
 
     /// Borrows both fields as byte slices without copying.
@@ -180,14 +187,18 @@ impl<T: StringBytes> FastaField<T> {
     ) -> Result<FastaField<U>, E> {
         Ok(FastaField::new(
             map("header", self.header)?,
-            map("sequence", self.sequence.into_inner())?,
+            map("sequence", self.sequence)?,
         ))
     }
 
     /// Writes the header and sequence with LF endings, preserving sequence wrapping.
     pub fn write(&self, mut writer: impl Write) -> io::Result<()> {
         write_header(&mut writer, self.header.as_bytes(), &[])?;
-        write_lines(&mut writer, self.sequence.as_bytes())
+        write_lines(&mut writer, self.raw_sequence())
+    }
+
+    pub(super) fn raw_sequence(&self) -> &[u8] {
+        self.sequence.as_bytes()
     }
 
     /// Appends the FASTA output of [`Self::write`] to `buf`.
@@ -210,7 +221,7 @@ impl FastaField<Vec<u8>> {
     /// Splits the header into owned fields. Only the description needs its own allocation.
     pub fn into_parts(self) -> FastaParts<Vec<u8>> {
         let (seqid, description) = header::into_components(self.header);
-        FastaParts::new(seqid, description, self.sequence.into_inner())
+        FastaParts::new(seqid, description, self.sequence)
     }
 
     /// Joins the sequence ID and description into a header and takes the sequence.
@@ -260,7 +271,7 @@ impl<T: StringBytes + fmt::Display> fmt::Display for FastaField<T> {
     /// Formats the fields as FASTA, retaining the supplied sequence line endings.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, ">{}", self.header)?;
-        display_sequence(f, self.header.as_bytes(), self.sequence.as_ref())
+        display_sequence(f, self.header.as_bytes(), &self.sequence)
     }
 }
 
@@ -277,7 +288,7 @@ impl FastaField<BytesMut> {
             }
             None => BytesMut::new(),
         };
-        FastaParts::new(seqid, description, self.sequence.into_inner())
+        FastaParts::new(seqid, description, self.sequence)
     }
 }
 
@@ -294,7 +305,7 @@ impl FastaField<Bytes> {
             }
             None => Bytes::new(),
         };
-        FastaParts::new(seqid, description, self.sequence.into_inner())
+        FastaParts::new(seqid, description, self.sequence)
     }
 }
 
@@ -302,14 +313,14 @@ impl<'a> FastaField<&'a [u8]> {
     /// Splits the header without copying. The parts borrow the original slices.
     pub fn into_parts(self) -> FastaParts<&'a [u8]> {
         let (seqid, description) = header::components(self.header);
-        FastaParts::new(seqid, description, self.sequence.into_inner())
+        FastaParts::new(seqid, description, self.sequence)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::FastaField;
-    use crate::fasta::error::FastaError;
+    use crate::error::{FastaError, FormatError};
     use crate::fasta::FastaReader;
 
     #[test]
@@ -317,7 +328,7 @@ mod tests {
         let mut reader = FastaReader::new(b">r note\nME\r\nLK*".as_slice());
         let field = reader.vec_field().unwrap().unwrap();
         drop(reader);
-        assert_eq!(field.sequence().as_bytes(), b"MELK*");
+        assert!(field.sequence().eq([b"MELK*"]));
         let mut field = field.into_parts();
         field.set_desc(b"edited".to_vec());
         let mut encoded = Vec::new();
@@ -342,9 +353,9 @@ mod tests {
     #[test]
     fn manually_supplied_sequences_keep_their_wrapping() {
         let mut field = FastaField::new("r", "AC\nGT");
-        assert_eq!(field.sequence().as_bytes(), b"AC\nGT");
+        assert_eq!(field.raw_sequence(), b"AC\nGT");
         field.set_sequence("aC\r\n\nGu\n");
-        assert_eq!(field.sequence().as_bytes(), b"aC\r\n\nGu\n");
+        assert_eq!(field.raw_sequence(), b"aC\r\n\nGu\n");
         assert!(field.check_sequence().is_ok());
         let mut output = Vec::new();
         field.encode_into_vec(&mut output);
@@ -352,22 +363,50 @@ mod tests {
     }
 
     #[test]
+    fn check_format_checks_the_end_of_the_whole_sequence_field() {
+        let mut field = FastaField::new("r", "AC\r\r\nGU");
+        field.check_format().unwrap();
+        field.set_sequence("AC\r\nGU\r\n");
+        field.check_format().unwrap();
+        field.set_sequence("AC\r\nGU\r");
+        assert!(matches!(
+            field.check_format(),
+            Err(FastaError::Format(FormatError::TrailingCarriageReturn {
+                field: "sequence",
+                index: 6
+            }))
+        ));
+    }
+
+    #[test]
+    fn check_format_reports_a_trailing_carriage_return_in_the_header() {
+        let field = FastaField::new("r\r", "AC");
+        assert!(matches!(
+            field.check_format(),
+            Err(FastaError::Format(FormatError::TrailingCarriageReturn {
+                field: "header",
+                index: 1
+            }))
+        ));
+    }
+
+    #[test]
     fn edited_sequences_are_checked_on_request() {
         let mut field = FastaField::new("r", ">first");
         assert!(matches!(
             field.check_format(),
-            Err(FastaError::InvalidSequence {
-                index: 0,
-                byte: b'>'
-            })
+            Err(FastaError::Format(FormatError::UnexpectedGt {
+                field: "sequence",
+                index: 0
+            }))
         ));
         field.set_sequence("A\r\n>next");
-        assert_eq!(field.sequence().as_bytes(), b"A\r\n>next");
+        assert_eq!(field.raw_sequence(), b"A\r\n>next");
         assert!(matches!(
             field.check_sequence_format(),
-            Err(FastaError::InvalidSequence {
-                index: 1,
-                byte: b'>'
+            Err(FormatError::UnexpectedGt {
+                field: "sequence",
+                index: 3
             })
         ));
     }

@@ -1,0 +1,11 @@
+[package]
+name = "biorill-policy"
+version = "0.0.1"
+publish = false
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+syn = { version = "2", features = ["full", "visit"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }

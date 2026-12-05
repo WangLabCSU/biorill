@@ -172,6 +172,7 @@ pub(super) unsafe fn sse2(quality: &[u8]) -> Option<usize> {
         // SAFETY: 4 <= len < 8, so both four-byte loads stay inside quality.
         // These SSE2 loads permit any alignment and zero the other lanes.
         let prefix = unsafe { _mm_loadu_si32(ptr.cast()) };
+        // SAFETY: last is len - 4, leaving four bytes for the unaligned load.
         let suffix = unsafe { _mm_loadu_si32(ptr.add(last).cast()) };
         // unpacklo_epi32 treats each value as four 32-bit groups and
         // interleaves their first two groups. Only each load's first group
@@ -197,6 +198,7 @@ pub(super) unsafe fn sse2(quality: &[u8]) -> Option<usize> {
         // SAFETY: 8 <= len < 16; both eight-byte loads stay inside quality
         // and permit any alignment. This function enables SSE2.
         let prefix = unsafe { _mm_loadl_epi64(ptr.cast()) };
+        // SAFETY: last is len - 8, leaving eight bytes for the unaligned load.
         let suffix = unsafe { _mm_loadl_epi64(ptr.add(last).cast()) };
         // unpacklo_epi64 joins the low eight bytes of prefix and suffix:
         // [prefix: 8 B | suffix: 8 B]. All sixteen lanes now contain input.

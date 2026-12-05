@@ -47,11 +47,10 @@
 //! assert_eq!(encoded, b"@read1 UMI:AC\nAC\n+\nII\n");
 //! assert_eq!(record.into_parts().0, input);
 //! assert!(reader.vec_record()?.is_none());
-//! # Ok::<(), biorill_fastx::fastq::error::FastqReadError>(())
+//! # Ok::<(), biorill_fastx::error::FastqReadError>(())
 //! ```
 
 mod domain;
-pub mod error;
 mod reader;
 
 pub use self::domain::{FastqField, FastqParts, FastqRecord, RecordLayout};

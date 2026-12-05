@@ -255,29 +255,6 @@ mod tests {
         TaxonSpecParseError, TaxonSpecParseErrorKind,
     };
 
-    fn species_entry() -> KrakenReportEntry {
-        let [bacteria, genus, species] = [
-            ("D", "2", "Bacteria"),
-            ("G", "10", "Genus"),
-            ("S", "11", "Species A"),
-        ]
-        .map(|(level, taxid, term)| {
-            Taxon::new(
-                TaxonLevel::parse(level).unwrap(),
-                Taxid::new(taxid.to_owned()).unwrap(),
-                term.to_owned(),
-            )
-        });
-        KrakenReportEntry::new(100.0, 4, 4, None, None, species, vec![bacteria, genus])
-    }
-
-    fn taxon_specs(labels: &[&str]) -> HashSet<TaxonSpec> {
-        labels
-            .iter()
-            .map(|label| TaxonSpec::try_from(*label).unwrap())
-            .collect()
-    }
-
     #[test]
     fn entry_selection_includes_entries_without_conditions() {
         let entry = species_entry();
@@ -333,6 +310,29 @@ mod tests {
             let spec = EntrySpec::with_scope(taxon_specs(&["12", "3"]), scope);
             assert!(!spec.is_satisfied_by(&entry), "scope: {scope:?}");
         }
+    }
+
+    fn species_entry() -> KrakenReportEntry {
+        let [bacteria, genus, species] = [
+            ("D", "2", "Bacteria"),
+            ("G", "10", "Genus"),
+            ("S", "11", "Species A"),
+        ]
+        .map(|(level, taxid, term)| {
+            Taxon::new(
+                TaxonLevel::parse(level).unwrap(),
+                Taxid::new(taxid.to_owned()).unwrap(),
+                term.to_owned(),
+            )
+        });
+        KrakenReportEntry::new(100.0, 4, 4, None, None, species, vec![bacteria, genus])
+    }
+
+    fn taxon_specs(labels: &[&str]) -> HashSet<TaxonSpec> {
+        labels
+            .iter()
+            .map(|label| TaxonSpec::try_from(*label).unwrap())
+            .collect()
     }
 
     #[test]

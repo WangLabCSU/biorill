@@ -1,0 +1,11 @@
+path,bytes,audience,coverage
+AGENTS.md,8818,repository agents,All normative clauses are classified by original line numbers in claims.csv
+README.md,410,crate users and Cargo package metadata,Project purpose and crate capabilities plus license link; held constant
+LICENSE,1091,licensees,MIT grant and notice; legal text outside treatment
+.gitignore,9,machine configuration at inventory time,Git already enforces target artifact exclusion
+rust-toolchain.toml,51,machine configuration at inventory time,rustup toolchain configuration
+Cargo.toml,198,machine configuration at inventory time,Cargo workspace membership and release profiles
+Cargo.lock,4023,machine configuration at inventory time,Resolved crate versions and integrity digests
+biorill/Cargo.toml,515,machine configuration at inventory time,Facade crate metadata and optional features
+biorill-fastx/Cargo.toml,402,machine configuration at inventory time,Format crate features and dependencies
+biorill-kraken/Cargo.toml,205,machine configuration at inventory time,Report crate metadata and dependencies

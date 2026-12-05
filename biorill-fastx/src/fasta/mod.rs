@@ -4,12 +4,11 @@
 //! A [`FastaRecord`] holds the complete record. Its [`field()`](FastaRecord::field)
 //! borrows the full title and sequence body. [`parts()`](FastaRecord::parts) splits
 //! the title into a sequence ID and description. Both keep the original wrapping.
-//! Use [`FastaSequence::lines`] to borrow individual lines, or
-//! [`FastaSequence::to_unwrapped_vec`] to copy their contents into one vector.
-//! [`FastaReader::vec_field`] also joins sequence lines while copying the fields.
+//! Iterate over [`FastaRecord::sequence`] to borrow the contents of individual lines.
+//! [`FastaReader::vec_field`] joins the sequence lines into one owned vector.
 //!
 //! Constructing or editing a [`FastaField`] or [`FastaParts`] takes the supplied
-//! bytes as they are. Call `check_format()` to check the record boundaries and
+//! bytes as they are. Call `check_format()` to check record boundaries and field endings, and
 //! `check_sequence()` when you require IUPAC nucleotides.
 //!
 //! ```
@@ -21,12 +20,13 @@
 //! parts.set_seqid(b"r2");
 //! parts.check_format()?;
 //! assert_eq!(parts.sequence, b"AC\r\nGU\n");
-//! assert_eq!(record.sequence().to_unwrapped_vec(), b"ACGU");
+//! let mut lines = parts.sequence();
+//! assert_eq!(lines.next().unwrap(), b"AC");
+//! assert_eq!(lines.next().unwrap(), b"GU");
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
 mod domain;
-pub mod error;
 mod reader;
 
 pub use self::domain::{FastaField, FastaParts, FastaRecord, FastaSequence};

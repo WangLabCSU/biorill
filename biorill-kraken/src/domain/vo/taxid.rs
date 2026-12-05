@@ -74,10 +74,6 @@ mod tests {
 
     use super::{Taxid, TaxidParseError};
 
-    fn assert_rejected(value: &str) {
-        assert!(Taxid::new(value.to_owned()).is_err(), "{value:?}");
-    }
-
     #[test]
     fn accepts_canonical_decimal_taxids_including_zero() {
         for value in ["0", "1", "2", "562"] {
@@ -129,6 +125,10 @@ mod tests {
                 Err(TaxidParseError::InvalidFormat)
             ));
         }
+    }
+
+    fn assert_rejected(value: &str) {
+        assert!(Taxid::new(value.to_owned()).is_err(), "{value:?}");
     }
 
     #[test]

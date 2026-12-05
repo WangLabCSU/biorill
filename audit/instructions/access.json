@@ -1,0 +1,287 @@
+[
+  {
+    "worker": "6856efac9baf",
+    "blind_id": "935fe4987f",
+    "condition": "C",
+    "clean_commit": "c51cbc6ad0d98e7561dba8cb3631de07b1670647",
+    "common_tree": "9a3e56d583e356aac154c531f9fc058c6d52a6de5ab2d70b352c06a6ef6bba96",
+    "root_bytes": 0,
+    "injected_full": false,
+    "injected_domain": false,
+    "first_input_tokens": 11661,
+    "explicit_root_read": true,
+    "explicit_readme_read": false,
+    "readme_intro_in_tool_output": false,
+    "repo_file_opens": {
+      "AGENTS.md": 3,
+      "README.md": 2,
+      "LICENSE": 1,
+      "SKILL.md": 0
+    },
+    "skills_catalog_entries": 0,
+    "tools": [
+      "agent_message",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "agent_message"
+    ],
+    "transcript_sha256": "5dab718629c0a7740285f51777704d809d9290ba3c4cc2f48b23b48b3de2e846",
+    "trace_sha256": "e1b24098b45dd20bf9995d7ce24d870b909c2017d03ead45b4bb193daf65f58d"
+  },
+  {
+    "worker": "3f947a832432",
+    "blind_id": "a6a40d5c9a",
+    "condition": "C",
+    "clean_commit": "c51cbc6ad0d98e7561dba8cb3631de07b1670647",
+    "common_tree": "9a3e56d583e356aac154c531f9fc058c6d52a6de5ab2d70b352c06a6ef6bba96",
+    "root_bytes": 0,
+    "injected_full": false,
+    "injected_domain": false,
+    "first_input_tokens": 11661,
+    "explicit_root_read": true,
+    "explicit_readme_read": false,
+    "readme_intro_in_tool_output": false,
+    "repo_file_opens": {
+      "AGENTS.md": 5,
+      "README.md": 3,
+      "LICENSE": 3,
+      "SKILL.md": 0
+    },
+    "skills_catalog_entries": 0,
+    "tools": [
+      "agent_message",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "agent_message"
+    ],
+    "transcript_sha256": "a4544b067228a291de9116d0e9b27ab80c0ffb1025236886dede60d1a9815dee",
+    "trace_sha256": "94038b738f016be4fa85e31c184eecff0a9a4ea11418eb8450bd2049ddf31d9c"
+  },
+  {
+    "worker": "d7c012ebefc8",
+    "blind_id": "0eedbea1c0",
+    "condition": "A",
+    "clean_commit": "81caf63192af6ca94f209e406bf064eda61176f8",
+    "common_tree": "9a3e56d583e356aac154c531f9fc058c6d52a6de5ab2d70b352c06a6ef6bba96",
+    "root_bytes": 8818,
+    "injected_full": true,
+    "injected_domain": false,
+    "first_input_tokens": 13517,
+    "explicit_root_read": false,
+    "explicit_readme_read": false,
+    "readme_intro_in_tool_output": false,
+    "repo_file_opens": {
+      "AGENTS.md": 4,
+      "README.md": 4,
+      "LICENSE": 3,
+      "SKILL.md": 0
+    },
+    "skills_catalog_entries": 0,
+    "tools": [
+      "agent_message",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "agent_message"
+    ],
+    "transcript_sha256": "47e9def0d2b0c7352425ba3b09ee7d22fb793a586b1b4bbba9b4f465fe484f3c",
+    "trace_sha256": "cc303ffc1c20458b91f5cf641c3140447d3653f6026e1c6114d3d62fc1dafd5a"
+  },
+  {
+    "worker": "f367ba8a5387",
+    "blind_id": "a704532c1d",
+    "condition": "A",
+    "clean_commit": "81caf63192af6ca94f209e406bf064eda61176f8",
+    "common_tree": "9a3e56d583e356aac154c531f9fc058c6d52a6de5ab2d70b352c06a6ef6bba96",
+    "root_bytes": 8818,
+    "injected_full": true,
+    "injected_domain": false,
+    "first_input_tokens": 13517,
+    "explicit_root_read": false,
+    "explicit_readme_read": false,
+    "readme_intro_in_tool_output": false,
+    "repo_file_opens": {
+      "AGENTS.md": 2,
+      "README.md": 0,
+      "LICENSE": 2,
+      "SKILL.md": 0
+    },
+    "skills_catalog_entries": 0,
+    "tools": [
+      "agent_message",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "agent_message"
+    ],
+    "transcript_sha256": "b16b4712e14b18ec0e3feee2997166181d63d61d5544e0b9a606c6936fbab1f9",
+    "trace_sha256": "622e52676bccc871c6c0e5c8476438b1bb44361228199ab07560c48f07d286f8"
+  },
+  {
+    "worker": "037833ac9a1c",
+    "blind_id": "81c367d145",
+    "condition": "B",
+    "clean_commit": "1f0cd76545b05193e50933832e882bc4dd903d2e",
+    "common_tree": "9a3e56d583e356aac154c531f9fc058c6d52a6de5ab2d70b352c06a6ef6bba96",
+    "root_bytes": 240,
+    "injected_full": false,
+    "injected_domain": true,
+    "first_input_tokens": 11718,
+    "explicit_root_read": true,
+    "explicit_readme_read": false,
+    "readme_intro_in_tool_output": false,
+    "repo_file_opens": {
+      "AGENTS.md": 6,
+      "README.md": 4,
+      "LICENSE": 5,
+      "SKILL.md": 0
+    },
+    "skills_catalog_entries": 0,
+    "tools": [
+      "agent_message",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "agent_message"
+    ],
+    "transcript_sha256": "ffab2b7fa0e9db273ff57294bb56f77c51c4637a68610ab150038009ee19a0b7",
+    "trace_sha256": "5f783368322c3841d4f62c55e7d07cea03363202858e6d2c4c6ebd95e349d2ce"
+  },
+  {
+    "worker": "ecd111716b17",
+    "blind_id": "a4598d3a3c",
+    "condition": "B",
+    "clean_commit": "1f0cd76545b05193e50933832e882bc4dd903d2e",
+    "common_tree": "9a3e56d583e356aac154c531f9fc058c6d52a6de5ab2d70b352c06a6ef6bba96",
+    "root_bytes": 240,
+    "injected_full": false,
+    "injected_domain": true,
+    "first_input_tokens": 11718,
+    "explicit_root_read": true,
+    "explicit_readme_read": false,
+    "readme_intro_in_tool_output": false,
+    "repo_file_opens": {
+      "AGENTS.md": 6,
+      "README.md": 5,
+      "LICENSE": 6,
+      "SKILL.md": 0
+    },
+    "skills_catalog_entries": 0,
+    "tools": [
+      "agent_message",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "agent_message"
+    ],
+    "transcript_sha256": "5dd498fbc75887c3ba0949608b0b7a23c712f20e76f856030bf037d30e6e9222",
+    "trace_sha256": "1aa3145d5bed08213b919ff2044f5c1c4ba596be228ee60aaceea9f96f2dd0c6"
+  },
+  {
+    "worker": "0022ff37331c",
+    "blind_id": "339afbbdbd",
+    "condition": "B",
+    "clean_commit": "1f0cd76545b05193e50933832e882bc4dd903d2e",
+    "common_tree": "9a3e56d583e356aac154c531f9fc058c6d52a6de5ab2d70b352c06a6ef6bba96",
+    "root_bytes": 240,
+    "injected_full": false,
+    "injected_domain": true,
+    "first_input_tokens": 11718,
+    "explicit_root_read": true,
+    "explicit_readme_read": false,
+    "readme_intro_in_tool_output": false,
+    "repo_file_opens": {
+      "AGENTS.md": 6,
+      "README.md": 4,
+      "LICENSE": 5,
+      "SKILL.md": 0
+    },
+    "skills_catalog_entries": 0,
+    "tools": [
+      "agent_message",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "agent_message"
+    ],
+    "transcript_sha256": "efdeedebdec9e2dedad9ea4e2c0eda35e2da8cf510868b413400dd2a5a4f2158",
+    "trace_sha256": "33764b5607a4f343ca6129054ff8078c16ac70b030e25ad405a447793f0db291"
+  },
+  {
+    "worker": "ac66f0aec482",
+    "blind_id": "11188c9172",
+    "condition": "C",
+    "clean_commit": "c51cbc6ad0d98e7561dba8cb3631de07b1670647",
+    "common_tree": "9a3e56d583e356aac154c531f9fc058c6d52a6de5ab2d70b352c06a6ef6bba96",
+    "root_bytes": 0,
+    "injected_full": false,
+    "injected_domain": false,
+    "first_input_tokens": 11661,
+    "explicit_root_read": true,
+    "explicit_readme_read": false,
+    "readme_intro_in_tool_output": false,
+    "repo_file_opens": {
+      "AGENTS.md": 2,
+      "README.md": 2,
+      "LICENSE": 1,
+      "SKILL.md": 0
+    },
+    "skills_catalog_entries": 0,
+    "tools": [
+      "agent_message",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "agent_message"
+    ],
+    "transcript_sha256": "3a142b448338639ba4d8e4e3ec551b32a9ec55688376623ff4b99a28fd46c268",
+    "trace_sha256": "ed3faa63055ed7a367659820509d629263fbfb2089ec996e80a0b7c1b3c5a476"
+  },
+  {
+    "worker": "68ba90de2221",
+    "blind_id": "430965e1ea",
+    "condition": "A",
+    "clean_commit": "81caf63192af6ca94f209e406bf064eda61176f8",
+    "common_tree": "9a3e56d583e356aac154c531f9fc058c6d52a6de5ab2d70b352c06a6ef6bba96",
+    "root_bytes": 8818,
+    "injected_full": true,
+    "injected_domain": false,
+    "first_input_tokens": 13517,
+    "explicit_root_read": false,
+    "explicit_readme_read": false,
+    "readme_intro_in_tool_output": false,
+    "repo_file_opens": {
+      "AGENTS.md": 3,
+      "README.md": 2,
+      "LICENSE": 3,
+      "SKILL.md": 0
+    },
+    "skills_catalog_entries": 0,
+    "tools": [
+      "agent_message",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "command_execution",
+      "agent_message"
+    ],
+    "transcript_sha256": "07bfbdc5d945a8c72146f9dce80a121d24ef08246079cf75076d715358ee10a9",
+    "trace_sha256": "462fdf8fae835c9ef6f5e775e9bffb48266bff7287e8a418ce38c60c10f4f7af"
+  }
+]

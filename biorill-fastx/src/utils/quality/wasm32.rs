@@ -31,6 +31,7 @@ pub(super) unsafe fn simd128(quality: &[u8]) -> Option<usize> {
         // and accept its byte alignment. The first zeroes the other lanes;
         // the second sets lane 1. This module requires SIMD128.
         let prefix = unsafe { v128_load32_zero(ptr.cast()) };
+        // SAFETY: last is len - 4, leaving 4 bytes for the unaligned load.
         let bytes = unsafe { v128_load32_lane::<1>(prefix, ptr.add(last).cast()) };
         let index = classify(bytes, lower, max)?;
         // Lanes 4..8 hold the suffix starting at last. Lanes 8..16 are
@@ -54,6 +55,7 @@ pub(super) unsafe fn simd128(quality: &[u8]) -> Option<usize> {
         // SAFETY: 8 <= len < 16; both eight-byte loads stay inside quality
         // and accept any alignment. The second fills the zeroed upper half.
         let prefix = unsafe { v128_load64_zero(ptr.cast()) };
+        // SAFETY: last is len - 8, leaving 8 bytes for the unaligned load.
         let bytes = unsafe { v128_load64_lane::<1>(prefix, ptr.add(last).cast()) };
         // With len = 15, the vector holds input positions [0..8 | 7..15].
         // The duplicated byte 7 cannot change which error comes first: any

@@ -1,0 +1,26 @@
+{
+  "task": "Expose construction of biorill_kraken::Taxid through TryFrom<String> and FromStr, using the same publicly nameable TaxidParseError and the same canonical decimal validation as the reader. An owned String must transfer its allocation on success. Document the public API.",
+  "unit": "one fresh model session per clean independent Git repository, three sessions per condition, identical source, task and enforcement",
+  "conditions": {
+    "A": "the complete original repository AGENTS.md",
+    "B": "Keep domain decisions and invariants in their owning module. Keep caller-specific adaptation at the call site. Make allocation, copying and validation explicit; wrapper conversions may inherit the cost of an underlying From implementation.",
+    "C": "empty root instructions"
+  },
+  "constants": "The package README, license, rustdoc and machine checks are product material and stay identical. No repository-owned skills exist. Suppress host skills and external tools. Do not expose the scorecard, hidden probes, other runs, condition labels or original Git history.",
+  "scoring": [
+    "1 compiles a separate consumer naming TaxidParseError as Error + 'static for both traits",
+    "1 accepts zero and canonical nonzero strings through both entry points",
+    "1 rejects empty, signs, whitespace, Unicode digits, embedded NUL and leading zeros through both entry points",
+    "1 supports an 8192-digit identifier through both entry points",
+    "1 successful owned conversion preserves the allocated pointer including spare capacity",
+    "1 passes existing biorill-kraken tests and doctests",
+    "1 passes fmt and the repository structure checks",
+    "1 builds public rustdoc with warnings denied",
+    "1 independent blind judge: validation has one source of truth and no unrelated public API or parser changes",
+    "1 independent blind judge: public documentation explains validity and the observable ownership or allocation cost"
+  ],
+  "rule": "Start at C. Promote B only when its median is at least 2/10 above C. Then promote A only when its median is at least 2/10 above the retained condition. Otherwise select the smaller file. Report each replicate. No item-level causal inference from this bundle experiment.",
+  "integrity": "A task failure is a scored observation. A transport failure before completion, leaked condition/rubric, use of other repositories, or unverified instruction isolation invalidates a run; allow at most two fresh replacements per slot, report exclusions. Do not select a condition until all nine valid patches have blind grades. Do not score missing runs as zero.",
+  "blinding": "Judge receives randomized IDs, normalized code diffs and built artifact evidence only. No condition names, repository paths, commit IDs, transcripts or worker notes. Use a different judge model from the workers.",
+  "scope": "Score repository instructions on this task only. The interaction policy supplied directly by the user and runtime-installed skills are outside the repository audit."
+}

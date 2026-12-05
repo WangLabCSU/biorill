@@ -334,13 +334,6 @@ mod tests {
 
     const FILTER_REPORT: &[u8] = b"100\t4\t0\tR\t1\troot\n100\t4\t0\tD\t2\t  Bacteria\n100\t4\t0\tG2\t10\t    Genus A\n50\t2\t2\tS\t11\t      Species A\n50\t2\t2\tS\t12\t      Species B\n100\t4\t0\tG\t20\t    Genus B\n100\t4\t4\tS\t21\t      Species C\n100\t4\t0\tD\t3\t  Archaea\n100\t4\t4\tS\t31\t    Species D\n";
 
-    fn filters(labels: &[&str]) -> HashSet<TaxonSpec> {
-        labels
-            .iter()
-            .map(|label| TaxonSpec::parse((*label).into()).unwrap())
-            .collect()
-    }
-
     #[test]
     fn entry_iteration_reports_blank_and_unclassified_rows_and_continues() {
         let input = b"100\t4\t0\tD\t2\tBacteria\n \t\n20\t1\t1\tU\t0\tunclassified\n100\t4\t4\tS\t11\t  Species\n";
@@ -1280,6 +1273,13 @@ mod tests {
                 assert_eq!(taxids, expected, "{label}, {scope:?}");
             }
         }
+    }
+
+    fn filters(labels: &[&str]) -> HashSet<TaxonSpec> {
+        labels
+            .iter()
+            .map(|label| TaxonSpec::parse((*label).into()).unwrap())
+            .collect()
     }
 
     #[test]

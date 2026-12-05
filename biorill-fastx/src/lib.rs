@@ -17,5 +17,4 @@
 pub mod error;
 pub mod fasta;
 pub mod fastq;
-mod header;
-mod sequence;
+mod utils;

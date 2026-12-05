@@ -1,0 +1,41 @@
+{
+  "task": "Public Taxid construction and ownership transfer",
+  "workspace_base": "5cb7532ebb5cf0a56ff24fac08092684c71906c3",
+  "snapshot": "Working source and common CI/checks frozen into nine independent parentless commits. Only AGENTS.md differed. The experiment and hidden probes were held outside the workers.",
+  "common_tree": "9a3e56d583e356aac154c531f9fc058c6d52a6de5ab2d70b352c06a6ef6bba96",
+  "worker": "gpt-6.2-sol",
+  "judge": "gpt-6.2-astra",
+  "codex": "0.173.0",
+  "valid_runs": 9,
+  "excluded_runs": 0,
+  "threshold": 2,
+  "medians": {
+    "A": 10,
+    "B": 10,
+    "C": 10
+  },
+  "selected": "C",
+  "initial_input_tokens": {
+    "A": 13517,
+    "B": 11718,
+    "C": 11661
+  },
+  "preregistration_sha256": "6239d348ff9e8e8585ab66399f8252e0725b187793401d329a60a22dc85e2c4a",
+  "evidence_sha256": "990a6a9b91ca852739c09e1256ca249c2d5cd4c31095c125694b5ae2295271df",
+  "baselines_bundle_sha256": "751ceb48939c4ea2c78babec1fd45be43c31eca6de758a746d2ce4c5645c558e",
+  "trace_location": "/tmp/biorill-instructions-HLwF3SRn",
+  "judge_input_sha256": "f152b330cc375005caaf0b5bae39e4d005912ddc33c0456696d2a6b4ac2a7c38",
+  "judge_events_sha256": "01687dcbbd3f8d434b50518a9a7898b1cdbf00f9540933fbadadad30d0bf3cb2",
+  "observations": [
+    "The optional root document was explicitly reopened in 0/3 A, 3/3 B and 3/3 C runs. All A/B roots appeared in the actual initial model messages. The empty C file supplied no text.",
+    "No README was explicitly requested or had its introduction returned; file-open syscalls did occur in eight runs. No repo-owned skills exist and no SKILL.md opens were observed.",
+    "A and B added 1856 and 57 initial input tokens over C respectively. All nine passed all eight automated probes and both blinded criteria.",
+    "Two workers (one B, one C) temporarily produced Rust E0283 ambiguous conversions in tests; both corrected them before grading. Workspace CI compiles the test sites, and the retained external compile probe uses both concrete public entry points.",
+    "The judge noted that one C patch omitted the borrowed-copy cost but documented owned allocation reuse. This met the preregistered criterion."
+  ],
+  "limits": [
+    "One task, three replicates per bundle, ceiling effect; no claim of statistical equivalence or individual clause effects.",
+    "README is required by Cargo metadata and was held constant; conversational instructions, runtime policies and user-installed skills were outside treatment.",
+    "Hosted Actions was not invoked. Conditions included the original common checks; later lint hardening and fixtures were verified separately."
+  ]
+}

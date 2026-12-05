@@ -9,9 +9,8 @@ use stringbytes::StringBytes;
 mod from_record;
 
 use super::{display_sequence, write_header, write_lines, FastaSequence};
-use crate::error::{FieldFromUtf8Error, FieldUtf8Error};
-use crate::fasta::error::FastaError;
-use crate::header;
+use crate::error::{FastaError, FieldFromUtf8Error, FieldUtf8Error, FormatError};
+use crate::utils::validation;
 
 /// An editable FASTA sequence ID, description and sequence.
 /// Writing adds one space before a nonempty description. Use
@@ -34,12 +33,6 @@ impl<T> FastaParts<T> {
             description,
             sequence,
         }
-    }
-
-    /// Borrows the sequence.
-    #[inline]
-    pub fn sequence(&self) -> &T {
-        &self.sequence
     }
 
     /// Replaces the sequence ID.
@@ -82,6 +75,12 @@ impl<T> FastaParts<T> {
 }
 
 impl<T: StringBytes> FastaParts<T> {
+    /// Returns an iterator over the sequence lines.
+    #[inline]
+    pub fn sequence(&self) -> FastaSequence<'_> {
+        FastaSequence::new(self.sequence.as_bytes())
+    }
+
     /// Borrows the sequence ID as bytes.
     #[inline]
     pub fn seqid(&self) -> &[u8] {
@@ -94,31 +93,33 @@ impl<T: StringBytes> FastaParts<T> {
         self.description.as_bytes()
     }
 
-    /// Checks the ID, description and sequence line structure in record order.
+    /// Checks the ID and description, then the structure and ending of the sequence field.
     pub fn check_format(&self) -> Result<(), FastaError> {
         self.check_seqid()?;
         self.check_desc()?;
-        self.check_sequence_format()
+        self.check_sequence_format().map_err(FastaError::from)
     }
 
-    /// Rejects a space or line feed in the sequence ID.
-    pub fn check_seqid(&self) -> Result<(), FastaError> {
-        header::check_seqid(self.seqid()).map_err(FastaError::from)
+    /// Rejects a space or line feed in the sequence ID. An ID with no description
+    /// also ends the header, so it cannot end in a carriage return.
+    pub fn check_seqid(&self) -> Result<(), FormatError> {
+        validation::check_seqid(self.seqid(), self.desc())
     }
 
-    /// Checks the description for a line feed.
-    pub fn check_desc(&self) -> Result<(), FastaError> {
-        header::check_description(self.desc()).map_err(FastaError::from)
+    /// Rejects a line feed or trailing carriage return in the description.
+    pub fn check_desc(&self) -> Result<(), FormatError> {
+        validation::check_single_line("description", self.desc())
     }
 
-    /// Checks for a header marker at the start of a sequence line.
-    pub fn check_sequence_format(&self) -> Result<(), FastaError> {
-        FastaSequence::new(self.sequence.as_bytes()).check_format()
+    /// Rejects a line starting with `>` or a sequence field ending in `\r`.
+    /// LF and CRLF line endings are accepted.
+    pub fn check_sequence_format(&self) -> Result<(), FormatError> {
+        validation::check_fasta_sequence_format(self.sequence.as_bytes())
     }
 
     /// Checks all sequence lines for IUPAC nucleotide symbols, ignoring ASCII case.
     pub fn check_sequence(&self) -> Result<(), FastaError> {
-        FastaSequence::new(self.sequence.as_bytes()).check()
+        validation::check_fasta_sequence(self.sequence.as_bytes())
     }
 
     /// Borrows all three fields as byte slices without copying.
@@ -254,6 +255,29 @@ impl<T: StringBytes + fmt::Display> fmt::Display for FastaParts<T> {
 #[cfg(test)]
 mod tests {
     use super::FastaParts;
+    use crate::error::{FastaError, FormatError};
+
+    #[test]
+    fn check_format_reports_the_component_that_ends_the_header() {
+        let mut parts = FastaParts::new("r\r", "", "AC");
+        assert!(matches!(
+            parts.check_format(),
+            Err(FastaError::Format(FormatError::TrailingCarriageReturn {
+                field: "seqid",
+                index: 1
+            }))
+        ));
+        parts.set_desc("note");
+        parts.check_format().unwrap();
+        parts.set_desc("note\r");
+        assert!(matches!(
+            parts.check_format(),
+            Err(FastaError::Format(FormatError::TrailingCarriageReturn {
+                field: "description",
+                index: 4
+            }))
+        ));
+    }
 
     #[test]
     fn string_conversion_returns_the_original_invalid_description() {

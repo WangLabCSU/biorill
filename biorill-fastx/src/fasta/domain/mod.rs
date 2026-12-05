@@ -33,22 +33,10 @@ fn write_lines(writer: &mut impl Write, contents: &[u8]) -> io::Result<()> {
         }
         return Ok(());
     }
-    for line in lines(contents) {
+    for line in FastaSequence::new(contents) {
         write_line(writer, line)?;
     }
     Ok(())
-}
-
-fn lines(mut contents: &[u8]) -> impl Iterator<Item = &[u8]> {
-    std::iter::from_fn(move || {
-        if contents.is_empty() {
-            return None;
-        }
-        let end = memchr(b'\n', contents).map_or(contents.len(), |i| i + 1);
-        let (line, rest) = contents.split_at(end);
-        contents = rest;
-        Some(line_contents(line))
-    })
 }
 
 fn line_contents(line: &[u8]) -> &[u8] {
@@ -63,15 +51,6 @@ fn write_line(writer: &mut impl Write, contents: &[u8]) -> io::Result<()> {
     writer.write_all(line_ending(contents).as_bytes())
 }
 
-fn line_ending(contents: &[u8]) -> &'static str {
-    // A literal trailing CR needs its own CRLF terminator to survive parsing.
-    if contents.ends_with(b"\r") {
-        "\r\n"
-    } else {
-        "\n"
-    }
-}
-
 fn display_sequence<T: StringBytes + fmt::Display>(
     f: &mut fmt::Formatter<'_>,
     header_end: &[u8],
@@ -84,4 +63,13 @@ fn display_sequence<T: StringBytes + fmt::Display>(
         f.write_str(line_ending(body))?;
     }
     Ok(())
+}
+
+fn line_ending(contents: &[u8]) -> &'static str {
+    // A literal trailing CR needs its own CRLF terminator to survive parsing.
+    if contents.ends_with(b"\r") {
+        "\r\n"
+    } else {
+        "\n"
+    }
 }

@@ -20,7 +20,7 @@ impl FastqField<Vec<u8>> {
     /// drop(reader);
     /// assert_eq!(field.seqid(), b"r");
     /// assert_eq!(field.sequence(), b"AC");
-    /// # Ok::<(), biorill_fastx::fastq::error::FastqReadError>(())
+    /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
     #[inline]
     pub fn from_record<T: StringBytes>(record: FastqRecord<T>) -> Self {
@@ -51,7 +51,7 @@ impl<T: StringBytes> From<FastqRecord<T>> for FastqField<Vec<u8>> {
     /// let field: FastqField<Vec<u8>> = reader.vec_record()?.unwrap().into();
     /// assert_eq!(field.seqid(), b"r");
     /// assert_eq!(field.sequence(), b"AC");
-    /// # Ok::<(), biorill_fastx::fastq::error::FastqReadError>(())
+    /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
     fn from(record: FastqRecord<T>) -> Self {
         Self::from_record(record)
@@ -70,7 +70,7 @@ impl<'a> FastqField<&'a [u8]> {
     /// let field = FastqField::<&[u8]>::from_record(&record);
     /// assert_eq!(*field.sequence(), b"AC");
     /// assert_eq!(field.sequence().as_ptr(), record.sequence().as_ptr());
-    /// # Ok::<(), biorill_fastx::fastq::error::FastqReadError>(())
+    /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
     pub fn from_record<T: StringBytes>(record: &'a FastqRecord<T>) -> Self {
         record.field()
@@ -122,7 +122,7 @@ impl FastqField<Bytes> {
     ///     FastqField::<Bytes>::from_record(reader.vec_record()?.unwrap())
     /// };
     /// assert_eq!(field.sequence().as_ref(), b"AC");
-    /// # Ok::<(), biorill_fastx::fastq::error::FastqReadError>(())
+    /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
     pub fn from_record<T: StringBytes>(record: FastqRecord<T>) -> Self {
         let (storage, ranges) = record.into_parts();
@@ -162,7 +162,7 @@ impl<T: StringBytes> From<FastqRecord<T>> for FastqField<Bytes> {
     /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
     /// let field: FastqField<Bytes> = reader.vec_record()?.unwrap().into();
     /// assert_eq!(field.sequence().as_ref(), b"AC");
-    /// # Ok::<(), biorill_fastx::fastq::error::FastqReadError>(())
+    /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
     fn from(record: FastqRecord<T>) -> Self {
         Self::from_record(record)
@@ -186,7 +186,7 @@ impl FastqField<BytesMut> {
     /// drop(reader);
     /// assert_eq!(field.seqid(), b"r");
     /// assert_eq!(field.sequence().as_ref(), b"AC");
-    /// # Ok::<(), biorill_fastx::fastq::error::FastqReadError>(())
+    /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
     pub fn from_record(record: FastqRecord<BytesMut>) -> Self {
         record.split_bytes_mut_field()

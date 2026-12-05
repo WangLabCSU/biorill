@@ -1,0 +1,54 @@
+name: Check
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --all -- --check
+      - run: cargo fmt --manifest-path tools/policy/Cargo.toml -- --check
+      - run: cargo test --locked --manifest-path tools/policy/Cargo.toml
+      - run: git ls-files -z -- '*.rs' '*.md' | xargs -0 cargo run --locked --manifest-path tools/policy/Cargo.toml --
+      - run: python3 -m unittest discover -s tools
+      - name: Commit subjects
+        if: github.event_name == 'pull_request' || github.event.before != '0000000000000000000000000000000000000000'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          TIP: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python3 tools/check_policy.py commits "$BASE..$TIP"
+      - run: cargo clippy --locked --workspace --all-targets --features biorill/fastx,biorill/kraken,biorill/simdutf8,biorill-fastx/bytes -- -D missing_docs -D clippy::items_after_test_module -D clippy::missing_safety_doc -D clippy::undocumented_unsafe_blocks
+      - run: cargo test --locked --workspace
+      - run: cargo test --locked --workspace --features biorill/fastx,biorill/kraken,biorill/simdutf8,biorill-fastx/bytes
+      - run: cargo doc --locked --workspace --no-deps --features biorill/fastx,biorill/kraken,biorill/simdutf8,biorill-fastx/bytes
+        env:
+          RUSTDOCFLAGS: -D rustdoc::broken_intra_doc_links
+  target-safety:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-unknown-linux-gnu
+            channel: stable
+          - target: wasm32-unknown-unknown
+            channel: stable
+            rustflags: -C target-feature=+simd128
+          - target: armv7-unknown-linux-gnueabihf
+            channel: nightly
+            features: nightly
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install "$CHANNEL" --profile minimal --component clippy --target "$TARGET"
+        env:
+          CHANNEL: ${{ matrix.channel }}
+          TARGET: ${{ matrix.target }}
+      - run: cargo "+$CHANNEL" clippy --locked -p biorill-fastx --all-targets --target "$TARGET" --features "$FEATURES" -- -D clippy::undocumented_unsafe_blocks -D clippy::missing_safety_doc
+        env:
+          CHANNEL: ${{ matrix.channel }}
+          TARGET: ${{ matrix.target }}
+          RUSTFLAGS: ${{ matrix.rustflags }}
+          FEATURES: ${{ matrix.features }}

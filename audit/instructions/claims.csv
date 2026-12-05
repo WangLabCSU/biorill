@@ -1,0 +1,50 @@
+file,lines,class,claim,enforcement_or_disposition
+AGENTS.md,3-6,judgment,Define APIs by module domain and invariants,B treatment
+AGENTS.md,7-9,judgment,Keep caller adaptation at the caller,B treatment; concrete Header example is historical
+AGENTS.md,13-20,mechanical,Order std/external/out-of-line modules/local imports and separate groups,tools/policy AST declarations
+AGENTS.md,18-20,mechanical,Self-qualify local child re-exports,tools/policy AST declarations
+AGENTS.md,22,mechanical,Public imports precede ordinary imports and groups have a blank line,tools/policy AST declarations
+AGENTS.md,24,mechanical,Test modules follow production items,AST also checks external declarations; Clippy items_after_test_module
+AGENTS.md,26-39,restatement,Example repeats ordering rules,Executable AST fixture
+AGENTS.md,43-48,judgment,Inline tests unless the implementation or tests are exceptionally long,Size exception needs human judgment; no invented threshold
+AGENTS.md,49-50,mechanical,Organize external non-test child modules in a directory,tools/policy AST file layout including named files for leaf modules
+AGENTS.md,54-56,mechanical,Place private leaf helpers after identifiable direct callers,tools/policy walks direct calls in modules and inherent impls including tests
+AGENTS.md,54-56,judgment,Keep dedicated helpers adjacent and shared helpers with related callers,Opaque or indirect uses and deciding which helpers are dedicated require judgment
+AGENTS.md,57-58,mechanical,Put test modules last at all scopes,AST and Clippy
+AGENTS.md,57-58,judgment,Apply caller ordering within impls/tests and preserve meaningful scopes,Scope and relatedness require review
+AGENTS.md,59-61,judgment,Keep unit tests with code whose behavior they cover,Test intent crosses qualified and indirect calls
+AGENTS.md,62-64,judgment,One visible scenario with concrete expectations per test,Representative executable regression probes; no meaningful assertion-count limit
+AGENTS.md,64-66,judgment,Keep assertions in scenarios and helpers limited to setup,Human judgment
+AGENTS.md,70-71,restatement,Apply documentation rules workspace-wide,Workflow targets workspace and modules
+AGENTS.md,72-73,judgment,Explain observable behavior and state for callers,Blind judge reviews API docs; missing_docs enforces presence only
+AGENTS.md,74-78,judgment,Describe meaningful choices and avoid redundant guarantees,Review or ablate
+AGENTS.md,79-81,judgment,Use analogous library style and promise actual behavior,Doctests check examples only
+AGENTS.md,82-84,judgment,Use concrete language and short examples,Doctests check executable examples only
+AGENTS.md,85-86,mechanical,Exclude the word unread in documentation,tools/policy checks literal rustdoc attributes and tracked Markdown
+AGENTS.md,87-90,judgment,Distinguish implementation detail from caller-visible guarantees,Review or ablate
+AGENTS.md,91-95,judgment,Describe behavior instead of narrating assignment or branch details,Review or ablate
+AGENTS.md,96-100,judgment,Document useful bounds and observable consequences of failure,Review or ablate
+AGENTS.md,101-104,mechanical,Include required safety sections on public unsafe Rust APIs,Clippy missing_safety_doc
+AGENTS.md,101-104,judgment,Explain the actual preconditions plus errors/panics/ownership,Compiler cannot establish prose adequacy
+AGENTS.md,105-107,mechanical,Attach safety comments to unsafe blocks/impls,Clippy undocumented_unsafe_blocks on compiled targets
+AGENTS.md,105-107,judgment,Explain why each unsafe operation is valid,A label cannot prove the argument
+AGENTS.md,108-110,mechanical,Run runnable public documentation examples,Cargo doctests in both configurations
+AGENTS.md,108-110,judgment,Preserve behavior on doc edits and keep examples focused,Regression tests cover concrete behavior; editorial focus is judgment
+AGENTS.md,111-113,mechanical,Keep executable examples and rustdoc links valid across renames,Cargo doctests and rustdoc broken_intra_doc_links
+AGENTS.md,111-113,judgment,Update remaining related comments/README/test names,No general detector of obsolete terminology
+AGENTS.md,117-118,judgment,Keep fields private when public mutation permits invalid state,Existing private fields and checked constructors enforce concrete invariants; visibility sufficiency is design
+AGENTS.md,119-123,judgment,Offer a consuming into_parts only with a genuine ownership use case,Existing consuming signatures and pointer identity tests enforce particular APIs
+AGENTS.md,127-130,judgment,Expose significant processing and allocation costs in API semantics,B treatment
+AGENTS.md,131-132,mechanical,Preserve borrowing and allocation identity on specified paths,Existing FASTX pointer-identity tests run in CI
+AGENTS.md,131-132,judgment,Identify which costs need caller documentation,B treatment and ownership rubric
+AGENTS.md,133-143,judgment,Allow underlying From costs and avoid extra wrapper copying,B treatment; actual lifetimes and trait bounds are compiler enforced
+AGENTS.md,145-150,judgment,Show enough intermediate sizes to support crossovers,No numerical rule outside the specified grid
+AGENTS.md,150-152,mechanical,Report the 0..500 B grid every 20 B and honor explicit alternative ranges,tools/check_policy.py grid with inclusive bounds; conversational or external reports cannot be CI-gated
+AGENTS.md,153-154,mechanical,Identify missing sizes in supplied grids,Grid validator reports missing sizes
+AGENTS.md,153-154,judgment,Avoid unsupported crossover inferences,Requires interpreting measurements
+AGENTS.md,158-162,mechanical,Use enumerated commit types with optional scope and a nonempty subject,Commit range validator in CI
+AGENTS.md,162-163,judgment,Use concise accurate English commit descriptions,Only syntax and type membership can be checked exactly
+AGENTS.md,165-166,restatement,External reference expands the preceding ownership discussion,Not a repository file
+README.md,1-4,judgment,State the project's purpose and performance/cost priorities,User-facing package description
+README.md,6-8,restatement,Describe the three crates and public modules/features,User-facing Cargo readme; manifests and public APIs are authoritative
+README.md,10,restatement,Link to the MIT license,User-facing link; license metadata and LICENSE are authoritative
