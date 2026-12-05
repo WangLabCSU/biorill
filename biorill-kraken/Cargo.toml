@@ -7,7 +7,7 @@ publish.workspace = true
 rust-version = "1.95"
 
 [dependencies]
+thiserror.workspace = true
 leftover = "0.0.2"
 memchr = "2.8.*"
 rustc-hash = "2.1.*"
-thiserror.workspace = true
