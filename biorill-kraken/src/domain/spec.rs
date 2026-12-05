@@ -27,7 +27,7 @@ impl EntrySpec {
     /// Select entries whose taxon or an ancestor matches any condition.
     /// No conditions select all entries.
     pub fn new(taxon_specs: HashSet<TaxonSpec>) -> Self {
-        Self::with_scope(taxon_specs, EntrySpecScope::Lineage)
+        Self::with_scope(EntrySpecScope::Lineage, taxon_specs)
     }
 
     /// Select entries using the given conditions and taxonomic scope.
@@ -36,9 +36,9 @@ impl EntrySpec {
     /// ```
     /// use biorill_kraken::{EntrySpec, EntrySpecScope, Rank, TaxonSpec};
     /// let conditions = [TaxonSpec::from(Rank::Genus)].into_iter().collect();
-    /// let spec = EntrySpec::with_scope(conditions, EntrySpecScope::Taxon);
+    /// let spec = EntrySpec::with_scope(EntrySpecScope::Taxon, conditions);
     /// ```
-    pub fn with_scope(taxon_specs: HashSet<TaxonSpec>, scope: EntrySpecScope) -> Self {
+    pub fn with_scope(scope: EntrySpecScope, taxon_specs: HashSet<TaxonSpec>) -> Self {
         Self { taxon_specs, scope }
     }
 
@@ -259,7 +259,7 @@ mod tests {
     fn entry_selection_includes_entries_without_conditions() {
         let entry = species_entry();
         for scope in [EntrySpecScope::Taxon, EntrySpecScope::Lineage] {
-            let spec = EntrySpec::with_scope(HashSet::default(), scope);
+            let spec = EntrySpec::with_scope(scope, HashSet::default());
             assert!(spec.is_satisfied_by(&entry), "scope: {scope:?}");
         }
     }
@@ -268,7 +268,7 @@ mod tests {
     fn entry_selection_matches_the_entry_taxon() {
         let entry = species_entry();
         for scope in [EntrySpecScope::Taxon, EntrySpecScope::Lineage] {
-            let spec = EntrySpec::with_scope(taxon_specs(&["11"]), scope);
+            let spec = EntrySpec::with_scope(scope, taxon_specs(&["11"]));
             assert!(spec.is_satisfied_by(&entry), "scope: {scope:?}");
         }
     }
@@ -286,7 +286,7 @@ mod tests {
     fn entry_selection_can_exclude_descendants() {
         let entry = species_entry();
         for taxid in ["2", "10"] {
-            let spec = EntrySpec::with_scope(taxon_specs(&[taxid]), EntrySpecScope::Taxon);
+            let spec = EntrySpec::with_scope(EntrySpecScope::Taxon, taxon_specs(&[taxid]));
             assert!(!spec.is_satisfied_by(&entry), "{taxid}");
         }
     }
@@ -298,7 +298,7 @@ mod tests {
             (EntrySpecScope::Taxon, ["12", "11"]),
             (EntrySpecScope::Lineage, ["12", "2"]),
         ] {
-            let spec = EntrySpec::with_scope(taxon_specs(&labels), scope);
+            let spec = EntrySpec::with_scope(scope, taxon_specs(&labels));
             assert!(spec.is_satisfied_by(&entry), "scope: {scope:?}");
         }
     }
@@ -307,7 +307,7 @@ mod tests {
     fn entry_selection_excludes_unrelated_taxa() {
         let entry = species_entry();
         for scope in [EntrySpecScope::Taxon, EntrySpecScope::Lineage] {
-            let spec = EntrySpec::with_scope(taxon_specs(&["12", "3"]), scope);
+            let spec = EntrySpec::with_scope(scope, taxon_specs(&["12", "3"]));
             assert!(!spec.is_satisfied_by(&entry), "scope: {scope:?}");
         }
     }

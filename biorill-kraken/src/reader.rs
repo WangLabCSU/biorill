@@ -437,7 +437,7 @@ mod tests {
 
     #[test]
     fn loading_with_taxon_scope_excludes_unselected_descendants() {
-        let entry_spec = EntrySpec::with_scope(filters(&["10"]), EntrySpecScope::Taxon);
+        let entry_spec = EntrySpec::with_scope(EntrySpecScope::Taxon, filters(&["10"]));
         let report = load_kreport(FILTER_REPORT, entry_spec).unwrap();
         assert_eq!(
             report
@@ -450,7 +450,7 @@ mod tests {
 
     #[test]
     fn taxon_scope_selects_only_matching_taxa_and_preserves_their_lineages() {
-        let entry_spec = EntrySpec::with_scope(filters(&["10", "12"]), EntrySpecScope::Taxon);
+        let entry_spec = EntrySpec::with_scope(EntrySpecScope::Taxon, filters(&["10", "12"]));
         let mut reader = KrakenReportReader::with_entry_spec(entry_spec, FILTER_REPORT);
         let entries = reader.entries().collect::<Result<Vec<_>, _>>().unwrap();
         assert_eq!(
@@ -476,7 +476,7 @@ mod tests {
     #[test]
     fn taxon_scope_selection_is_independent_of_input_capacity() {
         for capacity in [0, 1, 17, FILTER_REPORT.len()] {
-            let entry_spec = EntrySpec::with_scope(filters(&["10"]), EntrySpecScope::Taxon);
+            let entry_spec = EntrySpec::with_scope(EntrySpecScope::Taxon, filters(&["10"]));
             let mut reader = KrakenReportReader::with_capacity_and_entry_spec(
                 capacity,
                 entry_spec,
@@ -616,7 +616,7 @@ mod tests {
     #[test]
     fn empty_filters_preserve_all_classified_entries() {
         for scope in [EntrySpecScope::Taxon, EntrySpecScope::Lineage] {
-            let entry_spec = EntrySpec::with_scope(HashSet::default(), scope);
+            let entry_spec = EntrySpec::with_scope(scope, HashSet::default());
             let mut reader = KrakenReportReader::with_entry_spec(entry_spec, FILTER_REPORT);
             let entries = reader.entries().collect::<Result<Vec<_>, _>>().unwrap();
             assert_eq!(
@@ -1264,7 +1264,7 @@ mod tests {
                     vec!["11", "12", "20", "21"],
                 ),
             ] {
-                let spec = EntrySpec::with_scope(filters(&[label]), scope);
+                let spec = EntrySpec::with_scope(scope, filters(&[label]));
                 let report = load_kreport(input.as_bytes(), spec).unwrap();
                 let taxids = report
                     .iter()
