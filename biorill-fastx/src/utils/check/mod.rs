@@ -3,7 +3,8 @@ use std::sync::LazyLock;
 use bytesetscan::shufti::Shufti;
 use memchr::{memchr, memchr2, memmem};
 
-use super::quality;
+mod quality;
+
 use crate::error::{FastaError, FastqError, FormatError};
 
 const IUPAC_NUCLEOBASES: &[u8] = b"ACGTURYSWKMBDHVN";
