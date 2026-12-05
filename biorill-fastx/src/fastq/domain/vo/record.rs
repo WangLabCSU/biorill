@@ -5,19 +5,19 @@ use std::ops::{Deref, Range};
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use stringbytes::{FromUtf8Error, StringBytes, Utf8Error};
 
+use super::encode;
 use super::field::FastqField;
 use super::parts::FastqParts;
-use crate::error::FastqError;
+use crate::error::{FastqError, FormatError};
+use crate::utils::check::{check_quality, check_sequence, check_trailing_cr};
 use crate::utils::header;
-use crate::utils::validation::{check_quality, check_sequence};
 
-/// A complete FASTQ record in a single buffer.
+/// A complete FASTQ record in a single buffer, with one quality byte per sequence byte.
 ///
 /// Records read by [`crate::fastq::FastqReader`] retain their original `@` and `+`
 /// markers, header whitespace, and line endings. A nonempty final quality line
 /// may omit its newline. [`Self::try_from_field`] and [`Self::try_from_parts`]
-/// check the four-line structure and require one quality byte per sequence byte
-/// before copying the fields into a new record.
+/// validate the fields before copying them into a new record.
 ///
 /// Storage conversions keep the complete record. Field accessors return byte
 /// slices without the markers or line endings, even with text storage.
@@ -173,17 +173,6 @@ impl<T: StringBytes> FastqRecord<T> {
         }
     }
 
-    /// Checks for uppercase and lowercase IUPAC nucleotides, including `T` and `U`.
-    /// Scans only the sequence, without allocating. Empty sequences are accepted.
-    /// See [`FastqField::check_sequence`] for the accepted letters.
-    ///
-    /// # Errors
-    /// Reports the first invalid byte and its zero-based position in the sequence.
-    #[inline]
-    pub fn check_sequence(&self) -> Result<(), FastqError> {
-        check_sequence(self.sequence())
-    }
-
     /// Returns the content after the separator line's `+`. A bare `+` line has empty content.
     #[inline]
     pub fn separator(&self) -> &[u8] {
@@ -206,6 +195,57 @@ impl<T: StringBytes> FastqRecord<T> {
                 .as_bytes()
                 .get_unchecked(self.ranges.quality.clone())
         }
+    }
+
+    /// Checks the four fields for a trailing carriage return.
+    /// Reports the first field whose contents end in `\r`. CRLF line endings are accepted.
+    /// Use [`Self::check_sequence`] to check nucleotides and [`Self::check_quality`]
+    /// to check quality scores.
+    ///
+    /// ```
+    /// use biorill_fastx::fastq::FastqReader;
+    ///
+    /// let mut reader = FastqReader::new(b"@r\r\nAC\r\n+\r\n!!\r\n".as_slice());
+    /// let record = reader.slice_record()?.unwrap();
+    /// record.check_format()?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn check_format(&self) -> Result<(), FastqError> {
+        self.check_header()?;
+        self.check_sequence_format()?;
+        self.check_separator()?;
+        self.check_quality_format().map_err(FastqError::from)
+    }
+
+    /// Checks the header for a trailing carriage return.
+    pub fn check_header(&self) -> Result<(), FormatError> {
+        check_trailing_cr("header", self.header())
+    }
+
+    /// Checks the sequence for a trailing carriage return.
+    pub fn check_sequence_format(&self) -> Result<(), FormatError> {
+        check_trailing_cr("sequence", self.sequence())
+    }
+
+    /// Checks the contents after the separator marker for a trailing carriage return.
+    pub fn check_separator(&self) -> Result<(), FormatError> {
+        check_trailing_cr("separator", self.separator())
+    }
+
+    /// Checks the quality scores for a trailing carriage return.
+    pub fn check_quality_format(&self) -> Result<(), FormatError> {
+        check_trailing_cr("quality", self.quality())
+    }
+
+    /// Checks for uppercase and lowercase IUPAC nucleotides, including `T` and `U`.
+    /// Scans only the sequence, without allocating. Empty sequences are accepted.
+    /// See [`FastqField::check_sequence`] for the accepted letters.
+    ///
+    /// # Errors
+    /// Reports the first invalid byte and its zero-based position in the sequence.
+    #[inline]
+    pub fn check_sequence(&self) -> Result<(), FastqError> {
+        check_sequence(self.sequence())
     }
 
     /// Checks that quality bytes are in the Phred+33 range `!` through `~` (33–126).
@@ -352,9 +392,7 @@ impl<T: StringBytes> FastqRecord<T> {
         })
     }
 
-    /// Writes the fields as supplied, with FASTQ markers and LF line endings.
-    /// As with [`FastqField::write`], a carriage return at the end of a field
-    /// becomes part of the line ending when the output is read back.
+    /// Writes the record with LF line endings.
     ///
     /// # Errors
     /// Returns the writer's error if the record cannot be written in full.
@@ -364,7 +402,14 @@ impl<T: StringBytes> FastqRecord<T> {
         if let Some(record) = self.lf_terminated_bytes() {
             return writer.write_all(record);
         }
-        self.field().write(writer)
+        encode::write(
+            self.header(),
+            b"",
+            self.sequence(),
+            self.separator(),
+            self.quality(),
+            writer,
+        )
     }
 
     /// Appends the record to `buf` in the same FASTQ format as [`Self::write`].
@@ -378,15 +423,21 @@ impl<T: StringBytes> FastqRecord<T> {
     #[inline]
     pub fn encode_into_buf<B: BufMut + ?Sized>(&self, buf: &mut B) {
         if let Some(record) = self.lf_terminated_bytes() {
-            // On a short fixed slice, putting the whole record would panic before
-            // copying anything. Fall through so the field encoder can still write
-            // a prefix, e.g. b"@r\n" into three bytes before b"AC" no longer fits.
+            // A short fixed slice can still accept a prefix, e.g. b"@r\n" in
+            // three bytes. Let the encoder fill it one field at a time.
             if buf.remaining_mut() >= record.len() {
                 buf.put_slice(record);
                 return;
             }
         }
-        self.field().encode_into_buf(buf);
+        encode::encode_into_buf(
+            self.header(),
+            b"",
+            self.sequence(),
+            self.separator(),
+            self.quality(),
+            buf,
+        );
     }
 
     /// Appends the record to `buf` in the same FASTQ format as [`Self::write`].
@@ -396,7 +447,14 @@ impl<T: StringBytes> FastqRecord<T> {
         if let Some(record) = self.lf_terminated_bytes() {
             buf.extend_from_slice(record);
         } else {
-            self.field().encode_into_vec(buf);
+            encode::encode_into_vec(
+                self.header(),
+                b"",
+                self.sequence(),
+                self.separator(),
+                self.quality(),
+                buf,
+            );
         }
     }
 
@@ -510,8 +568,8 @@ impl FastqRecord<Vec<u8>> {
     /// # Ok::<(), biorill_fastx::error::FastqError>(())
     /// ```
     pub fn try_from_field<T: StringBytes>(field: FastqField<T>) -> Result<Self, FastqError> {
-        let field = field.as_slice_field();
         field.check_format()?;
+        let field = field.as_slice_field();
         let mut buf = Vec::new();
         field.encode_into_vec(&mut buf);
         Ok(Self::from_encoded(
@@ -999,6 +1057,25 @@ mod tests {
                     index: 1
                 }))
             ));
+        }
+    }
+
+    #[test]
+    fn check_format_reports_a_trailing_carriage_return_relative_to_each_field() {
+        for (input, field, index) in [
+            (b"@id\r\r\nAC\n+\n!!\n".as_slice(), "header", 2),
+            (b"@id\nA\r\r\n+\n!!\n", "sequence", 1),
+            (b"@id\nAC\n+sep\r\r\n!!\n", "separator", 3),
+            (b"@id\nAC\n+\n!\r", "quality", 1),
+        ] {
+            let record = read_record(input);
+            assert_eq!(
+                record.check_format(),
+                Err(FastqError::Format(FormatError::TrailingCarriageReturn {
+                    field,
+                    index,
+                }))
+            );
         }
     }
 

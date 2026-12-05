@@ -10,7 +10,7 @@ mod from_record;
 
 use super::{display_sequence, write_header, write_lines, FastaSequence};
 use crate::error::{FastaError, FieldFromUtf8Error, FieldUtf8Error, FormatError};
-use crate::utils::validation;
+use crate::utils::check;
 
 /// An editable FASTA sequence ID, description and sequence.
 /// Writing adds one space before a nonempty description. Use
@@ -103,23 +103,23 @@ impl<T: StringBytes> FastaParts<T> {
     /// Rejects a space or line feed in the sequence ID. An ID with no description
     /// also ends the header, so it cannot end in a carriage return.
     pub fn check_seqid(&self) -> Result<(), FormatError> {
-        validation::check_seqid(self.seqid(), self.desc())
+        check::check_seqid(self.seqid(), self.desc())
     }
 
     /// Rejects a line feed or trailing carriage return in the description.
     pub fn check_desc(&self) -> Result<(), FormatError> {
-        validation::check_single_line("description", self.desc())
+        check::check_single_line("description", self.desc())
     }
 
     /// Rejects a line starting with `>` or a sequence field ending in `\r`.
     /// LF and CRLF line endings are accepted.
     pub fn check_sequence_format(&self) -> Result<(), FormatError> {
-        validation::check_fasta_sequence_format(self.sequence.as_bytes())
+        check::check_fasta_sequence_format(self.sequence.as_bytes())
     }
 
     /// Checks all sequence lines for IUPAC nucleotide symbols, ignoring ASCII case.
     pub fn check_sequence(&self) -> Result<(), FastaError> {
-        validation::check_fasta_sequence(self.sequence.as_bytes())
+        check::check_fasta_sequence(self.sequence.as_bytes())
     }
 
     /// Borrows all three fields as byte slices without copying.

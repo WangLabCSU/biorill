@@ -5,7 +5,7 @@ use stringbytes::StringBytes;
 
 use super::vo::{FastqRecord, RecordLayout};
 use crate::error::{FastqParseError, FastqParseErrorKind};
-use crate::utils::validation::validate_lengths;
+use crate::utils::check::check_equal_seq_and_qual;
 
 /// Locate and validate FASTQ records in buffered input.
 // The parser owns no input or progress. The reader supplies ReadingState and
@@ -239,7 +239,7 @@ impl FastqParser {
         // byte lengths regardless of the line ending used by each field.
         let sequence_len = seq_range.end - seq_range.start;
         let quality_len = qual_range.end - qual_range.start;
-        if let Err(error) = validate_lengths(sequence_len, quality_len) {
+        if let Err(error) = check_equal_seq_and_qual(sequence_len, quality_len) {
             return Err(FastqParseError::new(
                 error.into(),
                 offset + 4,
@@ -411,7 +411,7 @@ impl FastqParser {
                         sequence,
                         separator,
                     } = &ranges;
-                    if let Err(error) = validate_lengths(sequence.len(), range.len()) {
+                    if let Err(error) = check_equal_seq_and_qual(sequence.len(), range.len()) {
                         return Err(FastqParseError::new(
                             error.into(),
                             offset,
@@ -538,7 +538,7 @@ impl FastqParser {
                         )
                     });
                 }
-                if let Err(error) = validate_lengths(sequence.len(), line.len()) {
+                if let Err(error) = check_equal_seq_and_qual(sequence.len(), line.len()) {
                     return Err(FastqParseError::new(
                         error.into(),
                         state.offset,

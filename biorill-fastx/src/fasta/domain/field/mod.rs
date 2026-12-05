@@ -10,7 +10,7 @@ mod from_record;
 
 use super::{display_sequence, write_header, write_lines, FastaParts, FastaSequence};
 use crate::error::{FastaError, FieldFromUtf8Error, FieldUtf8Error, FormatError};
-use crate::utils::{header, validation};
+use crate::utils::{check, header};
 
 /// An editable FASTA header and a sequence with optional line breaks.
 ///
@@ -93,7 +93,7 @@ impl<T: StringBytes> FastaField<T> {
 
     /// Rejects a line feed or trailing carriage return in the complete header.
     pub fn check_header(&self) -> Result<(), FormatError> {
-        validation::check_single_line("header", self.header.as_bytes())
+        check::check_single_line("header", self.header.as_bytes())
     }
 
     /// Checks the header and sequence for embedded record boundaries and trailing carriage returns.
@@ -116,13 +116,13 @@ impl<T: StringBytes> FastaField<T> {
     /// assert_eq!(error, FastaError::Sequence { index: 3, byte: b'>' });
     /// ```
     pub fn check_sequence_format(&self) -> Result<(), FormatError> {
-        validation::check_fasta_sequence_format(self.raw_sequence())
+        check::check_fasta_sequence_format(self.raw_sequence())
     }
 
     /// Checks for IUPAC nucleotide symbols, ignoring ASCII case.
     /// Reports the first invalid byte and its offset in the stored sequence, including line endings.
     pub fn check_sequence(&self) -> Result<(), FastaError> {
-        validation::check_fasta_sequence(self.raw_sequence())
+        check::check_fasta_sequence(self.raw_sequence())
     }
 
     /// Borrows both fields as byte slices without copying.

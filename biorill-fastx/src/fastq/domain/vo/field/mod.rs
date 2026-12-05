@@ -11,10 +11,10 @@ mod from_record;
 use super::encode;
 use super::parts::FastqParts;
 use crate::error::{FastqError, FieldFromUtf8Error, FieldUtf8Error, FormatError};
-use crate::utils::header;
-use crate::utils::validation::{
-    check_quality, check_sequence, check_single_line, validate_lengths,
+use crate::utils::check::{
+    check_equal_seq_and_qual, check_quality, check_sequence, check_single_line,
 };
+use crate::utils::header;
 
 /// A FASTQ record with individually editable fields.
 ///
@@ -223,7 +223,7 @@ impl<T: StringBytes> FastqField<T> {
 
     /// Compares the sequence and quality byte lengths and returns both if they differ.
     pub fn check_lengths(&self) -> Result<(), FormatError> {
-        validate_lengths(
+        check_equal_seq_and_qual(
             self.sequence.as_bytes().len(),
             self.quality.as_bytes().len(),
         )

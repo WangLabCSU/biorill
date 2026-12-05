@@ -13,10 +13,7 @@ pub(crate) fn check_single_line(field: &'static str, bytes: &[u8]) -> Result<(),
     if let Some(index) = memchr(b'\n', bytes) {
         return Err(FormatError::UnexpectedLineFeed { field, index });
     }
-    if let Some(index) = trailing_cr_index(bytes) {
-        return Err(FormatError::TrailingCarriageReturn { field, index });
-    }
-    Ok(())
+    check_trailing_cr(field, bytes)
 }
 
 #[inline(always)]
@@ -35,12 +32,7 @@ pub(crate) fn check_seqid(seqid: &[u8], description: &[u8]) -> Result<(), Format
         });
     }
     if description.is_empty() {
-        if let Some(index) = trailing_cr_index(seqid) {
-            return Err(FormatError::TrailingCarriageReturn {
-                field: "seqid",
-                index,
-            });
-        }
+        return check_trailing_cr("seqid", seqid);
     }
     Ok(())
 }
@@ -67,13 +59,7 @@ pub(crate) fn check_fasta_sequence_format(sequence: &[u8]) -> Result<(), FormatE
             index,
         });
     }
-    if let Some(index) = trailing_cr_index(sequence) {
-        return Err(FormatError::TrailingCarriageReturn {
-            field: "sequence",
-            index,
-        });
-    }
-    Ok(())
+    check_trailing_cr("sequence", sequence)
 }
 
 fn find_header_marker(sequence: &[u8]) -> Option<usize> {
@@ -93,11 +79,14 @@ fn find_header_marker(sequence: &[u8]) -> Option<usize> {
 }
 
 #[inline(always)]
-fn trailing_cr_index(bytes: &[u8]) -> Option<usize> {
+pub(crate) fn check_trailing_cr(field: &'static str, bytes: &[u8]) -> Result<(), FormatError> {
     if bytes.last() == Some(&b'\r') {
-        Some(bytes.len() - 1)
+        Err(FormatError::TrailingCarriageReturn {
+            field,
+            index: bytes.len() - 1,
+        })
     } else {
-        None
+        Ok(())
     }
 }
 
@@ -140,7 +129,10 @@ pub(crate) fn check_quality(quality: &[u8]) -> Result<(), FastqError> {
 }
 
 #[inline(always)]
-pub(crate) fn validate_lengths(sequence_len: usize, quality_len: usize) -> Result<(), FormatError> {
+pub(crate) fn check_equal_seq_and_qual(
+    sequence_len: usize,
+    quality_len: usize,
+) -> Result<(), FormatError> {
     if sequence_len != quality_len {
         return Err(FormatError::LengthMismatch {
             sequence_len,
