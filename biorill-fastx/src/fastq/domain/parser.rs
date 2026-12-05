@@ -279,7 +279,6 @@ impl FastqParser {
 
     // Ranges for completed lines have already been stored. Retain the record's
     // absolute starting offset until it is consumed.
-    #[inline(always)]
     fn save_chunk(
         &self,
         state: &mut ReadingState,

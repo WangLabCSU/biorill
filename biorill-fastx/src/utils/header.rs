@@ -10,7 +10,7 @@ pub(crate) fn components(header: &[u8]) -> (&[u8], &[u8]) {
     }
 }
 
-#[inline(always)]
+#[inline]
 pub(crate) fn into_components(mut header: Vec<u8>) -> (Vec<u8>, Vec<u8>) {
     let Some(space) = memchr(b' ', &header) else {
         return (header, Vec::new());
@@ -20,7 +20,7 @@ pub(crate) fn into_components(mut header: Vec<u8>) -> (Vec<u8>, Vec<u8>) {
     (header, description)
 }
 
-#[inline(always)]
+#[inline]
 pub(crate) fn join_vec(seqid: impl StringBytes, description: &[u8]) -> Vec<u8> {
     if description.is_empty() {
         return seqid.into_bytes();
