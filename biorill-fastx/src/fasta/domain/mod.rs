@@ -39,13 +39,6 @@ fn write_lines(writer: &mut impl Write, contents: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn line_contents(line: &[u8]) -> &[u8] {
-    match line.strip_suffix(b"\n") {
-        Some(line) => line.strip_suffix(b"\r").unwrap_or(line),
-        None => line,
-    }
-}
-
 fn write_line(writer: &mut impl Write, contents: &[u8]) -> io::Result<()> {
     writer.write_all(contents)?;
     writer.write_all(line_ending(contents).as_bytes())

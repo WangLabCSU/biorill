@@ -1,21 +1,50 @@
-use memchr::{memchr, memchr_iter};
+use std::sync::LazyLock;
 
-use super::line_contents;
-use crate::error::FastaParseError;
+use memchr::{memchr, memmem};
 
+use crate::error::{FastaParseError, FastaReadError};
+
+pub(crate) struct FastaParser;
+
+/// Input position and progress within the record retained across refills.
 #[derive(Default)]
-pub(crate) struct FastaParser {
-    // All positions are relative to the retained record. A refill can move its
-    // bytes in memory, but appends after `scanned`.
+pub(crate) struct ReadingState {
+    // First byte not yet scanned in the retained buffer.
     scanned: usize,
-    // Set together when a header is accepted, before scanning its sequence.
+    // Absolute input offset of the first byte in the retained buffer.
+    offset: u64,
+    record: RecordState,
+}
+
+impl ReadingState {
+    pub(crate) fn offset(&self) -> u64 {
+        self.offset
+    }
+
+    /// Consume a complete record or blank line and start scanning the next one.
+    pub(crate) fn consume(&mut self, len: usize) -> Result<(), FastaReadError> {
+        self.offset = self
+            .offset
+            .checked_add(len as u64)
+            .ok_or(FastaReadError::OffsetOverflow)?;
+        self.scanned = 0;
+        self.record = RecordState::default();
+        Ok(())
+    }
+}
+
+// Once the header is complete, its line ending occupies header_end..sequence_start.
+#[derive(Default)]
+struct RecordState {
     header_end: usize,
-    sequence_start: Option<usize>,
+    // Zero until the header's LF is found; even an empty title starts with '>'.
+    sequence_start: usize,
 }
 
 pub(crate) enum ParsingStep {
     NeedMore,
     Skip(usize),
+    Eof,
     Complete {
         len: usize,
         header_end: usize,
@@ -24,64 +53,196 @@ pub(crate) enum ParsingStep {
 }
 
 impl FastaParser {
+    // The buffer starts at the header; only bytes from scanned onward need searching.
     pub(crate) fn parse(
-        &mut self,
+        &self,
         buf: &[u8],
-        eof: bool,
-        offset: u64,
+        state: &mut ReadingState,
     ) -> Result<ParsingStep, FastaParseError> {
-        let sequence_start = if let Some(start) = self.sequence_start {
-            start
-        } else {
-            let end = match memchr(b'\n', &buf[self.scanned..]) {
-                Some(pos) => self.scanned + pos + 1,
-                None if !eof => {
-                    self.scanned = buf.len();
-                    return Ok(ParsingStep::NeedMore);
-                }
-                None => buf.len(),
-            };
+        debug_assert!(state.scanned <= buf.len(), "pending buffer was shortened");
+        // debug_assert_eq!(state.record.header_end, 0);
+        // debug_assert_eq!(state.record.sequence_start, 0);
+        if state.record.sequence_start != 0 {
+            return Ok(self.parse_sequence(buf, state));
+        }
 
-            let line = line_contents(&buf[..end]);
-            if !line.starts_with(b">") {
-                if line.iter().all(u8::is_ascii_whitespace) {
-                    self.scanned = 0;
-                    return Ok(ParsingStep::Skip(end));
+        // SAFETY: scanned starts at zero. After NeedMore, the reader retains
+        // the scanned prefix, including across a failed refill.
+        let tail = unsafe { buf.get_unchecked(state.scanned..) };
+        let Some(pos) = memchr(b'\n', tail) else {
+            state.scanned = buf.len();
+            return Ok(ParsingStep::NeedMore);
+        };
+        let lf = state.scanned + pos;
+
+        // SAFETY: lf is in buf, and a leading LF has no preceding byte.
+        let header_end = if lf > 0 && unsafe { *buf.get_unchecked(lf - 1) } == b'\r' {
+            lf - 1
+        } else {
+            lf
+        };
+        let sequence_start = lf + 1;
+
+        // SAFETY: finding LF guarantees that buf contains at least one byte.
+        if unsafe { *buf.get_unchecked(0) } != b'>' {
+            // SAFETY: header_end is at or before the LF found in buf.
+            let header = unsafe { buf.get_unchecked(..header_end) };
+            if header.iter().all(u8::is_ascii_whitespace) {
+                return Ok(ParsingStep::Skip(sequence_start));
+            }
+            return Err(FastaParseError::new(
+                state.offset,
+                String::from_utf8_lossy(header).into_owned(),
+            ));
+        }
+        // Header validation is complete. An error above leaves the entry state intact.
+        state.record = RecordState {
+            header_end,
+            sequence_start,
+        };
+        state.scanned = sequence_start;
+        Ok(self.parse_sequence(buf, state))
+    }
+
+    fn parse_sequence(&self, buf: &[u8], state: &mut ReadingState) -> ParsingStep {
+        static NEXT_HEADER: LazyLock<memmem::Finder<'static>> =
+            LazyLock::new(|| memmem::Finder::new(b"\n>"));
+
+        // Include the preceding byte: the header's LF can end an empty record,
+        // and a refill can split the LF from the next header's '>'.
+        let start = state.scanned - 1;
+        // SAFETY: scanned is at least one byte past the header's LF index
+        // and at most the length of the retained buffer.
+        let tail = unsafe { buf.get_unchecked(start..) };
+        if let Some(lf) = NEXT_HEADER.find(tail) {
+            return ParsingStep::Complete {
+                len: start + lf + 1,
+                header_end: state.record.header_end,
+                sequence_start: state.record.sequence_start,
+            };
+        }
+        state.scanned = buf.len();
+        ParsingStep::NeedMore
+    }
+
+    /// Finish the same nonempty buffer for which parse returned NeedMore.
+    pub(crate) fn parse_eof(
+        &self,
+        buf: &[u8],
+        state: &ReadingState,
+    ) -> Result<ParsingStep, FastaParseError> {
+        let (header_end, sequence_start) = if state.record.sequence_start == 0 {
+            // SAFETY: short-circuiting excludes an empty buffer before byte zero.
+            if buf.is_empty() || unsafe { *buf.get_unchecked(0) } != b'>' {
+                if buf.iter().all(u8::is_ascii_whitespace) {
+                    return Ok(ParsingStep::Eof);
                 }
                 return Err(FastaParseError::new(
-                    offset,
-                    String::from_utf8_lossy(line).into_owned(),
+                    state.offset,
+                    String::from_utf8_lossy(buf).into_owned(),
                 ));
             }
-            self.header_end = line.len();
-            self.sequence_start = Some(end);
-            self.scanned = end;
-            end
-        };
-
-        for pos in memchr_iter(b'>', &buf[self.scanned..]) {
-            let pos = self.scanned + pos;
-            // The header precedes every candidate. Its preceding byte is retained
-            // even when the marker is the first byte received after a refill.
-            if buf[pos - 1] == b'\n' {
-                return Ok(self.complete(pos, sequence_start));
-            }
-        }
-        if eof {
-            Ok(self.complete(buf.len(), sequence_start))
+            // An unterminated header at EOF has an empty sequence.
+            (buf.len(), buf.len())
         } else {
-            self.scanned = buf.len();
-            Ok(ParsingStep::NeedMore)
+            (state.record.header_end, state.record.sequence_start)
+        };
+        Ok(ParsingStep::Complete {
+            len: buf.len(),
+            header_end,
+            sequence_start,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FastaParser, ParsingStep, ReadingState};
+    use crate::error::FastaReadError;
+
+    #[test]
+    fn invalid_crlf_header_reports_the_same_text_and_offset_on_retry() {
+        let parser = FastaParser;
+        let input = b"bad header\r\n>next\n";
+        for split in 0..=b"bad header\r".len() {
+            let mut state = ReadingState::default();
+            state.consume(2).unwrap();
+            assert!(matches!(
+                parser.parse(&input[..split], &mut state).unwrap(),
+                ParsingStep::NeedMore
+            ));
+            for _ in 0..2 {
+                let Err(error) = parser.parse(input, &mut state) else {
+                    panic!("expected an invalid header at split {split}");
+                };
+                assert_eq!(error.text(), "bad header");
+                assert_eq!(error.offset(), 2);
+                assert_eq!((state.scanned, state.offset), (split, 2));
+                assert_eq!(state.record.header_end, 0);
+                assert_eq!(state.record.sequence_start, 0);
+            }
         }
     }
 
-    fn complete(&mut self, len: usize, sequence_start: usize) -> ParsingStep {
-        self.scanned = 0;
-        self.sequence_start = None;
-        ParsingStep::Complete {
-            len,
-            header_end: self.header_end,
-            sequence_start,
+    #[test]
+    fn offset_overflow_preserves_the_pending_record_for_retry() {
+        let mut state = ReadingState {
+            offset: u64::MAX - 3,
+            ..ReadingState::default()
+        };
+        state.consume(3).unwrap();
+        assert_eq!(state.offset(), u64::MAX);
+
+        let parser = FastaParser;
+        assert!(matches!(
+            parser.parse(b">a\n", &mut state).unwrap(),
+            ParsingStep::NeedMore
+        ));
+        for _ in 0..2 {
+            let ParsingStep::Complete {
+                len,
+                header_end: 2,
+                sequence_start: 3,
+            } = parser.parse_eof(b">a\n", &state).unwrap()
+            else {
+                panic!("expected a complete record at EOF");
+            };
+            assert!(matches!(
+                state.consume(len),
+                Err(FastaReadError::OffsetOverflow)
+            ));
+            assert_eq!((state.offset(), state.scanned), (u64::MAX, 3));
         }
+    }
+
+    #[test]
+    fn one_parser_resumes_a_header_and_a_sequence_independently() {
+        let parser = FastaParser;
+        let mut header = ReadingState::default();
+        let mut sequence = ReadingState::default();
+        assert!(matches!(
+            parser.parse(b">a\r", &mut header).unwrap(),
+            ParsingStep::NeedMore
+        ));
+        assert!(matches!(
+            parser.parse(b">b\nA>", &mut sequence).unwrap(),
+            ParsingStep::NeedMore
+        ));
+        assert!(matches!(
+            parser.parse_eof(b">a\r", &header).unwrap(),
+            ParsingStep::Complete {
+                len: 3,
+                header_end: 3,
+                sequence_start: 3
+            }
+        ));
+        assert!(matches!(
+            parser.parse(b">b\nA>\n>c", &mut sequence).unwrap(),
+            ParsingStep::Complete {
+                len: 6,
+                header_end: 2,
+                sequence_start: 3
+            }
+        ));
     }
 }

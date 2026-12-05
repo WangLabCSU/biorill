@@ -5,9 +5,7 @@ use std::ops::Deref;
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use stringbytes::{FromUtf8Error, StringBytes, Utf8Error};
 
-use super::{
-    line_contents, write_header, write_line, write_lines, FastaField, FastaParts, FastaSequence,
-};
+use super::{write_header, write_line, write_lines, FastaField, FastaParts, FastaSequence};
 use crate::error::{FastaError, FormatError};
 use crate::utils::{header, validation};
 
@@ -286,8 +284,13 @@ impl FastaRecord<Vec<u8>> {
     fn encode(maybe_seqid: &[u8], maybe_desc: &[u8], sequence: &[u8]) -> Self {
         let mut buf = Vec::new();
         write_header(&mut buf, maybe_seqid, maybe_desc).expect("writing to a Vec cannot fail");
-        let header_end = line_contents(&buf).len();
         let sequence_start = buf.len();
+        // SAFETY: write_header wrote at least the '>' marker and the final LF.
+        let header_end = if unsafe { *buf.get_unchecked(sequence_start - 2) } == b'\r' {
+            sequence_start - 2
+        } else {
+            sequence_start - 1
+        };
         write_lines(&mut buf, sequence).expect("writing to a Vec cannot fail");
         Self {
             buf,

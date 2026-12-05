@@ -188,6 +188,9 @@ impl<R: Read> FastqReader<R> {
                 return Ok(None);
             }
             match self.parser.parse(buf, state)? {
+                ParsingStep::Complete(record) => {
+                    return Ok(Some(finish(&mut self.reader, record)));
+                }
                 ParsingStep::NeedMore => {
                     if self.reader.read_more()? == 0 {
                         match self.parser.parse_eof(self.reader.buffer(), state)? {
@@ -200,9 +203,6 @@ impl<R: Read> FastqReader<R> {
                     }
                 }
                 ParsingStep::Skip { consumed } => self.reader.consume(consumed),
-                ParsingStep::Complete(record) => {
-                    return Ok(Some(finish(&mut self.reader, record)));
-                }
                 ParsingStep::Eof => return Ok(None),
             }
         }
