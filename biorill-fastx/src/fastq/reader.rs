@@ -6,7 +6,7 @@ use bytesreader::policy::DefaultPolicy;
 use bytesreader::BytesReader;
 use stringbytes::StringBytes;
 
-use super::domain::parser::{ParsedRecord, ParsingStep, ReadingState, RecordParser};
+use super::domain::parser::{FastqParser, ParsedRecord, ParsingStep, ReadingState};
 use crate::error::FastqReadError;
 use crate::fastq::{FastqField, FastqRecord};
 
@@ -41,7 +41,7 @@ use crate::fastq::{FastqField, FastqRecord};
 /// ```
 pub struct FastqReader<R: Read> {
     reader: BytesReader<R, DefaultPolicy>,
-    parser: RecordParser,
+    parser: FastqParser,
     state: ReadingState,
 }
 
@@ -57,7 +57,7 @@ impl<R: Read> FastqReader<R> {
     pub fn with_capacity(capacity: usize, source: R) -> Self {
         Self {
             reader: BytesReader::with_capacity(capacity, source),
-            parser: RecordParser::new(),
+            parser: FastqParser::new(),
             state: ReadingState::new(),
         }
     }

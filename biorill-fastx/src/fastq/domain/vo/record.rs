@@ -88,7 +88,7 @@ impl<T> FastqRecord<T> {
     /// Assembles a parsed record without rechecking its buffer or field ranges.
     ///
     /// # Safety
-    /// `buf` must contain exactly the complete record parsed by `RecordParser`
+    /// `buf` must contain exactly the complete record parsed by `FastqParser`
     /// to produce `ranges`. Every range must satisfy `start <= end <= buf.len()`
     /// in bytes and select its corresponding field, excluding markers and line
     /// endings. Ranges must occur in FASTQ field order without overlap.

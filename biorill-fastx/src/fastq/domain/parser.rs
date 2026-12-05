@@ -15,7 +15,7 @@ use crate::utils::validation::validate_lengths;
 // calls. On error, the saved state can be retried. The error reports how
 // many lines were complete when the failure was detected.
 #[derive(Default)]
-pub(crate) struct RecordParser;
+pub(crate) struct FastqParser;
 
 /// Progress saved by the reader between chunks and calls.
 pub(crate) struct ReadingState {
@@ -116,7 +116,7 @@ pub(crate) struct ParsedRecord {
     consumed: usize,
 }
 
-impl RecordParser {
+impl FastqParser {
     /// Create a parser that can be used with independent input states.
     pub(crate) fn new() -> Self {
         Self
@@ -668,14 +668,14 @@ fn display_quality(header: &[u8], sequence: &[u8], separator: &[u8], quality: &[
 #[cfg(test)]
 mod tests {
     use super::{
-        FastqParseErrorKind, ParsedRecord, ParsingStep, ReadingState, RecordParser, RecordState,
+        FastqParseErrorKind, FastqParser, ParsedRecord, ParsingStep, ReadingState, RecordState,
     };
     use crate::error::FormatError;
     use crate::fastq::RecordLayout;
 
     #[test]
     fn invalid_lines_are_counted_only_when_lf_terminated() {
-        let parser = RecordParser::new();
+        let parser = FastqParser::new();
         let mismatch = FastqParseErrorKind::Format(FormatError::LengthMismatch {
             sequence_len: 2,
             quality_len: 1,
@@ -708,7 +708,7 @@ mod tests {
 
     #[test]
     fn partial_line_keeps_its_start_and_advances_the_scan_cursor() {
-        let parser = RecordParser::new();
+        let parser = FastqParser::new();
         let input = b"@r\r\nACGT\r\n+\r\n1234\n";
         let mut state = ReadingState::new();
         assert!(matches!(
@@ -739,7 +739,7 @@ mod tests {
     fn eof_reports_truncation_without_advancing_record_state() {
         use FastqParseErrorKind::{MissingQuality, MissingSeparator, MissingSequence};
 
-        let parser = RecordParser::new();
+        let parser = FastqParser::new();
         for (input, kind, completed, pending, expected) in [
             (b"@r".as_slice(), MissingSequence, 0, 0, "@r"),
             (b"@r\n", MissingSequence, 1, 3, "@r"),
@@ -778,7 +778,7 @@ mod tests {
         let first = b"@r note\nA\xff\n+r\n12\n";
         let second = b"@next\nT\n+\n3\n";
         let input = [first.as_slice(), second].concat();
-        let parser = RecordParser::new();
+        let parser = FastqParser::new();
         let mut state = ReadingState::new();
         let Ok(ParsingStep::Complete(record)) = parser.parse(&input, &mut state) else {
             panic!("expected the first complete record");
@@ -811,7 +811,7 @@ mod tests {
 
     #[test]
     fn record_ranges_are_independent_of_every_buffer_split() {
-        let parser = RecordParser::new();
+        let parser = FastqParser::new();
         for (input, expected) in [
             (
                 b"@r\rx\nA\n++\xff+\n@\n".as_slice(),
@@ -867,7 +867,7 @@ mod tests {
 
     #[test]
     fn eof_completes_quality_without_stripping_bare_cr() {
-        let parser = RecordParser::new();
+        let parser = FastqParser::new();
         let input = b"@r\nAC\n+\n1\r";
         let mut state = ReadingState::new();
         assert!(matches!(
@@ -884,7 +884,7 @@ mod tests {
 
     #[test]
     fn empty_eof_does_not_add_a_line() {
-        let parser = RecordParser::new();
+        let parser = FastqParser::new();
         let mut state = ReadingState::new();
         assert!(matches!(
             parser.parse_eof(b"", &mut state),
@@ -895,7 +895,7 @@ mod tests {
 
     #[test]
     fn one_parser_can_advance_independent_input_states() {
-        let parser = RecordParser::new();
+        let parser = FastqParser::new();
         let first = b"@a\nAC\n+\n12\n";
         let second = b"@b\nT\n+b\n3\n";
         let mut first_state = ReadingState::new();
@@ -926,7 +926,7 @@ mod tests {
 
     #[test]
     fn whitespace_is_skipped_only_between_records() {
-        let parser = RecordParser::new();
+        let parser = FastqParser::new();
         let input = b" \t\r\n@r\n \t\n+\n \t\n \r";
         let mut state = ReadingState::new();
         let Ok(ParsingStep::Skip { consumed }) = parser.parse_chunk(input, &mut state) else {
@@ -959,7 +959,7 @@ mod tests {
 
     #[test]
     fn errors_restore_ranges_for_retry_across_buffer_splits() {
-        let parser = RecordParser::new();
+        let parser = FastqParser::new();
         for (input, expected_line, expected_kind, record) in [
             (
                 b"#r\n".as_slice(),
@@ -1023,7 +1023,7 @@ mod tests {
 
     #[test]
     fn failed_next_record_preserves_ranges_left_by_a_completed_record() {
-        let parser = RecordParser::new();
+        let parser = FastqParser::new();
         let first = b"@old\nAC\n+\n12\n";
         let input = [first.as_slice(), b"@next\nT\n-\n"].concat();
         let mut state = ReadingState::new();
