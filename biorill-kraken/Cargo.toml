@@ -1,8 +1,9 @@
 [package]
 name = "biorill-kraken"
-publish = false
-version = "0.0.1"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
 rust-version = "1.87"
 
 [dependencies]

@@ -1,10 +1,10 @@
 [package]
 name = "biorill"
-publish = false
-version = "0.0.1"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
 description = "Bioinformatics file formats and I/O"
-license = "MIT"
 readme = "../README.md"
 
 [features]

@@ -1,8 +1,9 @@
 [package]
 name = "biorill-fastx"
-publish = false
-version = "0.0.1"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
 
 [features]
 bytes = ["dep:bytes", "stringbytes/bytes"]
