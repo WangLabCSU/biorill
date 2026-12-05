@@ -47,18 +47,18 @@ checksum = "197041e1ca07e228c4281122c6ff130532151031891edd140cb6c8becd5368a7"
 
 [[package]]
 name = "bytesreader"
-version = "0.0.4"
+version = "0.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "21d7b879e3c9ea0ec463e5e657e437808825f2ba2c821941f3d43726536e6641"
+checksum = "b6c01ec40e72124e84d0dac49defa4eb3abe35a1c8a0249c5dede944258f6355"
 dependencies = [
  "bytes",
 ]
 
 [[package]]
 name = "leftover"
-version = "0.0.2"
+version = "0.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4554d317fa85dab55f81d9b505e694669adaae42f6755b8fad4e39ffd2eceff"
+checksum = "71323040674b6ba547047ba7fb186c213d9d5f459f5d60da0e24ba5a352acdae"
 dependencies = [
  "memchr",
 ]
@@ -128,9 +128,9 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
 name = "stringbytes"
-version = "0.0.6"
+version = "0.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "693539f873395700b4615c720171477ed7dbd2feae3e362ec7dc1831bd8c0427"
+checksum = "4766032aeb812beb842e08d277fb50d9a620b415d017c0566c464c6b99c7b2b5"
 dependencies = [
  "bytes",
  "simdutf8",
