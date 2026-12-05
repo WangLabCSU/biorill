@@ -60,8 +60,7 @@ impl FastaParser {
         state: &mut ReadingState,
     ) -> Result<ParsingStep, FastaParseError> {
         debug_assert!(state.scanned <= buf.len(), "pending buffer was shortened");
-        // debug_assert_eq!(state.record.header_end, 0);
-        // debug_assert_eq!(state.record.sequence_start, 0);
+
         if state.record.sequence_start != 0 {
             // Only a '>' in the new bytes can start another record. Leave its
             // preceding byte for parse_sequence to check, even when the refill
@@ -76,6 +75,8 @@ impl FastaParser {
             return Ok(self.parse_sequence(buf, state));
         }
 
+        debug_assert_eq!(state.record.header_end, 0);
+        debug_assert_eq!(state.record.sequence_start, 0);
         // SAFETY: scanned starts at zero. After NeedMore, the reader retains
         // the scanned prefix, including across a failed refill.
         let tail = unsafe { buf.get_unchecked(state.scanned..) };
