@@ -17,6 +17,18 @@ pub(crate) fn check_single_line(field: &'static str, bytes: &[u8]) -> Result<(),
 }
 
 #[inline(always)]
+pub(crate) fn check_trailing_cr(field: &'static str, bytes: &[u8]) -> Result<(), FormatError> {
+    if bytes.last() == Some(&b'\r') {
+        Err(FormatError::TrailingCarriageReturn {
+            field,
+            index: bytes.len() - 1,
+        })
+    } else {
+        Ok(())
+    }
+}
+
+#[inline(always)]
 pub(crate) fn check_seqid(seqid: &[u8], description: &[u8]) -> Result<(), FormatError> {
     if let Some(index) = memchr2(b' ', b'\n', seqid) {
         // SAFETY: memchr2 found a space or a line feed at this index.
@@ -38,7 +50,7 @@ pub(crate) fn check_seqid(seqid: &[u8], description: &[u8]) -> Result<(), Format
 }
 
 #[inline(always)]
-pub(crate) fn check_sequence(sequence: &[u8]) -> Result<(), FastqError> {
+pub(crate) fn check_fastq_sequence(sequence: &[u8]) -> Result<(), FastqError> {
     static IUPAC_SHUFTI: LazyLock<Shufti> = LazyLock::new(|| {
         Shufti::with_case(true, IUPAC_NUCLEOBASES)
             .expect("IUPAC alphabet fits in Shufti's ASCII groups")
@@ -76,18 +88,6 @@ fn find_header_marker(sequence: &[u8]) -> Option<usize> {
     // SAFETY: memchr found first in sequence, so start is at most its length.
     let tail = unsafe { sequence.get_unchecked(start..) };
     LINE_MARKER.find(tail).map(|pair| start + pair + 1)
-}
-
-#[inline(always)]
-pub(crate) fn check_trailing_cr(field: &'static str, bytes: &[u8]) -> Result<(), FormatError> {
-    if bytes.last() == Some(&b'\r') {
-        Err(FormatError::TrailingCarriageReturn {
-            field,
-            index: bytes.len() - 1,
-        })
-    } else {
-        Ok(())
-    }
 }
 
 pub(crate) fn check_fasta_sequence(sequence: &[u8]) -> Result<(), FastaError> {
@@ -144,7 +144,7 @@ pub(crate) fn check_equal_seq_and_qual(
 
 #[cfg(test)]
 mod tests {
-    use super::{check_fasta_sequence, check_fasta_sequence_format, check_sequence};
+    use super::{check_fasta_sequence, check_fasta_sequence_format, check_fastq_sequence};
 
     use crate::error::{FastaError, FastqError, FormatError};
 
@@ -153,7 +153,7 @@ mod tests {
         const IUPAC: &[u8] = b"ACGTURYSWKMBDHVNacgturyswkmbdhvn";
         for length in [0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 150] {
             let mut sequence: Vec<u8> = IUPAC.iter().copied().cycle().take(length).collect();
-            assert!(check_sequence(&sequence).is_ok());
+            assert!(check_fastq_sequence(&sequence).is_ok());
             for index in 0..length {
                 let original = sequence[index];
                 for byte in 0..=u8::MAX {
@@ -163,7 +163,7 @@ mod tests {
                     } else {
                         Err(FastqError::Sequence { index, byte })
                     };
-                    assert_eq!(check_sequence(&sequence), expected, "{index}: {byte}");
+                    assert_eq!(check_fastq_sequence(&sequence), expected, "{index}: {byte}");
                 }
                 sequence[index] = original;
             }
@@ -175,11 +175,11 @@ mod tests {
         let alphabet = b"ACGTURYSWKMBDHVNacgturyswkmbdhvn";
         for length in [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 500] {
             let mut sequence: Vec<u8> = alphabet.iter().copied().cycle().take(length).collect();
-            assert!(check_sequence(&sequence).is_ok());
+            assert!(check_fastq_sequence(&sequence).is_ok());
             for position in 0..length {
                 sequence[length - 1] = b'x';
                 sequence[position] = b'?';
-                let error = check_sequence(&sequence).unwrap_err();
+                let error = check_fastq_sequence(&sequence).unwrap_err();
                 assert_eq!(
                     error,
                     FastqError::Sequence {

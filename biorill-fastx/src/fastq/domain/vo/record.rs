@@ -8,8 +8,8 @@ use stringbytes::{FromUtf8Error, StringBytes, Utf8Error};
 use super::encode;
 use super::field::FastqField;
 use super::parts::FastqParts;
-use crate::error::{FastqError, FormatError};
-use crate::utils::check::{check_quality, check_sequence, check_trailing_cr};
+use crate::error::FastqError;
+use crate::utils::check::{check_fastq_sequence, check_quality, check_trailing_cr};
 use crate::utils::header;
 
 /// A complete FASTQ record in a single buffer, with one quality byte per sequence byte.
@@ -214,27 +214,27 @@ impl<T: StringBytes> FastqRecord<T> {
         self.check_header()?;
         self.check_sequence_format()?;
         self.check_separator()?;
-        self.check_quality_format().map_err(FastqError::from)
+        self.check_quality_format()
     }
 
     /// Checks the header for a trailing carriage return.
-    pub fn check_header(&self) -> Result<(), FormatError> {
-        check_trailing_cr("header", self.header())
+    pub fn check_header(&self) -> Result<(), FastqError> {
+        check_trailing_cr("header", self.header()).map_err(FastqError::from)
     }
 
     /// Checks the sequence for a trailing carriage return.
-    pub fn check_sequence_format(&self) -> Result<(), FormatError> {
-        check_trailing_cr("sequence", self.sequence())
+    pub fn check_sequence_format(&self) -> Result<(), FastqError> {
+        check_trailing_cr("sequence", self.sequence()).map_err(FastqError::from)
     }
 
     /// Checks the contents after the separator marker for a trailing carriage return.
-    pub fn check_separator(&self) -> Result<(), FormatError> {
-        check_trailing_cr("separator", self.separator())
+    pub fn check_separator(&self) -> Result<(), FastqError> {
+        check_trailing_cr("separator", self.separator()).map_err(FastqError::from)
     }
 
     /// Checks the quality scores for a trailing carriage return.
-    pub fn check_quality_format(&self) -> Result<(), FormatError> {
-        check_trailing_cr("quality", self.quality())
+    pub fn check_quality_format(&self) -> Result<(), FastqError> {
+        check_trailing_cr("quality", self.quality()).map_err(FastqError::from)
     }
 
     /// Checks for uppercase and lowercase IUPAC nucleotides, including `T` and `U`.
@@ -245,7 +245,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// Reports the first invalid byte and its zero-based position in the sequence.
     #[inline]
     pub fn check_sequence(&self) -> Result<(), FastqError> {
-        check_sequence(self.sequence())
+        check_fastq_sequence(self.sequence())
     }
 
     /// Checks that quality bytes are in the Phred+33 range `!` through `~` (33–126).

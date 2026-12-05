@@ -9,7 +9,7 @@ use stringbytes::StringBytes;
 mod from_record;
 
 use super::encode;
-use crate::error::{FastqError, FieldFromUtf8Error, FieldUtf8Error, FormatError};
+use crate::error::{FastqError, FieldFromUtf8Error, FieldUtf8Error};
 use crate::utils::check;
 
 /// FASTQ fields with a separate sequence ID and description.
@@ -155,46 +155,48 @@ impl<T: StringBytes> FastqParts<T> {
         self.check_sequence_format()?;
         self.check_separator()?;
         self.check_quality_format()?;
-        self.check_lengths().map_err(FastqError::from)
+        self.check_equal_seq_and_qual()
     }
 
     /// Rejects a space or line feed in the sequence ID. When the description is
     /// empty, also rejects a trailing carriage return because the ID ends the header.
-    pub fn check_seqid(&self) -> Result<(), FormatError> {
-        check::check_seqid(self.seqid(), self.desc())
+    pub fn check_seqid(&self) -> Result<(), FastqError> {
+        check::check_seqid(self.seqid(), self.desc()).map_err(FastqError::from)
     }
 
     /// Rejects a line feed or trailing carriage return in the description.
-    pub fn check_desc(&self) -> Result<(), FormatError> {
-        check::check_single_line("description", self.desc())
+    pub fn check_desc(&self) -> Result<(), FastqError> {
+        check::check_single_line("description", self.desc()).map_err(FastqError::from)
     }
 
     /// Rejects a line feed or trailing carriage return in the sequence.
-    pub fn check_sequence_format(&self) -> Result<(), FormatError> {
-        check::check_single_line("sequence", self.sequence.as_bytes())
+    pub fn check_sequence_format(&self) -> Result<(), FastqError> {
+        check::check_single_line("sequence", self.sequence.as_bytes()).map_err(FastqError::from)
     }
 
     /// Rejects a line feed or trailing carriage return after the separator marker.
-    pub fn check_separator(&self) -> Result<(), FormatError> {
-        check::check_single_line("separator", self.separator.as_bytes())
+    pub fn check_separator(&self) -> Result<(), FastqError> {
+        check::check_single_line("separator", self.separator.as_bytes()).map_err(FastqError::from)
     }
 
     /// Rejects a line feed or trailing carriage return in the quality scores.
-    pub fn check_quality_format(&self) -> Result<(), FormatError> {
-        check::check_single_line("quality", self.quality.as_bytes())
+    pub fn check_quality_format(&self) -> Result<(), FastqError> {
+        check::check_single_line("quality", self.quality.as_bytes()).map_err(FastqError::from)
     }
 
-    /// Returns both byte lengths if the sequence and quality differ in length.
-    pub fn check_lengths(&self) -> Result<(), FormatError> {
+    /// Checks that the sequence and quality have the same byte length.
+    /// A mismatch reports both lengths.
+    pub fn check_equal_seq_and_qual(&self) -> Result<(), FastqError> {
         check::check_equal_seq_and_qual(
             self.sequence.as_bytes().len(),
             self.quality.as_bytes().len(),
         )
+        .map_err(FastqError::from)
     }
 
     /// Checks the sequence for IUPAC nucleotide symbols.
     pub fn check_sequence(&self) -> Result<(), FastqError> {
-        check::check_sequence(self.sequence.as_bytes())
+        check::check_fastq_sequence(self.sequence.as_bytes())
     }
 
     /// Checks the quality scores for printable Phred+33 bytes.

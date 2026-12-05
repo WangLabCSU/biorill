@@ -6,13 +6,13 @@ use super::field_name;
 /// Byte offsets are relative to the field containing the error.
 ///
 /// ```
-/// use biorill_fastx::error::FormatError;
+/// use biorill_fastx::error::{FastqError, FormatError};
 /// use biorill_fastx::fastq::FastqParts;
 ///
 /// let parts = FastqParts::new("read 1", "note", "AC", "", "!!");
 /// assert_eq!(
 ///     parts.check_seqid(),
-///     Err(FormatError::UnexpectedSpace { field: "seqid", index: 4 })
+///     Err(FastqError::Format(FormatError::UnexpectedSpace { field: "seqid", index: 4 }))
 /// );
 /// ```
 #[derive(Debug, PartialEq, Eq, Error)]

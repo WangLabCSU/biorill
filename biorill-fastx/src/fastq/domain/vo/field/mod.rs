@@ -10,9 +10,9 @@ mod from_record;
 
 use super::encode;
 use super::parts::FastqParts;
-use crate::error::{FastqError, FieldFromUtf8Error, FieldUtf8Error, FormatError};
+use crate::error::{FastqError, FieldFromUtf8Error, FieldUtf8Error};
 use crate::utils::check::{
-    check_equal_seq_and_qual, check_quality, check_sequence, check_single_line,
+    check_equal_seq_and_qual, check_fastq_sequence, check_quality, check_single_line,
 };
 use crate::utils::header;
 
@@ -198,35 +198,37 @@ impl<T: StringBytes> FastqField<T> {
         self.check_sequence_format()?;
         self.check_separator()?;
         self.check_quality_format()?;
-        self.check_lengths().map_err(FastqError::from)
+        self.check_equal_seq_and_qual()
     }
 
     /// Rejects a line feed or trailing carriage return in the complete header.
-    pub fn check_header(&self) -> Result<(), FormatError> {
-        check_single_line("header", self.header.as_bytes())
+    pub fn check_header(&self) -> Result<(), FastqError> {
+        check_single_line("header", self.header.as_bytes()).map_err(FastqError::from)
     }
 
     /// Rejects a line feed or trailing carriage return in the sequence.
-    pub fn check_sequence_format(&self) -> Result<(), FormatError> {
-        check_single_line("sequence", self.sequence.as_bytes())
+    pub fn check_sequence_format(&self) -> Result<(), FastqError> {
+        check_single_line("sequence", self.sequence.as_bytes()).map_err(FastqError::from)
     }
 
     /// Rejects a line feed or trailing carriage return after the separator marker.
-    pub fn check_separator(&self) -> Result<(), FormatError> {
-        check_single_line("separator", self.separator.as_bytes())
+    pub fn check_separator(&self) -> Result<(), FastqError> {
+        check_single_line("separator", self.separator.as_bytes()).map_err(FastqError::from)
     }
 
     /// Rejects a line feed or trailing carriage return in the quality scores.
-    pub fn check_quality_format(&self) -> Result<(), FormatError> {
-        check_single_line("quality", self.quality.as_bytes())
+    pub fn check_quality_format(&self) -> Result<(), FastqError> {
+        check_single_line("quality", self.quality.as_bytes()).map_err(FastqError::from)
     }
 
-    /// Compares the sequence and quality byte lengths and returns both if they differ.
-    pub fn check_lengths(&self) -> Result<(), FormatError> {
+    /// Checks that the sequence and quality have the same byte length.
+    /// A mismatch reports both lengths.
+    pub fn check_equal_seq_and_qual(&self) -> Result<(), FastqError> {
         check_equal_seq_and_qual(
             self.sequence.as_bytes().len(),
             self.quality.as_bytes().len(),
         )
+        .map_err(FastqError::from)
     }
 
     /// Checks the sequence against the IUPAC nucleotide alphabet `ACGTURYSWKMBDHVN`.
@@ -245,7 +247,7 @@ impl<T: StringBytes> FastqField<T> {
     /// ```
     #[inline]
     pub fn check_sequence(&self) -> Result<(), FastqError> {
-        check_sequence(self.sequence.as_bytes())
+        check_fastq_sequence(self.sequence.as_bytes())
     }
 
     /// Checks that quality bytes are in the Phred+33 range `!` through `~` (33–126).
@@ -809,10 +811,10 @@ mod tests {
         let field = FastqField::new("r", "AC", "", "I\r");
         assert!(matches!(
             field.check_quality_format(),
-            Err(FormatError::TrailingCarriageReturn {
+            Err(FastqError::Format(FormatError::TrailingCarriageReturn {
                 field: "quality",
                 index: 1
-            })
+            }))
         ));
         let error = field.check_quality().unwrap_err();
         assert_eq!(
@@ -1242,13 +1244,13 @@ mod tests {
     fn lengths_can_be_checked_after_editing_the_fields_independently() {
         let mut field = valid_field();
         field.set_sequence(b"A");
-        let mismatch = field.check_lengths().unwrap_err();
+        let mismatch = field.check_equal_seq_and_qual().unwrap_err();
         assert_eq!(
             mismatch,
-            FormatError::LengthMismatch {
+            FastqError::Format(FormatError::LengthMismatch {
                 sequence_len: 1,
                 quality_len: 2
-            }
+            })
         );
         field.set_quality(b"!");
         assert!(field.check_format().is_ok());
@@ -1262,24 +1264,24 @@ mod tests {
         field.set_separator(b"r\nnote");
         assert!(matches!(
             field.check_sequence_format(),
-            Err(FormatError::UnexpectedLineFeed {
+            Err(FastqError::Format(FormatError::UnexpectedLineFeed {
                 field: "sequence",
                 index: 1
-            })
+            }))
         ));
         assert!(matches!(
             field.check_separator(),
-            Err(FormatError::UnexpectedLineFeed {
+            Err(FastqError::Format(FormatError::UnexpectedLineFeed {
                 field: "separator",
                 index: 1
-            })
+            }))
         ));
         assert!(matches!(
             field.check_quality_format(),
-            Err(FormatError::UnexpectedLineFeed {
+            Err(FastqError::Format(FormatError::UnexpectedLineFeed {
                 field: "quality",
                 index: 1
-            })
+            }))
         ));
         let mut output = Vec::new();
         field.write(&mut output).unwrap();
