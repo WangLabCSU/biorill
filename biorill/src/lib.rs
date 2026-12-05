@@ -16,7 +16,7 @@
 ///
 /// let mut reader = FastqReader::new(b"@read1\nAC\n+\n12\n".as_slice());
 /// let record = reader.slice_record()?.unwrap();
-/// assert_eq!(record.sequence(), b"AC");
+/// assert_eq!(record.seq(), b"AC");
 /// # Ok::<(), biorill::fastx::error::FastqReadError>(())
 /// ```
 pub use biorill_fastx as fastx;

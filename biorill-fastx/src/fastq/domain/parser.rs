@@ -42,8 +42,8 @@ impl ReadingState {
             state: RecordState::Empty,
             ranges: RecordRanges {
                 header: 0..0,
-                sequence: 0..0,
-                separator: 0..0,
+                seq: 0..0,
+                sep: 0..0,
             },
             line_start: 0,
             scanned: 0,
@@ -82,8 +82,8 @@ enum RecordState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RecordRanges {
     header: Range<usize>,
-    sequence: Range<usize>,
-    separator: Range<usize>,
+    seq: Range<usize>,
+    sep: Range<usize>,
 }
 
 /// The reader's next action after one parser call.
@@ -206,21 +206,21 @@ impl FastqParser {
         } else {
             let Some(range) = self.scan_chunk_line(chunk, &mut scanned) else {
                 state.ranges.header = header_range;
-                state.ranges.sequence = seq_range;
+                state.ranges.seq = seq_range;
                 self.save_chunk(state, RecordState::Sequence, scanned, chunk.len(), offset);
                 return Ok(ParsingStep::NeedMore);
             };
             // The two bare-separator cases above already checked '+'. Only
             // this general case needs marker validation before reading quality.
             // SAFETY: scan_chunk_line found this range in the unchanged chunk.
-            let separator = unsafe { chunk.get_unchecked(range.clone()) };
+            let sep = unsafe { chunk.get_unchecked(range.clone()) };
             // SAFETY: short-circuiting excludes an empty separator before byte zero.
-            if separator.is_empty() || unsafe { *separator.get_unchecked(0) } != b'+' {
+            if sep.is_empty() || unsafe { *sep.get_unchecked(0) } != b'+' {
                 return Err(FastqParseError::new(
                     FastqParseErrorKind::InvalidSeparator,
                     offset + 3,
                     // SAFETY: seq_range was located in this same chunk.
-                    unsafe { display_separator(header, chunk.get_unchecked(seq_range), separator) },
+                    unsafe { display_separator(header, chunk.get_unchecked(seq_range), sep) },
                 ));
             }
             range
@@ -229,8 +229,8 @@ impl FastqParser {
         let Some(qual_range) = self.scan_chunk_line(chunk, &mut scanned) else {
             state.ranges = RecordRanges {
                 header: header_range,
-                sequence: seq_range,
-                separator: sep_range,
+                seq: seq_range,
+                sep: sep_range,
             };
             self.save_chunk(state, RecordState::Separator, scanned, chunk.len(), offset);
             return Ok(ParsingStep::NeedMore);
@@ -256,16 +256,16 @@ impl FastqParser {
             ));
         }
 
-        let separator = sep_range.start + 1..sep_range.end;
+        let sep = sep_range.start + 1..sep_range.end;
         // All four lines are accepted together. No partial ranges were saved,
         // so Empty and line_start = 0 already describe the next record's entry state.
         state.offset = offset + 4;
         Ok(ParsingStep::Complete(ParsedRecord {
             layout: RecordLayout {
                 header: 1..header_end,
-                sequence: seq_range,
-                separator,
-                quality: qual_range,
+                seq: seq_range,
+                sep,
+                qual: qual_range,
             },
             consumed: scanned,
         }))
@@ -383,7 +383,7 @@ impl FastqParser {
                     RecordState::Header
                 }
                 RecordState::Header => {
-                    ranges.sequence = range;
+                    ranges.seq = range;
                     RecordState::Sequence
                 }
                 RecordState::Sequence => {
@@ -396,22 +396,18 @@ impl FastqParser {
                             unsafe {
                                 display_separator(
                                     input.get_unchecked(ranges.header.clone()),
-                                    input.get_unchecked(ranges.sequence.clone()),
+                                    input.get_unchecked(ranges.seq.clone()),
                                     line,
                                 )
                             },
                         ));
                     }
-                    ranges.separator = range;
+                    ranges.sep = range;
                     RecordState::Separator
                 }
                 RecordState::Separator => {
-                    let RecordRanges {
-                        header,
-                        sequence,
-                        separator,
-                    } = &ranges;
-                    if let Err(error) = check_equal_seq_and_qual(sequence.len(), range.len()) {
+                    let RecordRanges { header, seq, sep } = &ranges;
+                    if let Err(error) = check_equal_seq_and_qual(seq.len(), range.len()) {
                         return Err(FastqParseError::new(
                             error.into(),
                             offset,
@@ -420,8 +416,8 @@ impl FastqParser {
                             unsafe {
                                 display_quality(
                                     input.get_unchecked(header.clone()),
-                                    input.get_unchecked(sequence.clone()),
-                                    input.get_unchecked(separator.clone()),
+                                    input.get_unchecked(seq.clone()),
+                                    input.get_unchecked(sep.clone()),
                                     line,
                                 )
                             },
@@ -430,9 +426,9 @@ impl FastqParser {
                     let record = ParsedRecord {
                         layout: RecordLayout {
                             header: header.start + 1..header.end,
-                            sequence: sequence.clone(),
-                            separator: separator.start + 1..separator.end,
-                            quality: range,
+                            seq: seq.clone(),
+                            sep: sep.start + 1..sep.end,
+                            qual: range,
                         },
                         consumed,
                     };
@@ -511,19 +507,15 @@ impl FastqParser {
                 // their saved ranges remain within the same input bytes.
                 let header = unsafe { input.get_unchecked(state.ranges.header.clone()) };
                 // SAFETY: NeedMore also retained the complete sequence at its saved range.
-                let sequence = unsafe { input.get_unchecked(state.ranges.sequence.clone()) };
+                let seq = unsafe { input.get_unchecked(state.ranges.seq.clone()) };
                 if line.is_empty() {
-                    Err(missing_separator(header, sequence, state.offset))
+                    Err(missing_separator(header, seq, state.offset))
                 } else {
-                    Err(missing_quality(header, sequence, line, state.offset))
+                    Err(missing_quality(header, seq, line, state.offset))
                 }
             }
             RecordState::Separator => {
-                let RecordRanges {
-                    header,
-                    sequence,
-                    separator,
-                } = &state.ranges;
+                let RecordRanges { header, seq, sep } = &state.ranges;
                 // EOF cannot supply an empty quality line. A nonempty quality
                 // tail is field data, including any trailing bare CR.
                 if line.is_empty() {
@@ -532,13 +524,13 @@ impl FastqParser {
                     return Err(unsafe {
                         missing_quality(
                             input.get_unchecked(header.clone()),
-                            input.get_unchecked(sequence.clone()),
-                            input.get_unchecked(separator.clone()),
+                            input.get_unchecked(seq.clone()),
+                            input.get_unchecked(sep.clone()),
                             state.offset,
                         )
                     });
                 }
-                if let Err(error) = check_equal_seq_and_qual(sequence.len(), line.len()) {
+                if let Err(error) = check_equal_seq_and_qual(seq.len(), line.len()) {
                     return Err(FastqParseError::new(
                         error.into(),
                         state.offset,
@@ -548,8 +540,8 @@ impl FastqParser {
                         unsafe {
                             display_quality(
                                 input.get_unchecked(header.clone()),
-                                input.get_unchecked(sequence.clone()),
-                                input.get_unchecked(separator.clone()),
+                                input.get_unchecked(seq.clone()),
+                                input.get_unchecked(sep.clone()),
                                 line,
                             )
                         },
@@ -560,9 +552,9 @@ impl FastqParser {
                 let record = ParsedRecord {
                     layout: RecordLayout {
                         header: header.start + 1..header.end,
-                        sequence: sequence.clone(),
-                        separator: separator.start + 1..separator.end,
-                        quality: range,
+                        seq: seq.clone(),
+                        sep: sep.start + 1..sep.end,
+                        qual: range,
                     },
                     consumed: input.len(),
                 };
@@ -606,25 +598,20 @@ fn missing_sequence(header: &[u8], line: usize) -> FastqParseError {
 }
 
 #[cold]
-fn missing_separator(header: &[u8], sequence: &[u8], line: usize) -> FastqParseError {
+fn missing_separator(header: &[u8], seq: &[u8], line: usize) -> FastqParseError {
     FastqParseError::new(
         FastqParseErrorKind::MissingSeparator,
         line,
-        display_sequence(header, sequence),
+        display_sequence(header, seq),
     )
 }
 
 #[cold]
-fn missing_quality(
-    header: &[u8],
-    sequence: &[u8],
-    separator: &[u8],
-    line: usize,
-) -> FastqParseError {
+fn missing_quality(header: &[u8], seq: &[u8], sep: &[u8], line: usize) -> FastqParseError {
     FastqParseError::new(
         FastqParseErrorKind::MissingQuality,
         line,
-        display_separator(header, sequence, separator),
+        display_separator(header, seq, sep),
     )
 }
 
@@ -636,32 +623,32 @@ fn display_header(header: &[u8]) -> String {
 }
 
 #[cold]
-fn display_sequence(header: &[u8], sequence: &[u8]) -> String {
+fn display_sequence(header: &[u8], seq: &[u8]) -> String {
     format!(
         "{}\n{}",
         String::from_utf8_lossy(header),
-        String::from_utf8_lossy(sequence),
+        String::from_utf8_lossy(seq),
     )
 }
 
 #[cold]
-fn display_separator(header: &[u8], sequence: &[u8], separator: &[u8]) -> String {
+fn display_separator(header: &[u8], seq: &[u8], sep: &[u8]) -> String {
     format!(
         "{}\n{}\n{}",
         String::from_utf8_lossy(header),
-        String::from_utf8_lossy(sequence),
-        String::from_utf8_lossy(separator),
+        String::from_utf8_lossy(seq),
+        String::from_utf8_lossy(sep),
     )
 }
 
 #[cold]
-fn display_quality(header: &[u8], sequence: &[u8], separator: &[u8], quality: &[u8]) -> String {
+fn display_quality(header: &[u8], seq: &[u8], sep: &[u8], qual: &[u8]) -> String {
     format!(
         "{}\n{}\n{}\n{}",
         String::from_utf8_lossy(header),
-        String::from_utf8_lossy(sequence),
-        String::from_utf8_lossy(separator),
-        String::from_utf8_lossy(quality),
+        String::from_utf8_lossy(seq),
+        String::from_utf8_lossy(sep),
+        String::from_utf8_lossy(qual),
     )
 }
 
@@ -729,8 +716,8 @@ mod tests {
         let Ok(ParsingStep::Complete(parsed)) = parser.parse_pending(input, &mut state) else {
             panic!("the appended lines must complete the record");
         };
-        assert_eq!(parsed.layout.sequence, 4..8);
-        assert_eq!(parsed.layout.quality, 13..17);
+        assert_eq!(parsed.layout.seq, 4..8);
+        assert_eq!(parsed.layout.qual, 13..17);
         assert_eq!(parsed.consumed, input.len());
         assert_eq!((state.line_start, state.scanned, state.offset), (0, 0, 4));
     }
@@ -789,7 +776,7 @@ mod tests {
         assert_eq!(state.state, RecordState::Empty);
         // SAFETY: this slice contains exactly the bytes accepted above.
         let record = unsafe { record.into_record(&input[..consumed]) };
-        assert_eq!(record.sequence(), b"A\xff");
+        assert_eq!(record.seq(), b"A\xff");
         let (buf, parts) = record.into_parts();
         assert_eq!(buf, first);
         assert_eq!(buf.as_ptr(), input.as_ptr());
@@ -797,9 +784,9 @@ mod tests {
             parts,
             RecordLayout {
                 header: 1..7,
-                sequence: 8..10,
-                separator: 12..13,
-                quality: 14..16
+                seq: 8..10,
+                sep: 12..13,
+                qual: 14..16
             }
         );
         assert!(matches!(
@@ -851,9 +838,9 @@ mod tests {
                 assert_eq!(
                     [
                         parsed.layout.header,
-                        parsed.layout.sequence,
-                        parsed.layout.separator,
-                        parsed.layout.quality
+                        parsed.layout.seq,
+                        parsed.layout.sep,
+                        parsed.layout.qual
                     ],
                     expected,
                     "split {split}"
@@ -878,7 +865,7 @@ mod tests {
             panic!("EOF must complete the nonempty quality line");
         };
         assert_eq!(parsed.consumed, input.len());
-        assert_eq!(&input[parsed.layout.quality], b"1\r");
+        assert_eq!(&input[parsed.layout.qual], b"1\r");
         assert_eq!((state.line_start, state.scanned, state.offset), (0, 0, 4));
     }
 
@@ -938,8 +925,8 @@ mod tests {
         let Ok(ParsingStep::Complete(parsed)) = parser.parse_chunk(record, &mut state) else {
             panic!("expected whitespace sequence and quality fields");
         };
-        assert_eq!(&record[parsed.layout.sequence], b" \t");
-        assert_eq!(&record[parsed.layout.quality], b" \t");
+        assert_eq!(&record[parsed.layout.seq], b" \t");
+        assert_eq!(&record[parsed.layout.qual], b" \t");
         assert_eq!(state.offset, 5);
         let tail = &record[parsed.consumed..];
         assert_eq!(tail, b" \r");

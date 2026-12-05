@@ -219,13 +219,13 @@ mod tests {
     fn one_parser_resumes_a_header_and_a_sequence_independently() {
         let parser = FastaParser;
         let mut header = ReadingState::default();
-        let mut sequence = ReadingState::default();
+        let mut seq = ReadingState::default();
         assert!(matches!(
             parser.parse(b">a\r", &mut header).unwrap(),
             ParsingStep::NeedMore
         ));
         assert!(matches!(
-            parser.parse(b">b\nA>", &mut sequence).unwrap(),
+            parser.parse(b">b\nA>", &mut seq).unwrap(),
             ParsingStep::NeedMore
         ));
         assert!(matches!(
@@ -237,7 +237,7 @@ mod tests {
             }
         ));
         assert!(matches!(
-            parser.parse(b">b\nA>\n>c", &mut sequence).unwrap(),
+            parser.parse(b">b\nA>\n>c", &mut seq).unwrap(),
             ParsingStep::Complete {
                 len: 6,
                 header_end: 2,

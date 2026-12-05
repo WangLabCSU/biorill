@@ -64,14 +64,14 @@ pub(crate) fn check_fastq_sequence(sequence: &[u8]) -> Result<(), FastqError> {
 }
 
 #[inline(always)]
-pub(crate) fn check_fasta_sequence_format(sequence: &[u8]) -> Result<(), FormatError> {
+pub(crate) fn check_fasta_seq(sequence: &[u8]) -> Result<(), FormatError> {
     if let Some(index) = find_header_marker(sequence) {
         return Err(FormatError::UnexpectedGt {
-            field: "sequence",
+            field: "seq",
             index,
         });
     }
-    check_trailing_cr("sequence", sequence)
+    check_trailing_cr("seq", sequence)
 }
 
 fn find_header_marker(sequence: &[u8]) -> Option<usize> {
@@ -144,7 +144,7 @@ pub(crate) fn check_equal_seq_and_qual(
 
 #[cfg(test)]
 mod tests {
-    use super::{check_fasta_sequence, check_fasta_sequence_format, check_fastq_sequence};
+    use super::{check_fasta_seq, check_fasta_sequence, check_fastq_sequence};
 
     use crate::error::{FastaError, FastqError, FormatError};
 
@@ -196,9 +196,9 @@ mod tests {
     #[test]
     fn wrapped_sequence_format_reports_the_first_marker_at_a_line_start() {
         assert!(matches!(
-            check_fasta_sequence_format(b"A>B\r>C\r\nG>T\n\n>next"),
+            check_fasta_seq(b"A>B\r>C\r\nG>T\n\n>next"),
             Err(FormatError::UnexpectedGt {
-                field: "sequence",
+                field: "seq",
                 index: 13
             })
         ));

@@ -42,7 +42,7 @@ pub enum FormatError {
         index: usize,
     },
     /// A FASTA sequence line starts with `>`, which introduces a new header.
-    #[error("A line in the {field} starts with '>' at byte offset {index}.")]
+    #[error("A line in the {} starts with '>' at byte offset {index}.", field_name(.field))]
     UnexpectedGt {
         /// The field containing the rejected byte.
         field: &'static str,
@@ -77,7 +77,7 @@ mod tests {
     #[test]
     fn unexpected_gt_message_reports_the_field_and_byte_offset() {
         let error = FormatError::UnexpectedGt {
-            field: "sequence",
+            field: "seq",
             index: 2,
         };
         assert_eq!(

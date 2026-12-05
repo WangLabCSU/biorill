@@ -11,7 +11,7 @@ use crate::utils::{check, header};
 
 /// A complete FASTA record, including the original header, wrapping, and line endings.
 ///
-/// Use [`Self::sequence`] to iterate over the sequence lines. For an editable
+/// Use [`Self::seq`] to iterate over the sequence lines. For an editable
 /// contiguous sequence, use [`crate::fasta::FastaField::from_record`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FastaRecord<T> {
@@ -93,26 +93,26 @@ impl<T: StringBytes> FastaRecord<T> {
     }
 
     /// Borrows the sequence body, including all of its original line endings.
-    pub fn raw_sequence(&self) -> &[u8] {
+    pub fn raw_seq(&self) -> &[u8] {
         // SAFETY: sequence_start is at or before the end of this record's buffer.
         unsafe { self.buf.as_bytes().get_unchecked(self.sequence_start..) }
     }
 
     /// Returns an iterator over the sequence lines.
-    pub fn sequence(&self) -> FastaSequence<'_> {
-        FastaSequence::new(self.raw_sequence())
+    pub fn seq(&self) -> FastaSequence<'_> {
+        FastaSequence::new(self.raw_seq())
     }
 
     /// Rejects a line starting with `>` or a sequence field ending in `\r`.
     /// LF and CRLF line endings are accepted.
-    pub fn check_sequence_format(&self) -> Result<(), FormatError> {
-        check::check_fasta_sequence_format(self.raw_sequence())
+    pub fn check_seq(&self) -> Result<(), FormatError> {
+        check::check_fasta_seq(self.raw_seq())
     }
 
     /// Checks each sequence line for IUPAC nucleotides, ignoring ASCII case.
-    /// Reports the first invalid byte and its offset in [`Self::raw_sequence`].
+    /// Reports the first invalid byte and its offset in [`Self::raw_seq`].
     pub fn check_sequence(&self) -> Result<(), FastaError> {
-        check::check_fasta_sequence(self.raw_sequence())
+        check::check_fasta_sequence(self.raw_seq())
     }
 
     /// Borrows the complete record as a slice-backed record.
@@ -182,13 +182,13 @@ impl<T: StringBytes> FastaRecord<T> {
 
     /// Borrows the header and the sequence body, including its original line endings.
     pub fn field(&self) -> FastaField<&[u8]> {
-        FastaField::new(self.header(), self.raw_sequence())
+        FastaField::new(self.header(), self.raw_seq())
     }
 
     /// Borrows the sequence ID, description and original sequence body.
     pub fn parts(&self) -> FastaParts<&[u8]> {
         let (seqid, description) = self.header_components();
-        FastaParts::new(seqid, description, self.raw_sequence())
+        FastaParts::new(seqid, description, self.raw_seq())
     }
 
     /// Writes the record with LF endings, preserving header spacing and sequence wrapping.
@@ -197,9 +197,9 @@ impl<T: StringBytes> FastaRecord<T> {
         // SAFETY: header_end is within the buffer. This prefix includes the '>' marker.
         let header = unsafe { self.buf.as_bytes().get_unchecked(..self.header_end) };
         write_line(&mut writer, header)?;
-        let sequence = self.raw_sequence();
-        if !sequence.is_empty() {
-            write_lines(&mut writer, sequence)?;
+        let seq = self.raw_seq();
+        if !seq.is_empty() {
+            write_lines(&mut writer, seq)?;
         }
         Ok(())
     }
@@ -240,7 +240,7 @@ impl FastaRecord<Bytes> {
     pub fn slice_bytes_field(&self) -> FastaField<Bytes> {
         FastaField::new(
             self.buf.slice_ref(self.header()),
-            self.buf.slice_ref(self.raw_sequence()),
+            self.buf.slice_ref(self.raw_seq()),
         )
     }
 }
@@ -251,10 +251,10 @@ impl FastaRecord<BytesMut> {
     /// Splitting may allocate.
     pub fn split_bytes_mut_field(self) -> FastaField<BytesMut> {
         let mut header = self.buf;
-        let sequence = header.split_off(self.sequence_start);
+        let seq = header.split_off(self.sequence_start);
         header.truncate(self.header_end);
         header.advance(1);
-        FastaField::new(header, sequence)
+        FastaField::new(header, seq)
     }
 
     /// Freezes the complete record into shared byte storage without copying it.
@@ -278,10 +278,10 @@ impl FastaRecord<Vec<u8>> {
     /// Copies and encodes the supplied fields, preserving sequence wrapping.
     /// Use [`FastaField::check_format`] first to check for embedded record boundaries.
     pub fn from_field<T: StringBytes>(field: FastaField<T>) -> Self {
-        Self::encode(field.header().as_bytes(), &[], field.raw_sequence())
+        Self::encode(field.header.as_bytes(), &[], field.seq.as_bytes())
     }
 
-    fn encode(maybe_seqid: &[u8], maybe_desc: &[u8], sequence: &[u8]) -> Self {
+    fn encode(maybe_seqid: &[u8], maybe_desc: &[u8], seq: &[u8]) -> Self {
         let mut buf = Vec::new();
         write_header(&mut buf, maybe_seqid, maybe_desc).expect("writing to a Vec cannot fail");
         let sequence_start = buf.len();
@@ -291,7 +291,7 @@ impl FastaRecord<Vec<u8>> {
         } else {
             sequence_start - 1
         };
-        write_lines(&mut buf, sequence).expect("writing to a Vec cannot fail");
+        write_lines(&mut buf, seq).expect("writing to a Vec cannot fail");
         Self {
             buf,
             header_end,
@@ -316,7 +316,7 @@ impl<T: StringBytes> TryFrom<FastaParts<T>> for FastaRecord<Vec<u8>> {
         Ok(Self::encode(
             parts.seqid.as_bytes(),
             parts.description.as_bytes(),
-            parts.sequence.as_bytes(),
+            parts.seq.as_bytes(),
         ))
     }
 }
@@ -353,12 +353,12 @@ mod tests {
             (b">", b"", b""),
         ] {
             let record = FastaReader::new(input).bytes_mut_record().unwrap().unwrap();
-            let body_ptr = record.raw_sequence().as_ptr();
+            let body_ptr = record.raw_seq().as_ptr();
             let field = record.split_bytes_mut_field().freeze();
-            assert_eq!(field.header().as_ref(), title);
-            assert_eq!(field.raw_sequence(), body);
+            assert_eq!(field.header.as_ref(), title);
+            assert_eq!(field.seq.as_ref(), body);
             if !body.is_empty() {
-                assert_eq!(field.raw_sequence().as_ptr(), body_ptr);
+                assert_eq!(field.seq.as_ptr(), body_ptr);
             }
         }
     }
@@ -392,7 +392,7 @@ mod tests {
             panic!("expected an invalid nucleotide");
         };
         assert_eq!((index, byte), (6, b'*'));
-        assert_eq!(record.raw_sequence()[index], byte);
+        assert_eq!(record.raw_seq()[index], byte);
     }
 
     #[test]
@@ -400,8 +400,8 @@ mod tests {
         let parts = FastaParts::new("r", "note", "AC\r\n\nGU");
         let record = FastaRecord::try_from(parts).unwrap();
         assert_eq!(record.desc(), b"note");
-        assert_eq!(record.raw_sequence(), b"AC\n\nGU\n");
-        assert!(record.sequence().eq([b"AC".as_slice(), b"", b"GU"]));
+        assert_eq!(record.raw_seq(), b"AC\n\nGU\n");
+        assert!(record.seq().eq([b"AC".as_slice(), b"", b"GU"]));
     }
 
     #[test]
@@ -410,7 +410,7 @@ mod tests {
         assert!(matches!(
             FastaRecord::try_from(parts),
             Err(FastaError::Format(FormatError::TrailingCarriageReturn {
-                field: "sequence",
+                field: "seq",
                 index: 6
             }))
         ));
@@ -422,7 +422,7 @@ mod tests {
         let record = FastaRecord::from_field(field);
         assert_eq!(record.seqid(), b"r\r\n>continued");
         assert!(record.check_header().is_err());
-        assert_eq!(record.raw_sequence(), b"AC\n");
+        assert_eq!(record.raw_seq(), b"AC\n");
         let mut output = Vec::new();
         record.write(&mut output).unwrap();
         assert_eq!(output, b">r\r\n>continued\nAC\n");
@@ -437,6 +437,6 @@ mod tests {
         let mut reader = FastaReader::new(&encoded[..]);
         let record = reader.slice_record().unwrap().unwrap();
         assert_eq!(record.seqid(), b"r\r");
-        assert!(record.sequence().eq([b"AC\r"]));
+        assert!(record.seq().eq([b"AC\r"]));
     }
 }

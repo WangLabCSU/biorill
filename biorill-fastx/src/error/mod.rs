@@ -13,6 +13,9 @@ pub use self::utf8::{FieldFromUtf8Error, FieldUtf8Error};
 fn field_name(field: &str) -> &str {
     match field {
         "seqid" => "sequence ID",
+        "seq" => "sequence",
+        "sep" => "separator",
+        "qual" => "quality",
         name => name,
     }
 }

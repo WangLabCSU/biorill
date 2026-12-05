@@ -25,7 +25,7 @@ use crate::fasta::{FastaField, FastaRecord};
 /// assert_eq!(record.desc(), b"sample");
 /// record.check_sequence()?;
 /// let protein = reader.vec_field()?.unwrap();
-/// assert!(protein.sequence().eq([b"MELK"]));
+/// assert!(protein.seq().eq([b"MELK"]));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct FastaReader<R: Read> {
@@ -180,7 +180,7 @@ mod tests {
             let record = reader.slice_record().unwrap().unwrap();
             assert_eq!(record.seqid(), b"a");
             assert_eq!(record.desc(), b" note");
-            assert!(record.sequence().eq([b"AC".as_slice(), b"", b"G>T"]));
+            assert!(record.seq().eq([b"AC".as_slice(), b"", b"G>T"]));
             assert_eq!(record.into_parts().0, first);
             assert_eq!(reader.offset(), 22);
             assert_eq!(
@@ -265,7 +265,7 @@ mod tests {
         );
         assert_eq!(reader.offset(), 0);
         let field = reader.vec_field().unwrap().unwrap();
-        assert!(field.sequence().eq([b"ACGT"]));
+        assert!(field.seq().eq([b"ACGT"]));
         assert_eq!(reader.offset(), 8);
     }
 

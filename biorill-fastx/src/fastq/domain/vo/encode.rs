@@ -7,9 +7,9 @@ use bytes::BufMut;
 pub(super) fn write<W: Write + ?Sized>(
     maybe_seqid: &[u8],
     maybe_desc: &[u8],
-    sequence: &[u8],
-    separator: &[u8],
-    quality: &[u8],
+    seq: &[u8],
+    sep: &[u8],
+    qual: &[u8],
     writer: &mut W,
 ) -> io::Result<()> {
     writer.write_all(b"@")?;
@@ -19,11 +19,11 @@ pub(super) fn write<W: Write + ?Sized>(
         writer.write_all(maybe_desc)?;
     }
     writer.write_all(b"\n")?;
-    writer.write_all(sequence)?;
+    writer.write_all(seq)?;
     writer.write_all(b"\n+")?;
-    writer.write_all(separator)?;
+    writer.write_all(sep)?;
     writer.write_all(b"\n")?;
-    writer.write_all(quality)?;
+    writer.write_all(qual)?;
     writer.write_all(b"\n")
 }
 
@@ -31,9 +31,9 @@ pub(super) fn write<W: Write + ?Sized>(
 pub(super) fn encode_into_vec(
     maybe_seqid: &[u8],
     maybe_desc: &[u8],
-    sequence: &[u8],
-    separator: &[u8],
-    quality: &[u8],
+    seq: &[u8],
+    sep: &[u8],
+    qual: &[u8],
     buf: &mut Vec<u8>,
 ) {
     // '@', '+', and the four line endings take six bytes.
@@ -41,9 +41,9 @@ pub(super) fn encode_into_vec(
         + maybe_seqid.len()
         + if maybe_desc.is_empty() { 0 } else { 1 }
         + maybe_desc.len()
-        + sequence.len()
-        + separator.len()
-        + quality.len();
+        + seq.len()
+        + sep.len()
+        + qual.len();
     buf.reserve(record_len);
     buf.push(b'@');
     buf.extend_from_slice(maybe_seqid);
@@ -52,11 +52,11 @@ pub(super) fn encode_into_vec(
         buf.extend_from_slice(maybe_desc);
     }
     buf.push(b'\n');
-    buf.extend_from_slice(sequence);
+    buf.extend_from_slice(seq);
     buf.extend_from_slice(b"\n+");
-    buf.extend_from_slice(separator);
+    buf.extend_from_slice(sep);
     buf.push(b'\n');
-    buf.extend_from_slice(quality);
+    buf.extend_from_slice(qual);
     buf.push(b'\n');
 }
 
@@ -65,9 +65,9 @@ pub(super) fn encode_into_vec(
 pub(super) fn encode_into_buf<B: BufMut + ?Sized>(
     maybe_seqid: &[u8],
     maybe_desc: &[u8],
-    sequence: &[u8],
-    separator: &[u8],
-    quality: &[u8],
+    seq: &[u8],
+    sep: &[u8],
+    qual: &[u8],
     buf: &mut B,
 ) {
     buf.put_slice(b"@");
@@ -77,10 +77,10 @@ pub(super) fn encode_into_buf<B: BufMut + ?Sized>(
         buf.put_slice(maybe_desc);
     }
     buf.put_slice(b"\n");
-    buf.put_slice(sequence);
+    buf.put_slice(seq);
     buf.put_slice(b"\n+");
-    buf.put_slice(separator);
+    buf.put_slice(sep);
     buf.put_slice(b"\n");
-    buf.put_slice(quality);
+    buf.put_slice(qual);
     buf.put_slice(b"\n");
 }

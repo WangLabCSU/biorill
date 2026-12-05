@@ -12,11 +12,11 @@ impl FastaField<Vec<u8>> {
     /// Use `record.field().into_vec_field()` to copy the original wrapping.
     pub fn from_record<T: StringBytes>(record: impl Borrow<FastaRecord<T>>) -> Self {
         let record = record.borrow();
-        let mut sequence = Vec::with_capacity(record.raw_sequence().len());
-        for line in record.sequence() {
-            sequence.extend_from_slice(line);
+        let mut seq = Vec::with_capacity(record.raw_seq().len());
+        for line in record.seq() {
+            seq.extend_from_slice(line);
         }
-        Self::new(record.header().to_vec(), sequence)
+        Self::new(record.header().to_vec(), seq)
     }
 }
 
@@ -47,13 +47,13 @@ impl<'a> From<FastaRecord<&'a [u8]>> for FastaField<&'a [u8]> {
         let header_end = 1 + record.header().len();
         let (buf, sequence_start) = record.into_parts();
         // SAFETY: the header starts after '>', and both offsets came from this record.
-        let (header, sequence) = unsafe {
+        let (header, seq) = unsafe {
             (
                 buf.get_unchecked(1..header_end),
                 buf.get_unchecked(sequence_start..),
             )
         };
-        Self::new(header, sequence)
+        Self::new(header, seq)
     }
 }
 
@@ -101,6 +101,6 @@ mod tests {
             .unwrap()
             .unwrap();
         let field: FastaField<Vec<u8>> = record.into();
-        assert_eq!(field.raw_sequence(), b"AC\r\nGU\n");
+        assert_eq!(field.seq, b"AC\r\nGU\n");
     }
 }

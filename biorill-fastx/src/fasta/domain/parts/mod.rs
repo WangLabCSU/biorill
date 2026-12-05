@@ -22,38 +22,22 @@ pub struct FastaParts<T> {
     /// Description after the first space.
     pub description: T,
     /// Sequence contents, optionally wrapped with LF or CRLF.
-    pub sequence: T,
+    pub seq: T,
 }
 
 impl<T> FastaParts<T> {
     /// Takes the sequence ID, description and sequence as supplied.
-    pub fn new(seqid: T, description: T, sequence: T) -> Self {
+    pub fn new(seqid: T, description: T, seq: T) -> Self {
         Self {
             seqid,
             description,
-            sequence,
+            seq,
         }
-    }
-
-    /// Replaces the sequence ID.
-    pub fn set_seqid(&mut self, seqid: T) {
-        self.seqid = seqid;
-    }
-
-    /// Replaces the description. An empty value omits the separator on output.
-    pub fn set_desc(&mut self, description: T) {
-        self.description = description;
-    }
-
-    /// Replaces the sequence.
-    #[inline]
-    pub fn set_sequence(&mut self, sequence: T) {
-        self.sequence = sequence;
     }
 
     /// Borrows all three fields.
     pub fn as_ref(&self) -> FastaParts<&T> {
-        FastaParts::new(&self.seqid, &self.description, &self.sequence)
+        FastaParts::new(&self.seqid, &self.description, &self.seq)
     }
 
     /// Borrows each field through one level of dereference.
@@ -67,7 +51,7 @@ impl<T> FastaParts<T> {
     #[inline]
     fn map_fields<U>(self, map: impl Fn(T) -> U) -> FastaParts<U> {
         FastaParts {
-            sequence: map(self.sequence),
+            seq: map(self.seq),
             seqid: map(self.seqid),
             description: map(self.description),
         }
@@ -75,51 +59,39 @@ impl<T> FastaParts<T> {
 }
 
 impl<T: StringBytes> FastaParts<T> {
-    /// Returns an iterator over the sequence lines.
+    /// Borrows each sequence line without its LF or CRLF ending.
     #[inline]
-    pub fn sequence(&self) -> FastaSequence<'_> {
-        FastaSequence::new(self.sequence.as_bytes())
-    }
-
-    /// Borrows the sequence ID as bytes.
-    #[inline]
-    pub fn seqid(&self) -> &[u8] {
-        self.seqid.as_bytes()
-    }
-
-    /// Borrows the description as bytes.
-    #[inline]
-    pub fn desc(&self) -> &[u8] {
-        self.description.as_bytes()
+    pub fn seq(&self) -> FastaSequence<'_> {
+        FastaSequence::new(self.seq.as_bytes())
     }
 
     /// Checks the ID and description, then the structure and ending of the sequence field.
     pub fn check_format(&self) -> Result<(), FastaError> {
         self.check_seqid()?;
         self.check_desc()?;
-        self.check_sequence_format().map_err(FastaError::from)
+        self.check_seq().map_err(FastaError::from)
     }
 
     /// Rejects a space or line feed in the sequence ID. An ID with no description
     /// also ends the header, so it cannot end in a carriage return.
     pub fn check_seqid(&self) -> Result<(), FormatError> {
-        check::check_seqid(self.seqid(), self.desc())
+        check::check_seqid(self.seqid.as_bytes(), self.description.as_bytes())
     }
 
     /// Rejects a line feed or trailing carriage return in the description.
     pub fn check_desc(&self) -> Result<(), FormatError> {
-        check::check_single_line("description", self.desc())
+        check::check_single_line("description", self.description.as_bytes())
     }
 
     /// Rejects a line starting with `>` or a sequence field ending in `\r`.
     /// LF and CRLF line endings are accepted.
-    pub fn check_sequence_format(&self) -> Result<(), FormatError> {
-        check::check_fasta_sequence_format(self.sequence.as_bytes())
+    pub fn check_seq(&self) -> Result<(), FormatError> {
+        check::check_fasta_seq(self.seq.as_bytes())
     }
 
     /// Checks all sequence lines for IUPAC nucleotide symbols, ignoring ASCII case.
     pub fn check_sequence(&self) -> Result<(), FastaError> {
-        check::check_fasta_sequence(self.sequence.as_bytes())
+        check::check_fasta_sequence(self.seq.as_bytes())
     }
 
     /// Borrows all three fields as byte slices without copying.
@@ -185,7 +157,7 @@ impl<T: StringBytes> FastaParts<T> {
         Ok(FastaParts {
             seqid: map("seqid", self.seqid)?,
             description: map("description", self.description)?,
-            sequence: map("sequence", self.sequence)?,
+            seq: map("seq", self.seq)?,
         })
     }
 
@@ -198,7 +170,7 @@ impl<T: StringBytes> FastaParts<T> {
             self.seqid.as_bytes(),
             self.description.as_bytes(),
         )?;
-        write_lines(&mut writer, self.sequence.as_bytes())
+        write_lines(&mut writer, self.seq.as_bytes())
     }
 
     /// Appends the FASTA output of [`Self::write`] to the vector.
@@ -242,13 +214,13 @@ impl<T: StringBytes + fmt::Display> fmt::Display for FastaParts<T> {
     /// Formats the fields as FASTA, retaining the supplied sequence line endings.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, ">{}", self.seqid)?;
-        let last = if self.desc().is_empty() {
-            self.seqid()
+        let last = if self.description.as_bytes().is_empty() {
+            self.seqid.as_bytes()
         } else {
             write!(f, " {}", self.description)?;
-            self.desc()
+            self.description.as_bytes()
         };
-        display_sequence(f, last, &self.sequence)
+        display_sequence(f, last, &self.seq)
     }
 }
 
@@ -267,9 +239,9 @@ mod tests {
                 index: 1
             }))
         ));
-        parts.set_desc("note");
+        parts.description = "note";
         parts.check_format().unwrap();
-        parts.set_desc("note\r");
+        parts.description = "note\r";
         assert!(matches!(
             parts.check_format(),
             Err(FastaError::Format(FormatError::TrailingCarriageReturn {

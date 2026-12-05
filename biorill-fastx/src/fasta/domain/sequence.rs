@@ -11,7 +11,8 @@ use memchr::memchr;
 /// use biorill_fastx::fasta::FastaField;
 ///
 /// let field = FastaField::new("r1", "AC\r\n\nGU");
-/// let mut lines = field.sequence();
+/// assert_eq!(field.seq, "AC\r\n\nGU");
+/// let mut lines = field.seq();
 /// assert_eq!(lines.next(), Some(b"AC".as_slice()));
 /// assert!(lines.eq([b"".as_slice(), b"GU"]));
 /// ```

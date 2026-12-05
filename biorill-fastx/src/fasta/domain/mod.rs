@@ -47,11 +47,11 @@ fn write_line(writer: &mut impl Write, contents: &[u8]) -> io::Result<()> {
 fn display_sequence<T: StringBytes + fmt::Display>(
     f: &mut fmt::Formatter<'_>,
     header_end: &[u8],
-    sequence: &T,
+    seq: &T,
 ) -> fmt::Result {
     f.write_str(line_ending(header_end))?;
-    write!(f, "{sequence}")?;
-    let body = sequence.as_bytes();
+    write!(f, "{seq}")?;
+    let body = seq.as_bytes();
     if !body.ends_with(b"\n") {
         f.write_str(line_ending(body))?;
     }

@@ -34,7 +34,7 @@ use crate::fastq::{FastqField, FastqRecord};
 /// let mut reader = FastqReader::new(input.as_slice());
 /// let record = reader.slice_record()?.unwrap();
 /// /// assert_eq!(record.seqid(), b"r");
-/// assert_eq!(record.sequence(), b"AC");
+/// assert_eq!(record.seq(), b"AC");
 /// assert_eq!(record.into_parts().0, input);
 /// assert!(reader.slice_record()?.is_none());
 /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
@@ -112,7 +112,7 @@ impl<R: Read> FastqReader<R> {
     /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
     /// let record = reader.bytes_mut_record()?.unwrap();
     /// drop(reader);
-    /// assert_eq!(record.sequence(), b"AC");
+    /// assert_eq!(record.seq(), b"AC");
     /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
     #[cfg(feature = "bytes")]
@@ -136,7 +136,7 @@ impl<R: Read> FastqReader<R> {
     /// let mut reader = FastqReader::new(b"@r note\nAC\n+r\n12\n".as_slice());
     /// let field = reader.slice_field()?.unwrap();
     /// assert_eq!(field.header_components(), (b"r".as_slice(), b"note".as_slice()));
-    /// assert_eq!(*field.separator(), b"r");
+    /// assert_eq!(field.sep, b"r");
     /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
     #[inline(always)]
@@ -159,7 +159,7 @@ impl<R: Read> FastqReader<R> {
     ///     reader.vec_field()?.unwrap()
     /// };
     /// assert_eq!(field.seqid(), b"r");
-    /// assert_eq!(field.sequence(), b"AC");
+    /// assert_eq!(field.seq, b"AC");
     /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
     #[inline(always)]
@@ -227,7 +227,7 @@ mod tests {
         let field = reader.vec_field().unwrap().unwrap();
         let next = reader.slice_record().unwrap().unwrap();
         assert_eq!(next.header(), b"next");
-        assert_eq!(next.sequence(), b"G");
+        assert_eq!(next.seq(), b"G");
         assert!(reader.vec_field().unwrap().is_none());
         drop(reader);
         assert_eq!(
@@ -250,7 +250,7 @@ mod tests {
         let pointer = reader.reader.buffer().as_ptr();
         let field = reader.slice_field().unwrap().unwrap();
         assert_eq!(field.seqid().as_ptr(), pointer.wrapping_add(1));
-        assert_eq!(field.sequence().as_ptr(), pointer.wrapping_add(9));
+        assert_eq!(field.seq.as_ptr(), pointer.wrapping_add(9));
         assert_eq!(
             field.into_parts(),
             FastqParts::new(b"r".as_slice(), b"note".as_slice(), b"AC", b"r", b"12")
@@ -345,8 +345,8 @@ mod tests {
         for input in [b"@r\n\n+\n\n".as_slice(), b"@r\r\n\r\n+\r\n\r\n"] {
             let mut reader = FastqReader::with_capacity(1, input);
             let record = reader.vec_record().unwrap().unwrap();
-            assert!(record.sequence().is_empty());
-            assert!(record.quality().is_empty());
+            assert!(record.seq().is_empty());
+            assert!(record.qual().is_empty());
             assert_eq!(reader.offset(), 4);
         }
     }
@@ -366,9 +366,9 @@ mod tests {
                 (record.seqid(), record.desc()),
                 (b"first".as_slice(), b"note \t".as_slice())
             );
-            assert_eq!(record.sequence(), b" \t");
-            assert_eq!(record.separator(), b" first \t");
-            assert_eq!(record.quality(), b" \x0c");
+            assert_eq!(record.seq(), b" \t");
+            assert_eq!(record.sep(), b" first \t");
+            assert_eq!(record.qual(), b" \x0c");
             assert_eq!(record.into_parts().0, first.as_slice());
             assert_eq!(reader.offset(), 6);
             let record = reader.vec_record().unwrap().unwrap();
@@ -450,13 +450,13 @@ mod tests {
     fn large_records_span_many_reads_without_changing_retained_records() {
         let first = b"@first\nAC\n+\n12\n";
         let last = b"@last\nTG\n+\n34\n";
-        let sequence = vec![b'A'; 8192];
-        let quality = vec![b'!'; sequence.len()];
+        let seq = vec![b'A'; 8192];
+        let qual = vec![b'!'; seq.len()];
         let middle = [
             b"@large\r\n".as_slice(),
-            &sequence,
+            &seq,
             b"\r\n+large\r\n",
-            &quality,
+            &qual,
             b"\r\n",
         ]
         .concat();
@@ -467,8 +467,8 @@ mod tests {
             let record2 = reader.vec_record().unwrap().unwrap();
             let record3 = reader.vec_record().unwrap().unwrap();
             assert!(reader.vec_record().unwrap().is_none());
-            assert_eq!(record2.sequence(), sequence);
-            assert_eq!(record2.quality(), quality);
+            assert_eq!(record2.seq(), seq);
+            assert_eq!(record2.qual(), qual);
             assert_eq!(record1.into_parts().0, first.as_slice());
             assert_eq!(record2.into_parts().0, middle);
             assert_eq!(record3.into_parts().0, last.as_slice());
@@ -682,9 +682,9 @@ mod tests {
     #[test]
     fn bytes_records_survive_refills_and_dropping_the_reader() {
         let first = b"@first note\r\nAC\r\n+first\r\n12\r\n";
-        let sequence = vec![b'A'; 8192];
-        let quality = vec![b'!'; sequence.len()];
-        let large = [b"@large\n".as_slice(), &sequence, b"\n+\n", &quality, b"\n"].concat();
+        let seq = vec![b'A'; 8192];
+        let qual = vec![b'!'; seq.len()];
+        let large = [b"@large\n".as_slice(), &seq, b"\n+\n", &qual, b"\n"].concat();
         let last = b"@last\nTG\n+\n34";
         let input = [first.as_slice(), &large, last].concat();
 
@@ -701,10 +701,10 @@ mod tests {
                 first_record.header_components(),
                 (b"first".as_slice(), b"note".as_slice())
             );
-            assert_eq!(first_record.separator(), b"first");
+            assert_eq!(first_record.sep(), b"first");
             assert_eq!(first_record.into_parts().0.as_ref(), first);
-            assert_eq!(large_record.sequence(), sequence);
-            assert_eq!(large_record.quality(), quality);
+            assert_eq!(large_record.seq(), seq);
+            assert_eq!(large_record.qual(), qual);
             assert_eq!(large_record.into_parts().0.as_ref(), large);
             assert_eq!(last_record.into_parts().0.as_ref(), last);
         }
@@ -746,8 +746,8 @@ mod tests {
             assert_eq!(reader.offset(), 4);
             let second = reader.slice_record().unwrap().unwrap();
             assert_eq!(second.seqid(), b"second");
-            assert_eq!(second.sequence(), b"TG");
-            assert_eq!(second.quality(), b"23");
+            assert_eq!(second.seq(), b"TG");
+            assert_eq!(second.qual(), b"23");
             assert_eq!(reader.offset(), 8);
             assert!(reader.vec_record().unwrap().is_none());
             assert_eq!(first.into_parts().0, b"@first\nA\n+\n1".as_slice());

@@ -19,7 +19,7 @@ impl FastqField<Vec<u8>> {
     /// let field = FastqField::<Vec<u8>>::from_record(record);
     /// drop(reader);
     /// assert_eq!(field.seqid(), b"r");
-    /// assert_eq!(field.sequence(), b"AC");
+    /// assert_eq!(field.seq, b"AC");
     /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
     #[inline]
@@ -33,11 +33,11 @@ impl FastqField<Vec<u8>> {
         };
         // Allocate the sequence and quality buffers back to back.
         // This order was faster when retaining batches of fields from owned records.
-        let sequence = to_vec(layout.sequence);
-        let quality = to_vec(layout.quality);
+        let seq = to_vec(layout.seq);
+        let qual = to_vec(layout.qual);
         let header = to_vec(layout.header);
-        let separator = to_vec(layout.separator);
-        Self::new(header, sequence, separator, quality)
+        let sep = to_vec(layout.sep);
+        Self::new(header, seq, sep, qual)
     }
 }
 
@@ -50,7 +50,7 @@ impl<T: StringBytes> From<FastqRecord<T>> for FastqField<Vec<u8>> {
     /// let mut reader = FastqReader::new(b"@r note\nAC\n+r\n12\n".as_slice());
     /// let field: FastqField<Vec<u8>> = reader.vec_record()?.unwrap().into();
     /// assert_eq!(field.seqid(), b"r");
-    /// assert_eq!(field.sequence(), b"AC");
+    /// assert_eq!(field.seq, b"AC");
     /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
     fn from(record: FastqRecord<T>) -> Self {
@@ -68,8 +68,8 @@ impl<'a> FastqField<&'a [u8]> {
     /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
     /// let record = reader.vec_record()?.unwrap();
     /// let field = FastqField::<&[u8]>::from_record(&record);
-    /// assert_eq!(*field.sequence(), b"AC");
-    /// assert_eq!(field.sequence().as_ptr(), record.sequence().as_ptr());
+    /// assert_eq!(field.seq, b"AC");
+    /// assert_eq!(field.seq.as_ptr(), record.seq().as_ptr());
     /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
     pub fn from_record<T: StringBytes>(record: &'a FastqRecord<T>) -> Self {
@@ -95,9 +95,9 @@ impl<'a> From<FastqRecord<&'a [u8]>> for FastqField<&'a [u8]> {
         let slice = |range| unsafe { buf.get_unchecked(range) };
         Self {
             header: slice(ranges.header),
-            sequence: slice(ranges.sequence),
-            separator: slice(ranges.separator),
-            quality: slice(ranges.quality),
+            seq: slice(ranges.seq),
+            sep: slice(ranges.sep),
+            qual: slice(ranges.qual),
         }
     }
 }
@@ -121,31 +121,31 @@ impl FastqField<Bytes> {
     ///     let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
     ///     FastqField::<Bytes>::from_record(reader.vec_record()?.unwrap())
     /// };
-    /// assert_eq!(field.sequence().as_ref(), b"AC");
+    /// assert_eq!(field.seq.as_ref(), b"AC");
     /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
     pub fn from_record<T: StringBytes>(record: FastqRecord<T>) -> Self {
         let (storage, ranges) = record.into_parts();
         let mut buf = storage.into_bytes();
-        buf.truncate(ranges.quality.end);
+        buf.truncate(ranges.qual.end);
         let mut buf = Bytes::from(buf);
 
         let header = buf.slice(ranges.header);
-        let sequence = buf.slice(ranges.sequence);
-        let separator = buf.slice(ranges.separator);
+        let seq = buf.slice(ranges.seq);
+        let sep = buf.slice(ranges.sep);
         // The quality is the remaining suffix. Give it the original handle
         // unless it is empty, so an empty field never keeps the allocation alive.
-        let quality = if ranges.quality.is_empty() {
-            buf.slice(ranges.quality)
+        let qual = if ranges.qual.is_empty() {
+            buf.slice(ranges.qual)
         } else {
-            buf.advance(ranges.quality.start);
+            buf.advance(ranges.qual.start);
             buf
         };
         Self {
             header,
-            sequence,
-            separator,
-            quality,
+            seq,
+            sep,
+            qual,
         }
     }
 }
@@ -161,7 +161,7 @@ impl<T: StringBytes> From<FastqRecord<T>> for FastqField<Bytes> {
     ///
     /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
     /// let field: FastqField<Bytes> = reader.vec_record()?.unwrap().into();
-    /// assert_eq!(field.sequence().as_ref(), b"AC");
+    /// assert_eq!(field.seq.as_ref(), b"AC");
     /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
     fn from(record: FastqRecord<T>) -> Self {
@@ -185,7 +185,7 @@ impl FastqField<BytesMut> {
     /// let field = FastqField::<BytesMut>::from_record(reader.bytes_mut_record()?.unwrap());
     /// drop(reader);
     /// assert_eq!(field.seqid(), b"r");
-    /// assert_eq!(field.sequence().as_ref(), b"AC");
+    /// assert_eq!(field.seq.as_ref(), b"AC");
     /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
     pub fn from_record(record: FastqRecord<BytesMut>) -> Self {
@@ -232,14 +232,14 @@ mod tests {
         for (field, offset) in [
             (field.seqid(), 1),
             (field.desc(), 7),
-            (field.sequence(), 20),
-            (field.separator(), 25),
-            (field.quality(), 32),
+            (field.seq.as_ref(), 20),
+            (field.sep.as_ref(), 25),
+            (field.qual.as_ref(), 32),
         ] {
             assert_eq!(field.as_ptr(), pointer.wrapping_add(offset));
         }
-        let quality = field.into_parts().quality;
-        assert_eq!(quality.as_ref(), b"12");
+        let qual = field.into_parts().qual;
+        assert_eq!(qual.as_ref(), b"12");
     }
 
     #[test]
@@ -247,9 +247,9 @@ mod tests {
         let field = {
             let mut reader = crate::fastq::FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
             let record = reader.slice_record().unwrap().unwrap();
-            let pointer = record.sequence().as_ptr();
+            let pointer = record.seq().as_ptr();
             let field = FastqField::<Bytes>::from_record(record);
-            assert_ne!(field.sequence().as_ptr(), pointer);
+            assert_ne!(field.seq.as_ptr(), pointer);
             field
         };
         assert_eq!(

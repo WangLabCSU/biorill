@@ -42,7 +42,7 @@ mod tests {
     #[test]
     fn sequence_line_feed_message_identifies_the_byte_and_offset() {
         let error = FastqError::Format(FormatError::UnexpectedLineFeed {
-            field: "sequence",
+            field: "seq",
             index: 2,
         });
         assert_eq!(
