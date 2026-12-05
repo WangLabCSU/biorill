@@ -63,6 +63,16 @@ impl FastaParser {
         // debug_assert_eq!(state.record.header_end, 0);
         // debug_assert_eq!(state.record.sequence_start, 0);
         if state.record.sequence_start != 0 {
+            // Only a '>' in the new bytes can start another record. Leave its
+            // preceding byte for parse_sequence to check, even when the refill
+            // splits the LF from the '>'.
+            // SAFETY: the reader retains the scanned prefix across refills.
+            let tail = unsafe { buf.get_unchecked(state.scanned..) };
+            let Some(pos) = memchr(b'>', tail) else {
+                state.scanned = buf.len();
+                return Ok(ParsingStep::NeedMore);
+            };
+            state.scanned += pos;
             return Ok(self.parse_sequence(buf, state));
         }
 
@@ -159,6 +169,28 @@ impl FastaParser {
 mod tests {
     use super::{FastaParser, ParsingStep, ReadingState};
     use crate::error::FastaReadError;
+
+    #[test]
+    fn a_resumed_sequence_ends_at_the_next_line_start_marker() {
+        let parser = FastaParser;
+        let first = b">a\r\nAC>GT\r\n";
+        let input = b">a\r\nAC>GT\r\n>b\n";
+        for split in 4..=first.len() {
+            let mut state = ReadingState::default();
+            assert!(matches!(
+                parser.parse(&input[..split], &mut state).unwrap(),
+                ParsingStep::NeedMore
+            ));
+            assert!(
+                matches!(
+                    parser.parse(input, &mut state).unwrap(),
+                    ParsingStep::Complete { len, header_end: 2, sequence_start: 4 }
+                        if len == first.len()
+                ),
+                "split at byte {split}"
+            );
+        }
+    }
 
     #[test]
     fn invalid_crlf_header_reports_the_same_text_and_offset_on_retry() {
