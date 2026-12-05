@@ -27,7 +27,7 @@ dependencies = [
 name = "biorill-kraken"
 version = "0.0.1"
 dependencies = [
- "bytes",
+ "leftover",
  "memchr",
  "rustc-hash",
  "thiserror",
@@ -52,6 +52,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "21d7b879e3c9ea0ec463e5e657e437808825f2ba2c821941f3d43726536e6641"
 dependencies = [
  "bytes",
+]
+
+[[package]]
+name = "leftover"
+version = "0.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b4554d317fa85dab55f81d9b505e694669adaae42f6755b8fad4e39ffd2eceff"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

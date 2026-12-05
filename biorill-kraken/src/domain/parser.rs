@@ -2,12 +2,15 @@ use std::fmt;
 use std::num::{ParseFloatError, ParseIntError};
 use std::str::{self, Utf8Error};
 
+use leftover::LeftoverView;
+use memchr::{memchr, memchr_iter};
+
 use super::vo::{
     KrakenReportEntry, Taxid, TaxidParseError, Taxon, TaxonLevel, TaxonLevelParseError,
 };
 
 /// A path through consecutive levels of the taxonomic hierarchy.
-pub(crate) struct LineagePath {
+struct LineagePath {
     // The endpoint's report depth; None exactly when the path is empty.
     depth: Option<usize>,
     // Taxa from the first known ancestor through the endpoint, at consecutive depths.
@@ -16,12 +19,12 @@ pub(crate) struct LineagePath {
 
 impl LineagePath {
     /// Start an empty taxonomic path.
-    #[allow(dead_code)]
-    pub(crate) fn new() -> Self {
+    #[cfg(test)]
+    fn new() -> Self {
         Self::with_capacity(0)
     }
 
-    pub(crate) fn with_capacity(capacity: usize) -> Self {
+    fn with_capacity(capacity: usize) -> Self {
         Self {
             depth: None,
             lineage: Vec::with_capacity(capacity),
@@ -96,27 +99,96 @@ enum LineagePathError {
     },
 }
 
-// Interpret report rows, coordinate path movement and assemble each entry's ancestors.
-pub(crate) struct KrakenReportParser;
+pub(crate) enum ParsingStep {
+    Entry(KrakenReportEntry),
+    Continue,
+    Eof,
+}
+
+pub(crate) struct KrakenReportParser {
+    path: LineagePath,
+    // Number of complete physical lines, including skipped or malformed rows.
+    offset: usize,
+}
 
 impl KrakenReportParser {
     pub(crate) fn new() -> Self {
-        KrakenReportParser
+        Self {
+            path: LineagePath::with_capacity(10),
+            offset: 0,
+        }
     }
 
-    pub(crate) fn parse_entry(
-        &self,
-        line: &[u8],
-        path: &mut LineagePath,
-    ) -> Result<KrakenReportEntry, ParseError> {
+    pub(crate) fn offset(&self) -> usize {
+        self.offset
+    }
+
+    pub(crate) fn parse(&mut self, view: LeftoverView<'_>) -> Result<ParsingStep, ParseError> {
+        let buf = view.buffer();
+        let line = if let Some(lf) = memchr(b'\n', buf) {
+            // lf is relative to the new chunk. Inspecting the combined view also
+            // finds a CR at the end of the previous chunk when lf is zero.
+            let end = view.leftover().len() + lf;
+            // SAFETY: end is the position of LF in the view. Its predecessor exists when end > 0.
+            let end = if end > 0 && unsafe { view.get_unchecked(end - 1) } == b'\r' {
+                end - 1
+            } else {
+                end
+            };
+            // take_view counts new bytes only. Consume through LF, then parse just the contents.
+            let bytes = view.take_view(lf + 1);
+            // SAFETY: bytes contains the complete line through LF, and end is at or before LF.
+            unsafe { bytes.get_unchecked(..end) }
+        } else if buf.is_empty() {
+            if view.leftover().is_empty() {
+                return Ok(ParsingStep::Eof);
+            }
+            // Take the unterminated final line once. A trailing CR without LF is data.
+            view.take_view(0)
+        } else {
+            // Preserve the prefix across refills and I/O errors. Only new bytes need scanning.
+            view.accumulate();
+            return Ok(ParsingStep::Continue);
+        };
+        // A malformed row still occupies a physical line. A partial row hasn't reached here.
+        self.offset += 1;
+        self.parse_entry(line).map(ParsingStep::Entry)
+    }
+
+    fn parse_entry(&mut self, line: &[u8]) -> Result<KrakenReportEntry, ParseError> {
         // Blank lines carry no hierarchy information and must not alter the path.
         if line.iter().all(|byte| byte.is_ascii_whitespace()) {
             return Err(ParseError::EmptyLine);
         }
 
-        // Split on tabs to preserve empty fields and the scientific name's
-        // indentation; splitting on whitespace would lose both.
-        let fields = line.split(|byte| *byte == b'\t').collect::<Vec<_>>();
+        // Tabs end columns. The line length ends the last column, which can be
+        // empty after a trailing tab. Spaces in the name carry its hierarchy depth.
+        let mut start = 0;
+        let mut columns = memchr_iter(b'\t', line)
+            .chain(std::iter::once(line.len()))
+            .map(|end| {
+                // SAFETY: start is zero or follows the previous tab. end is the next tab or line.len().
+                let field = unsafe { line.get_unchecked(start..end) };
+                start = end + 1;
+                field
+            });
+        let mut slots = [b"".as_slice(); 8];
+        let mut count = 0;
+        for slot in &mut slots {
+            let Some(column) = columns.next() else { break };
+            *slot = column;
+            count += 1;
+        }
+        if columns.next().is_some() {
+            // The ninth column has already been taken. Count the rest so the
+            // error reports the full width, including any trailing empty columns.
+            return Err(EntryFailure::InvalidFieldCount {
+                actual: count + 1 + columns.count(),
+            }
+            .into());
+        }
+        // SAFETY: count advances once per filled slot and cannot exceed slots.len().
+        let fields = unsafe { slots.get_unchecked(..count) };
 
         // https://github.com/DerrickWood/kraken2/blob/master/docs/MANUAL.markdown
         // 1. Percentage of fragments covered by the clade rooted at this taxon
@@ -145,7 +217,7 @@ impl KrakenReportParser {
             level,
             taxid,
             indented_term,
-        ) = match fields.as_slice() {
+        ) = match fields {
             [percentage, clade_reads, direct_reads, level, taxid, taxon] => (
                 *percentage,
                 *clade_reads,
@@ -217,20 +289,21 @@ impl KrakenReportParser {
             // Keep the incoming taxon's parent, dropping the previous branch
             // below it. A depth-zero row has no parent; descend validates it.
             if let Some(parent_depth) = hierarchy_depth.checked_sub(1) {
-                path.ascend(parent_depth)?;
+                self.path.ascend(parent_depth)?;
             }
 
             // Build the entry's ancestors between ascent and descent so the
             // current taxon is not included. Keep the full path for later ascents,
             // but skip root-rank ancestors (R, R1, R2, ...) before cloning.
             lineage = Some(
-                path.lineage()
+                self.path
+                    .lineage()
                     .iter()
                     .skip_while(|taxon| taxon.is_root_rank())
                     .cloned()
                     .collect(),
             );
-            path.descend(taxon.clone(), hierarchy_depth)?;
+            self.path.descend(taxon.clone(), hierarchy_depth)?;
         } else {
             // Leave the path unchanged, but still validate statistics before
             // reporting an unclassified row so malformed fields remain errors.
@@ -263,13 +336,8 @@ impl KrakenReportParser {
         ))
     }
 
-    fn parse_text<'a>(value: &'a [u8], field: &'static str) -> Result<&'a str, EntryFailure> {
-        str::from_utf8(value).map_err(|source| EntryFailure::InvalidUtf8 { field, source })
-    }
-
     fn parse_float(value: &[u8], field: &'static str) -> Result<f64, EntryFailure> {
-        let value = str::from_utf8(value.trim_ascii())
-            .map_err(|source| EntryFailure::InvalidUtf8 { field, source })?;
+        let value = Self::parse_text(value.trim_ascii(), field)?;
 
         value.parse().map_err(|source| EntryFailure::InvalidFloat {
             field,
@@ -279,8 +347,7 @@ impl KrakenReportParser {
     }
 
     fn parse_usize(value: &[u8], field: &'static str) -> Result<usize, EntryFailure> {
-        let value = str::from_utf8(value.trim_ascii())
-            .map_err(|source| EntryFailure::InvalidUtf8 { field, source })?;
+        let value = Self::parse_text(value.trim_ascii(), field)?;
 
         value
             .parse()
@@ -289,6 +356,14 @@ impl KrakenReportParser {
                 value: value.to_owned(),
                 source,
             })
+    }
+
+    fn parse_text<'a>(value: &'a [u8], field: &'static str) -> Result<&'a str, EntryFailure> {
+        if value.is_ascii() {
+            // SAFETY: each ASCII byte is a complete UTF-8 code point.
+            return Ok(unsafe { str::from_utf8_unchecked(value) });
+        }
+        str::from_utf8(value).map_err(|source| EntryFailure::InvalidUtf8 { field, source })
     }
 }
 
@@ -449,13 +524,12 @@ mod tests {
 
     #[test]
     fn unclassified_rows_return_unclassified_errors() {
-        let parser = KrakenReportParser::new();
-        let mut path = LineagePath::new();
+        let mut parser = KrakenReportParser::new();
         for minimizers in ["", "20\t5\t"] {
             for level in ["U", "U1"] {
                 let line = format!("20\t1\t1\t{minimizers}{level}\t0\tunclassified");
                 assert!(matches!(
-                    parser.parse_entry(line.as_bytes(), &mut path),
+                    parser.parse_entry(line.as_bytes()),
                     Err(ParseError::Unclassified)
                 ));
             }
@@ -557,21 +631,16 @@ mod tests {
 
     #[test]
     fn blank_unclassified_and_invalid_taxonomy_lines_preserve_lineage() {
-        let parser = KrakenReportParser::new();
         for line in [
             b" \t\r\n".as_slice(),
             b"20\t1\t1\tU\t0\tunclassified",
             b"broken",
             b"100\t4\t0\tG2\t02\t  Genus",
         ] {
-            let mut path = LineagePath::new();
-            parser
-                .parse_entry(b"100\t4\t0\tD\t2\tBacteria", &mut path)
-                .unwrap();
-            assert!(parser.parse_entry(line, &mut path).is_err());
-            let species = parser
-                .parse_entry(b"100\t4\t4\tS\t11\t  Species", &mut path)
-                .unwrap();
+            let mut parser = KrakenReportParser::new();
+            parser.parse_entry(b"100\t4\t0\tD\t2\tBacteria").unwrap();
+            assert!(parser.parse_entry(line).is_err());
+            let species = parser.parse_entry(b"100\t4\t4\tS\t11\t  Species").unwrap();
             assert_eq!(
                 species
                     .lineage()
@@ -586,21 +655,16 @@ mod tests {
 
     #[test]
     fn invalid_fragment_statistics_preserve_the_new_parent_for_descendants() {
-        let parser = KrakenReportParser::new();
         for minimizers in ["", "20\t5\t"] {
             for statistics in ["invalid\t4\t0", "100\tinvalid\t0", "100\t4\tinvalid"] {
-                let mut path = LineagePath::new();
-                parser
-                    .parse_entry(b"100\t4\t0\tD\t2\tBacteria", &mut path)
-                    .unwrap();
-                parser
-                    .parse_entry(b"100\t4\t0\tG\t10\t  Genus A", &mut path)
-                    .unwrap();
+                let mut parser = KrakenReportParser::new();
+                parser.parse_entry(b"100\t4\t0\tD\t2\tBacteria").unwrap();
+                parser.parse_entry(b"100\t4\t0\tG\t10\t  Genus A").unwrap();
                 let parent = format!("{statistics}\t{minimizers}G\t20\t  Genus B");
-                assert!(parser.parse_entry(parent.as_bytes(), &mut path).is_err());
+                assert!(parser.parse_entry(parent.as_bytes()).is_err());
 
                 let species = parser
-                    .parse_entry(b"100\t4\t4\tS\t21\t    Species B", &mut path)
+                    .parse_entry(b"100\t4\t4\tS\t21\t    Species B")
                     .unwrap();
                 assert_eq!(
                     species
@@ -617,26 +681,32 @@ mod tests {
 
     #[test]
     fn blank_lines_return_empty_line_errors() {
-        let parser = KrakenReportParser::new();
-        let mut path = LineagePath::new();
+        let mut parser = KrakenReportParser::new();
         for line in [b"".as_slice(), b" ", b"\t", b" \t\r\n\x0c"] {
             assert!(matches!(
-                parser.parse_entry(line, &mut path),
+                parser.parse_entry(line),
                 Err(ParseError::EmptyLine)
             ));
         }
     }
 
     #[test]
-    fn nonblank_malformed_lines_are_errors() {
-        let parser = KrakenReportParser::new();
-        let mut path = LineagePath::new();
-        for line in [b"broken".as_slice(), b" \tbroken\r", b"\0", b"\xc2\xa0"] {
+    fn reports_the_exact_count_for_invalid_column_layouts() {
+        let mut parser = KrakenReportParser::new();
+        for (line, expected) in [
+            (b"broken".as_slice(), 1),
+            (b" \tbroken\r", 2),
+            (b"\0", 1),
+            (b"\xc2\xa0", 1),
+            (b"1\t2\t3\t4\t5\t6\t7", 7),
+            (b"1\t2\t3\t4\t5\t6\t7\t8\t", 9),
+            (b"1\t2\t3\t4\t5\t6\t7\t8\t\t", 10),
+        ] {
             assert!(matches!(
-                parser.parse_entry(line, &mut path),
+                parser.parse_entry(line),
                 Err(ParseError::InvalidEntry(InvalidEntryError(
-                    EntryFailure::InvalidFieldCount { .. }
-                )))
+                    EntryFailure::InvalidFieldCount { actual }
+                ))) if actual == expected
             ));
         }
     }
@@ -672,6 +742,12 @@ mod tests {
                 ..
             }))
         ));
+    }
+
+    #[test]
+    fn preserves_multibyte_characters_in_taxon_names() {
+        let entries = parse("100\t1\t1\tS\t11\tSpecies β\n".as_bytes()).unwrap();
+        assert_eq!(entries[0].taxon().term(), "Species β");
     }
 
     #[test]
@@ -836,28 +912,23 @@ mod tests {
 
     #[test]
     fn a_second_top_level_taxon_returns_a_parse_error_without_changing_lineage() {
-        let parser = KrakenReportParser::new();
         for current_depth in [0, 1] {
             for (level, taxid) in [("R", "1"), ("D", "3")] {
-                let mut path = LineagePath::new();
-                parser
-                    .parse_entry(b"100\t4\t0\tR\t1\troot", &mut path)
-                    .unwrap();
+                let mut parser = KrakenReportParser::new();
+                parser.parse_entry(b"100\t4\t0\tR\t1\troot").unwrap();
                 if current_depth == 1 {
-                    parser
-                        .parse_entry(b"100\t4\t0\tD\t2\t  Bacteria", &mut path)
-                        .unwrap();
+                    parser.parse_entry(b"100\t4\t0\tD\t2\t  Bacteria").unwrap();
                 }
-                let lineage = path.lineage.clone();
+                let lineage = parser.path.lineage.clone();
                 let line = format!("100\t4\t0\t{level}\t{taxid}\tAnother top-level taxon");
                 assert!(matches!(
-                    parser.parse_entry(line.as_bytes(), &mut path),
+                    parser.parse_entry(line.as_bytes()),
                     Err(ParseError::InvalidEntry(InvalidEntryError(EntryFailure::InvalidLineagePath(
                         LineagePathError::InvalidDescent { current_depth: actual, target_depth: 0 }
                     )))) if actual == current_depth
                 ));
-                assert_eq!(path.lineage, lineage);
-                assert_eq!(path.depth, Some(current_depth));
+                assert_eq!(parser.path.lineage, lineage);
+                assert_eq!(parser.path.depth, Some(current_depth));
             }
         }
     }
@@ -865,19 +936,18 @@ mod tests {
     #[test]
     fn a_missing_immediate_parent_returns_a_parse_error() {
         for (parent_level, taxid) in [("D", "2"), ("R", "1")] {
-            let parser = KrakenReportParser::new();
-            let mut path = LineagePath::new();
+            let mut parser = KrakenReportParser::new();
             let parent = format!("100\t4\t0\t{parent_level}\t{taxid}\tParent");
-            let entry = parser.parse_entry(parent.as_bytes(), &mut path).unwrap();
+            let entry = parser.parse_entry(parent.as_bytes()).unwrap();
 
             assert!(matches!(
-                parser.parse_entry(b"100\t4\t4\tG\t10\t    Genus", &mut path),
+                parser.parse_entry(b"100\t4\t4\tG\t10\t    Genus"),
                 Err(ParseError::InvalidEntry(InvalidEntryError(
                     EntryFailure::InvalidLineagePath(LineagePathError::UnknownDepth { depth: 1 })
                 )))
             ));
-            assert_eq!(path.lineage, slice::from_ref(entry.taxon()));
-            assert_eq!(path.depth, Some(0));
+            assert_eq!(parser.path.lineage, slice::from_ref(entry.taxon()));
+            assert_eq!(parser.path.depth, Some(0));
         }
     }
 
@@ -895,35 +965,33 @@ mod tests {
 
     #[test]
     fn returning_above_the_first_known_ancestor_returns_a_parse_error() {
-        let parser = KrakenReportParser::new();
-        let mut path = LineagePath::new();
-        path.descend(taxon("G", "10"), 3).unwrap();
-        path.descend(taxon("S", "11"), 4).unwrap();
+        let mut parser = KrakenReportParser::new();
+        parser.path.descend(taxon("G", "10"), 3).unwrap();
+        parser.path.descend(taxon("S", "11"), 4).unwrap();
 
         assert!(matches!(
-            parser.parse_entry(b"100\t4\t0\tD\t2\t  Bacteria", &mut path),
+            parser.parse_entry(b"100\t4\t0\tD\t2\t  Bacteria"),
             Err(ParseError::InvalidEntry(InvalidEntryError(
                 EntryFailure::InvalidLineagePath(LineagePathError::UnknownDepth { depth: 0 })
             )))
         ));
-        assert_eq!(path.lineage, [taxon("G", "10"), taxon("S", "11")]);
-        assert_eq!(path.depth, Some(4));
+        assert_eq!(parser.path.lineage, [taxon("G", "10"), taxon("S", "11")]);
+        assert_eq!(parser.path.depth, Some(4));
     }
 
     #[test]
     fn an_indented_first_entry_returns_a_parse_error_without_changing_lineage() {
-        let parser = KrakenReportParser::new();
         for hierarchy_depth in [1, 3] {
-            let mut path = LineagePath::new();
+            let mut parser = KrakenReportParser::new();
             let line = format!("100\t4\t4\tG\t10\t{}Genus", "  ".repeat(hierarchy_depth));
             assert!(matches!(
-                parser.parse_entry(line.as_bytes(), &mut path),
+                parser.parse_entry(line.as_bytes()),
                 Err(ParseError::InvalidEntry(InvalidEntryError(EntryFailure::InvalidLineagePath(
                     LineagePathError::UnknownDepth { depth }
                 )))) if depth == hierarchy_depth - 1
             ));
-            assert!(path.lineage.is_empty());
-            assert_eq!(path.depth, None);
+            assert!(parser.path.lineage.is_empty());
+            assert_eq!(parser.path.depth, None);
         }
     }
 
@@ -963,42 +1031,38 @@ mod tests {
     }
 
     fn parse(contents: &[u8]) -> Result<Vec<KrakenReportEntry>, ParseError> {
-        let parser = KrakenReportParser::new();
-        let mut path = LineagePath::new();
+        let mut parser = KrakenReportParser::new();
         contents
             .strip_suffix(b"\n")
             .unwrap_or(contents)
             .split(|byte| *byte == b'\n')
-            .map(|line| parser.parse_entry(line, &mut path))
+            .map(|line| parser.parse_entry(line))
             .collect()
     }
 
     #[test]
     fn root_rank_ancestors_remain_available_for_path_traversal() {
-        let parser = KrakenReportParser::new();
-        let mut path = LineagePath::new();
+        let mut parser = KrakenReportParser::new();
         let entries = [
             "100\t4\t0\tR\t1\troot",
             "100\t4\t0\tR1\t131567\t  cellular organisms",
             "100\t4\t0\tR2\t10\t    Group",
             "100\t4\t4\tD\t2\t      Bacteria",
         ]
-        .map(|line| parser.parse_entry(line.as_bytes(), &mut path).unwrap());
+        .map(|line| parser.parse_entry(line.as_bytes()).unwrap());
         assert_eq!(
-            path.lineage(),
+            parser.path.lineage(),
             &entries
                 .iter()
                 .map(|entry| entry.taxon().clone())
                 .collect::<Vec<_>>()
         );
 
-        let archaea = parser
-            .parse_entry(b"100\t4\t4\tD\t3\t    Archaea", &mut path)
-            .unwrap();
+        let archaea = parser.parse_entry(b"100\t4\t4\tD\t3\t    Archaea").unwrap();
         assert!(archaea.lineage().is_empty());
-        assert_eq!(path.depth, Some(2));
+        assert_eq!(parser.path.depth, Some(2));
         assert_eq!(
-            path.lineage(),
+            parser.path.lineage(),
             &[
                 entries[0].taxon().clone(),
                 entries[1].taxon().clone(),

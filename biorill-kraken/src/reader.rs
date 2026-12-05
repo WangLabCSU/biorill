@@ -1,11 +1,10 @@
 // Coordinate report input, entry parsing and selection in report order.
-use std::io::{self, Read};
+use std::io::{BufReader, Read};
 
-use bytes::{Bytes, BytesMut};
-use memchr::memchr;
+use leftover::LeftoverReader;
 
 use crate::domain::{
-    EntrySpec, KrakenReport, KrakenReportEntry, KrakenReportParser, LineagePath, ParseError,
+    EntrySpec, KrakenReport, KrakenReportEntry, KrakenReportParser, ParseError, ParsingStep,
 };
 use crate::error::Error;
 
@@ -87,16 +86,14 @@ pub fn load_kreport<R: Read>(reader: R, entry_spec: EntrySpec) -> Result<KrakenR
 /// assert!(reader.read_entry()?.is_none());
 /// # Ok::<(), biorill_kraken::Error>(())
 /// ```
-pub struct KrakenReportReader<R> {
-    reader: LineReader<R>,
+pub struct KrakenReportReader<R: Read> {
+    reader: LeftoverReader<BufReader<R>>,
     parser: KrakenReportParser,
-    // Preserve the full taxonomic path between report lines.
-    path: LineagePath,
     entry_spec: EntrySpec,
 }
 
 impl<R: Read> KrakenReportReader<R> {
-    const BUFFER_SIZE: usize = 4 * 1024 * 1024;
+    const BUFFER_SIZE: usize = 8 << 10;
 
     /// Create a reader for all classified entries, including root entries.
     pub fn new(reader: R) -> Self {
@@ -135,16 +132,15 @@ impl<R: Read> KrakenReportReader<R> {
     /// with the requested input capacity in bytes.
     pub fn with_capacity_and_entry_spec(capacity: usize, entry_spec: EntrySpec, reader: R) -> Self {
         Self {
-            reader: LineReader::with_capacity(capacity, reader),
+            reader: LeftoverReader::new(BufReader::with_capacity(capacity.max(1), reader)),
             parser: KrakenReportParser::new(),
-            path: LineagePath::with_capacity(10),
             entry_spec,
         }
     }
 
     /// Number of physical lines read, including blank, unclassified and unselected rows.
     pub fn offset(&self) -> usize {
-        self.reader.offset()
+        self.parser.offset()
     }
 
     /// Read the next selected entry with its ancestor lineage.
@@ -157,34 +153,30 @@ impl<R: Read> KrakenReportReader<R> {
     /// Returns an [`Error`] if reading fails or a line cannot produce an entry,
     /// including blank and unclassified rows. Match [`ParseError::EmptyLine`] and
     /// [`ParseError::Unclassified`] to identify those two cases.
-    /// Reading can continue with the next line.
+    /// After a parsing error, the next call reads the following line.
+    /// After an I/O error, it resumes the interrupted line.
     /// Taxonomy conditions do not suppress errors in unselected rows.
     /// Malformed unclassified rows return their field validation error.
     /// A missing parent or a second top-level entry is a parsing error.
     pub fn read_entry(&mut self) -> Result<Option<KrakenReportEntry>, Error> {
-        while let Some(line) = self.reader.read_line() {
-            // offset counts delivered lines; a read failure belongs to the next
-            // physical line, including when part of that line is already buffered.
-            let line = line.map_err(|source| Error::Read {
-                line: self.offset() + 1,
+        loop {
+            let view = self.reader.fill_view().map_err(|source| Error::Read {
+                line: self.parser.offset() + 1,
                 source,
             })?;
-            // Parse every row before selection so unselected ancestors still
-            // advance the path and malformed rows still report their errors.
-            let entry = self
-                .parser
-                .parse_entry(&line, &mut self.path)
-                .map_err(|source| Error::Parse {
-                    // The line has been delivered, so offset now identifies it.
-                    line: self.offset(),
-                    source,
-                })?;
-            if !self.entry_spec.is_satisfied_by(&entry) {
-                continue;
+            // Parse before selecting: a filtered-out taxon can be the next entry's ancestor.
+            let step = self.parser.parse(view).map_err(|source| Error::Parse {
+                line: self.parser.offset(),
+                source,
+            })?;
+            match step {
+                ParsingStep::Entry(entry) if self.entry_spec.is_satisfied_by(&entry) => {
+                    return Ok(Some(entry));
+                }
+                ParsingStep::Continue | ParsingStep::Entry(_) => continue,
+                ParsingStep::Eof => return Ok(None),
             }
-            return Ok(Some(entry));
         }
-        Ok(None)
     }
 
     /// Iterate over the remaining selected entries in report order.
@@ -213,7 +205,7 @@ impl<R: Read> KrakenReportReader<R> {
 }
 
 /// An iterator over selected report entries with their ancestor lineages, in report order.
-pub struct Entries<'a, R> {
+pub struct Entries<'a, R: Read> {
     reader: &'a mut KrakenReportReader<R>,
 }
 
@@ -227,105 +219,12 @@ impl<R: Read> Iterator for Entries<'_, R> {
     }
 }
 
-// Split buffered input into LF/CRLF lines. Keep unfinished line bytes across
-// reads; remove terminators only once the complete line has been assembled.
-struct LineReader<R> {
-    reader: R,
-    // Number of delivered physical lines, including empty lines.
-    offset: usize,
-    buffer_size: usize,
-    // Unconsumed bytes from the current read; None triggers the next read.
-    buffer: Option<BytesMut>,
-    // Prefix of a line whose terminating LF has not yet been found.
-    leftover: Option<BytesMut>,
-}
-
-impl<R: Read> LineReader<R> {
-    fn with_capacity(capacity: usize, reader: R) -> Self {
-        Self {
-            reader,
-            offset: 0,
-            buffer: None,
-            // A zero-length read buffer could make nonempty input look exhausted.
-            buffer_size: capacity.max(1),
-            leftover: None,
-        }
-    }
-
-    fn offset(&self) -> usize {
-        self.offset
-    }
-
-    #[inline]
-    fn read_line(&mut self) -> Option<io::Result<Bytes>> {
-        loop {
-            if let Err(err) = self.fill_buf() {
-                return Some(Err(err));
-            };
-            if let Some(buffer) = self.buffer.as_mut() {
-                if let Some(pos) = memchr(b'\n', buffer) {
-                    // Consume LF with the line so it cannot produce an extra
-                    // empty line on the next call; leave later bytes buffered.
-                    let mut buf = buffer.split_to(pos + 1);
-                    let mut line = if let Some(mut leftover) = self.leftover.take() {
-                        leftover.extend_from_slice(&buf[..pos]);
-                        leftover
-                    } else {
-                        // Keep a slice of this buffer rather than copying the
-                        // line bytes into a separate accumulation buffer.
-                        buf.split_to(pos)
-                    };
-                    // CR and LF may arrive in different reads; strip CR after joining.
-                    if line.last() == Some(&b'\r') {
-                        line.truncate(line.len() - 1);
-                    }
-                    self.offset += 1;
-                    return Some(Ok(line.freeze()));
-                }
-
-                // Without LF, retain this chunk as an unfinished line. Reuse the
-                // first chunk directly and append subsequent chunks to it.
-                if let Some(left) = self.leftover.as_mut() {
-                    left.extend_from_slice(buffer);
-                    self.buffer = None
-                } else {
-                    std::mem::swap(&mut self.buffer, &mut self.leftover);
-                }
-            } else {
-                // At EOF, return a final unterminated line once. Its last byte
-                // is content: a trailing CR is removed only as part of CRLF above.
-                let left = self
-                    .leftover
-                    .take()
-                    .filter(|line| !line.is_empty())
-                    .map(|line| line.freeze());
-                if left.is_some() {
-                    self.offset += 1;
-                }
-                return left.map(Ok);
-            }
-        }
-    }
-
-    #[inline]
-    fn fill_buf(&mut self) -> io::Result<()> {
-        if self.buffer.is_none() {
-            // Retain leftover across read errors so retrying can complete the
-            // same physical line. Only successfully read bytes enter buffer.
-            let mut buffer = BytesMut::zeroed(self.buffer_size);
-            let nbytes = self.reader.read(&mut buffer)?;
-            if nbytes > 0 {
-                buffer.truncate(nbytes);
-                self.buffer = Some(buffer)
-            }
-        }
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::{error::Error as _, io::Cursor};
+    use std::{
+        error::Error as _,
+        io::{self, Cursor},
+    };
 
     use rustc_hash::FxHashSet as HashSet;
 
@@ -982,16 +881,51 @@ mod tests {
 
     #[test]
     fn crlf_lines_are_independent_of_read_boundaries() {
-        let input = b"\r\nBacteria\r\nSpecies\r\r\nFinal\r";
-        let expected = [b"".as_slice(), b"Bacteria", b"Species\r", b"Final\r"];
+        let input = b"100\t2\t0\tD\t2\tBacteria\r\n50\t1\t1\tS\t11\t  Species\r\r\n50\t1\t1\tS\t12\t  Final\r";
         for capacity in 1..=input.len() {
-            let mut reader = LineReader::with_capacity(capacity, input.as_slice());
-            let lines = std::iter::from_fn(|| reader.read_line())
-                .collect::<io::Result<Vec<_>>>()
-                .unwrap();
-            assert_eq!(lines, expected, "capacity {capacity}");
-            assert_eq!(reader.offset(), expected.len());
+            let mut reader = KrakenReportReader::with_capacity(capacity, input.as_slice());
+            let names: Vec<_> = reader
+                .entries()
+                .map(|entry| entry.unwrap().taxon().term().to_owned())
+                .collect();
+            assert_eq!(
+                names,
+                ["Bacteria", "Species\r", "Final\r"],
+                "capacity {capacity}"
+            );
+            assert_eq!(reader.offset(), 3);
         }
+    }
+
+    #[test]
+    fn retry_after_an_io_error_completes_the_same_entry() {
+        struct InterruptedOnce(bool);
+        impl Read for InterruptedOnce {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                if std::mem::take(&mut self.0) {
+                    Err(io::ErrorKind::Interrupted.into())
+                } else {
+                    Ok(0)
+                }
+            }
+        }
+
+        let input = b"100\t2\t2\tD\t2\tBac"
+            .as_slice()
+            .chain(InterruptedOnce(true))
+            .chain(b"teria\r\n".as_slice());
+        let mut reader = KrakenReportReader::with_capacity(4, input);
+        assert!(
+            matches!(reader.read_entry(), Err(Error::Read { line: 1, source })
+            if source.kind() == io::ErrorKind::Interrupted)
+        );
+        assert_eq!(reader.offset(), 0);
+        assert_eq!(
+            reader.read_entry().unwrap().unwrap().taxon().term(),
+            "Bacteria"
+        );
+        assert_eq!(reader.offset(), 1);
+        assert!(reader.read_entry().unwrap().is_none());
     }
 
     #[test]
