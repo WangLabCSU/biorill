@@ -9,7 +9,7 @@ use crate::error::{FastaError, FastqError, FormatError};
 
 const IUPAC_NUCLEOBASES: &[u8] = b"ACGTURYSWKMBDHVN";
 
-#[inline]
+#[inline(always)]
 pub(crate) fn check_single_line(field: &'static str, bytes: &[u8]) -> Result<(), FormatError> {
     if let Some(index) = memchr(b'\n', bytes) {
         return Err(FormatError::UnexpectedLineFeed { field, index });
@@ -50,7 +50,7 @@ pub(crate) fn check_seqid(seqid: &[u8], description: &[u8]) -> Result<(), Format
     Ok(())
 }
 
-#[inline]
+#[inline(always)]
 pub(crate) fn check_fastq_sequence(sequence: &[u8]) -> Result<(), FastqError> {
     static IUPAC_SHUFTI: LazyLock<Shufti> = LazyLock::new(|| {
         Shufti::with_case(true, IUPAC_NUCLEOBASES)
@@ -64,7 +64,7 @@ pub(crate) fn check_fastq_sequence(sequence: &[u8]) -> Result<(), FastqError> {
     Ok(())
 }
 
-#[inline]
+#[inline(always)]
 pub(crate) fn check_fasta_seq(sequence: &[u8]) -> Result<(), FormatError> {
     if let Some(index) = find_header_marker(sequence) {
         return Err(FormatError::UnexpectedGt {
@@ -119,7 +119,7 @@ pub(crate) fn check_fasta_sequence(sequence: &[u8]) -> Result<(), FastaError> {
     }
 }
 
-#[inline]
+#[inline(always)]
 pub(crate) fn check_quality(quality: &[u8]) -> Result<(), FastqError> {
     if let Some(index) = quality::check_quality(quality) {
         // SAFETY: the scan returned the index of a byte in this slice.
