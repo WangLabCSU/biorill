@@ -6,7 +6,7 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum FastaReadError {
     /// The underlying source failed while reading.
-    #[error("could not read FASTA input: {0}")]
+    #[error("An I/O error occurred while reading the FASTA input.\n{0}")]
     Read(#[from] io::Error),
     /// The input does not begin with a FASTA header.
     #[error("{source}")]
@@ -16,26 +16,26 @@ pub enum FastaReadError {
         source: FastaParseError,
     },
     /// Consuming the next record or blank line would exceed the largest byte offset.
-    #[error("FASTA input byte offset exceeds u64::MAX")]
+    #[error("Reading further would exceed the maximum 64-bit byte offset.")]
     OffsetOverflow,
 }
 
 /// The first nonblank input line did not start with `>`.
 #[derive(Debug, PartialEq, Eq, Error)]
-#[error("expected a FASTA header starting with '>' at byte offset {byte_offset}\n{text}")]
+#[error("The FASTA header at byte offset {offset} must start with '>'.\n{text}")]
 pub struct FastaParseError {
-    byte_offset: u64,
+    offset: u64,
     text: String,
 }
 
 impl FastaParseError {
-    pub(crate) fn new(byte_offset: u64, text: String) -> Self {
-        Self { byte_offset, text }
+    pub(crate) fn new(offset: u64, text: String) -> Self {
+        Self { offset, text }
     }
 
     /// Returns the zero-based byte offset of the rejected line in the input.
-    pub fn byte_offset(&self) -> u64 {
-        self.byte_offset
+    pub fn offset(&self) -> u64 {
+        self.offset
     }
 
     /// Returns the rejected line without its line ending. Invalid UTF-8 appears as `�`.
@@ -58,11 +58,11 @@ mod tests {
             .unwrap()
             .downcast_ref::<FastaParseError>()
             .unwrap();
-        assert_eq!(parsed.byte_offset(), 2);
+        assert_eq!(parsed.offset(), 2);
         assert_eq!(parsed.text(), "bad header");
         assert_eq!(
             error.to_string(),
-            "expected a FASTA header starting with '>' at byte offset 2\nbad header"
+            "The FASTA header at byte offset 2 must start with '>'.\nbad header"
         );
     }
 }

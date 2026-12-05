@@ -27,7 +27,7 @@ use super::FormatError;
 #[derive(Debug, PartialEq, Eq, Error)]
 pub enum FastaError {
     /// The record violates a FASTA format rule.
-    #[error("invalid FASTA: {0}")]
+    #[error("{0}")]
     Format(#[from] FormatError),
     /// A sequence byte falls outside the allowed alphabet.
     #[error("The FASTA sequence contains an unexpected '{}' at byte offset {index}.", escape_default(*.byte))]

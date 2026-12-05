@@ -1,5 +1,7 @@
 use thiserror::Error;
 
+use super::field_name;
+
 /// A FASTA or FASTQ record violates a format rule.
 /// Byte offsets are relative to the field containing the error.
 ///
@@ -16,7 +18,7 @@ use thiserror::Error;
 #[derive(Debug, PartialEq, Eq, Error)]
 pub enum FormatError {
     /// The field contains a line feed (`\n`).
-    #[error("{field}: unexpected line feed at byte offset {index}")]
+    #[error("The {} field contains a line feed at byte offset {index}.", field_name(.field))]
     UnexpectedLineFeed {
         /// The field containing the rejected byte.
         field: &'static str,
@@ -24,7 +26,7 @@ pub enum FormatError {
         index: usize,
     },
     /// The field ends a line with a literal carriage return (`\r`).
-    #[error("{field}: trailing carriage return at byte offset {index}")]
+    #[error("The {} ends with a carriage return at byte offset {index}.", field_name(.field))]
     TrailingCarriageReturn {
         /// The field containing the rejected byte.
         field: &'static str,
@@ -32,7 +34,7 @@ pub enum FormatError {
         index: usize,
     },
     /// An ASCII space occurs inside the sequence ID.
-    #[error("{field}: unexpected space at byte offset {index}")]
+    #[error("The {} contains a space at byte offset {index}.", field_name(.field))]
     UnexpectedSpace {
         /// The field containing the rejected byte.
         field: &'static str,
@@ -40,7 +42,7 @@ pub enum FormatError {
         index: usize,
     },
     /// A FASTA sequence line starts with `>`, which introduces a new header.
-    #[error("{field}: unexpected '>' at byte offset {index}")]
+    #[error("A line in the {field} starts with '>' at byte offset {index}.")]
     UnexpectedGt {
         /// The field containing the rejected byte.
         field: &'static str,
@@ -48,13 +50,24 @@ pub enum FormatError {
         index: usize,
     },
     /// The FASTQ sequence and quality have different byte lengths.
-    #[error("sequence and quality must have the same byte length (sequence: {sequence_len}, quality: {quality_len})")]
+    #[error(
+        "The sequence is {sequence_len} {} long and the quality field is {quality_len} {} long. Their lengths must match.",
+        byte_unit(*.sequence_len), byte_unit(*.quality_len)
+    )]
     LengthMismatch {
         /// The sequence length in bytes.
         sequence_len: usize,
         /// The quality length in bytes.
         quality_len: usize,
     },
+}
+
+fn byte_unit(len: usize) -> &'static str {
+    if len == 1 {
+        "byte"
+    } else {
+        "bytes"
+    }
 }
 
 #[cfg(test)]
@@ -69,7 +82,7 @@ mod tests {
         };
         assert_eq!(
             error.to_string(),
-            "sequence: unexpected '>' at byte offset 2"
+            "A line in the sequence starts with '>' at byte offset 2."
         );
     }
 }

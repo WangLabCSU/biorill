@@ -3,6 +3,8 @@ use std::fmt;
 use stringbytes::{FromUtf8Error, StringBytes, Utf8Error};
 use thiserror::Error;
 
+use super::field_name;
+
 /// A record field could not be borrowed as UTF-8 text.
 ///
 /// ```
@@ -12,9 +14,9 @@ use thiserror::Error;
 /// let error = fields.try_str_field().unwrap_err();
 /// assert_eq!(error.field, "header");
 /// assert_eq!(error.source.valid_up_to(), 1);
+/// assert_eq!(error.to_string(), "The header contains an invalid UTF-8 sequence at byte offset 1.");
 /// ```
 #[derive(Debug, Error)]
-#[error("{field}: {source}")]
 pub struct FieldUtf8Error {
     /// The name of the field containing invalid UTF-8.
     pub field: &'static str,
@@ -22,15 +24,32 @@ pub struct FieldUtf8Error {
     pub source: Utf8Error,
 }
 
+impl fmt::Display for FieldUtf8Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let reason = if self.source.error_len().is_some() {
+            "contains an invalid"
+        } else {
+            "ends with an incomplete"
+        };
+        write!(
+            f,
+            "The {} {reason} UTF-8 sequence at byte offset {}.",
+            field_name(self.field),
+            self.source.valid_up_to()
+        )
+    }
+}
+
 /// A record field could not be converted to an owned string.
 ///
 /// ```
 /// use biorill_fastx::fastq::FastqField;
 ///
-/// let fields = FastqField::new(vec![255], vec![], vec![], vec![]);
+/// let fields = FastqField::new(vec![b'r', 0xe2], vec![], vec![], vec![]);
 /// let error = fields.try_into_string_field().unwrap_err();
 /// assert_eq!(error.field, "header");
-/// assert_eq!(error.source.into_inner(), vec![255]);
+/// assert_eq!(error.to_string(), "The header ends with an incomplete UTF-8 sequence at byte offset 1.");
+/// assert_eq!(error.source.into_inner(), vec![b'r', 0xe2]);
 /// ```
 pub struct FieldFromUtf8Error<T> {
     /// The name of the field containing invalid UTF-8.

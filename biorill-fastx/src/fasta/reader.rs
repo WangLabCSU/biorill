@@ -31,7 +31,7 @@ use crate::fasta::{FastaField, FastaRecord};
 pub struct FastaReader<R: Read> {
     reader: BytesReader<R, DefaultPolicy>,
     parser: FastaParser,
-    byte_offset: u64,
+    offset: u64,
 }
 
 impl<R: Read> FastaReader<R> {
@@ -46,14 +46,24 @@ impl<R: Read> FastaReader<R> {
         Self {
             reader: BytesReader::with_capacity(capacity, source),
             parser: FastaParser::default(),
-            byte_offset: 0,
+            offset: 0,
         }
     }
 
-    /// Returns the number of input bytes consumed by complete records and skipped blank lines.
-    /// After a record is returned, this is the byte offset just past its last byte.
-    pub fn byte_offset(&self) -> u64 {
-        self.byte_offset
+    /// Returns the zero-based byte offset in the input.
+    /// It advances past each returned record and each skipped blank line, including their line endings.
+    ///
+    /// ```
+    /// use biorill_fastx::fasta::FastaReader;
+    ///
+    /// let mut reader = FastaReader::new(b">a\r\nAC\r\n>b\n".as_slice());
+    /// assert_eq!(reader.offset(), 0);
+    /// assert_eq!(reader.slice_record()?.unwrap().header(), b"a");
+    /// assert_eq!(reader.offset(), 8);
+    /// # Ok::<(), biorill_fastx::error::FastaReadError>(())
+    /// ```
+    pub fn offset(&self) -> u64 {
+        self.offset
     }
 
     /// Borrows the next complete record, or returns `None` at EOF.
@@ -105,7 +115,7 @@ impl<R: Read> FastaReader<R> {
             if buf.is_empty() {
                 return Ok(None);
             }
-            match self.parser.parse(buf, eof, self.byte_offset)? {
+            match self.parser.parse(buf, eof, self.offset)? {
                 ParsingStep::Complete {
                     len,
                     header_end,
@@ -131,8 +141,8 @@ impl<R: Read> FastaReader<R> {
     }
 
     fn advance_offset(&mut self, len: usize) -> Result<(), FastaReadError> {
-        self.byte_offset = self
-            .byte_offset
+        self.offset = self
+            .offset
             .checked_add(len as u64)
             .ok_or(FastaReadError::OffsetOverflow)?;
         Ok(())
@@ -173,17 +183,17 @@ mod tests {
             assert_eq!(record.desc(), b" note");
             assert!(record.sequence().eq([b"AC".as_slice(), b"", b"G>T"]));
             assert_eq!(record.into_parts().0, first);
-            assert_eq!(reader.byte_offset(), 22);
+            assert_eq!(reader.offset(), 22);
             assert_eq!(
                 reader.vec_record().unwrap().unwrap().into_parts().0,
                 b">b\n"
             );
-            assert_eq!(reader.byte_offset(), 25);
+            assert_eq!(reader.offset(), 25);
             assert_eq!(
                 reader.vec_record().unwrap().unwrap().into_parts().0,
                 b">last"
             );
-            assert_eq!(reader.byte_offset(), 30);
+            assert_eq!(reader.offset(), 30);
             assert!(reader.slice_record().unwrap().is_none());
         }
     }
@@ -195,9 +205,9 @@ mod tests {
             let Err(FastaReadError::Parse { source }) = reader.slice_record() else {
                 panic!("expected an invalid FASTA header");
             };
-            assert_eq!(source.byte_offset(), 4);
+            assert_eq!(source.offset(), 4);
             assert_eq!(source.text(), "no header");
-            assert_eq!(reader.byte_offset(), 4);
+            assert_eq!(reader.offset(), 4);
         }
     }
 
@@ -205,7 +215,7 @@ mod tests {
     fn blank_input_has_no_records() {
         let mut reader = FastaReader::new(b"\n\r\n \t".as_slice());
         assert!(reader.slice_record().unwrap().is_none());
-        assert_eq!(reader.byte_offset(), 5);
+        assert_eq!(reader.offset(), 5);
         assert!(reader.vec_field().unwrap().is_none());
     }
 
@@ -229,24 +239,24 @@ mod tests {
         assert!(
             matches!(reader.slice_record(), Err(FastaReadError::Read(e)) if e.kind() == io::ErrorKind::Interrupted)
         );
-        assert_eq!(reader.byte_offset(), 0);
+        assert_eq!(reader.offset(), 0);
         let field = reader.vec_field().unwrap().unwrap();
         assert!(field.sequence().eq([b"ACGT"]));
-        assert_eq!(reader.byte_offset(), 8);
+        assert_eq!(reader.offset(), 8);
     }
 
     #[test]
     fn a_record_beyond_the_maximum_offset_can_be_retried_without_wrapping() {
         let mut reader = FastaReader::new(b">a\n>b\n".as_slice());
-        reader.byte_offset = u64::MAX - 3;
+        reader.offset = u64::MAX - 3;
         assert_eq!(reader.slice_record().unwrap().unwrap().header(), b"a");
-        assert_eq!(reader.byte_offset(), u64::MAX);
+        assert_eq!(reader.offset(), u64::MAX);
         for _ in 0..2 {
             assert!(matches!(
                 reader.slice_record(),
                 Err(FastaReadError::OffsetOverflow)
             ));
-            assert_eq!(reader.byte_offset(), u64::MAX);
+            assert_eq!(reader.offset(), u64::MAX);
         }
     }
 

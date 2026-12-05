@@ -800,7 +800,7 @@ mod tests {
         );
         assert_eq!(
             error.to_string(),
-            "invalid FASTQ quality at byte offset 1: found b' ', expected '!' through '~'"
+            "The FASTQ quality field contains an unexpected ' ' at byte offset 1. Quality characters must range from '!' to '~'."
         );
     }
 

@@ -17,23 +17,23 @@ pub struct FastqParseError {
 #[derive(Debug, PartialEq, Eq, Error)]
 pub enum FastqParseErrorKind {
     /// The first line does not start with `@`.
-    #[error("expected a FASTQ header starting with '@'")]
+    #[error("The FASTQ header must start with '@'.")]
     InvalidHeader,
     /// The record violates a FASTQ format rule.
     #[error("{0}")]
     Format(#[from] FormatError),
     /// The third line does not start with `+`.
-    #[error("expected a separator starting with '+'")]
+    #[error("The FASTQ separator must start with '+'.")]
     InvalidSeparator,
     /// The input ended before the sequence line.
-    #[error("input ended before the sequence line")]
+    #[error("The FASTQ input ended before the sequence line.")]
     MissingSequence,
     /// The input ended before the separator line.
-    #[error("input ended before the separator line")]
+    #[error("The FASTQ input ended before the separator line.")]
     MissingSeparator,
     /// The input ended before the quality line. A nonempty third line without
     /// a final newline also reports this error, even if it starts with a byte other than `+`.
-    #[error("input ended before the quality line")]
+    #[error("The FASTQ input ended before the quality line.")]
     MissingQuality,
 }
 
@@ -75,11 +75,8 @@ impl FastqParseError {
 
 impl fmt::Display for FastqParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.kind == FastqParseErrorKind::InvalidHeader {
-            writeln!(f, "{} (lines read: {})", self.kind, self.line)?;
-        } else {
-            writeln!(f, "FASTQ record (lines read: {}): {}", self.line, self.kind)?;
-        }
+        let unit = if self.line == 1 { "line" } else { "lines" };
+        writeln!(f, "{} The reader has read {} {unit}.", self.kind, self.line)?;
         f.write_str(&self.record)
     }
 }
@@ -133,25 +130,25 @@ mod tests {
                 InvalidSeparator,
                 3,
                 "@r\nAC\n",
-                "expected a separator starting with '+'",
+                "The FASTQ separator must start with '+'.",
             ),
             (
                 MissingSequence,
                 0,
                 "@r",
-                "input ended before the sequence line",
+                "The FASTQ input ended before the sequence line.",
             ),
             (
                 MissingSeparator,
                 2,
                 "@r\n",
-                "input ended before the separator line",
+                "The FASTQ input ended before the separator line.",
             ),
             (
                 MissingQuality,
                 3,
                 "@r\nAC\n+",
-                "input ended before the quality line",
+                "The FASTQ input ended before the quality line.",
             ),
             (
                 FormatError::LengthMismatch {
@@ -161,13 +158,13 @@ mod tests {
                 .into(),
                 4,
                 "@r\nAC\n+\n!",
-                "sequence and quality must have the same byte length (sequence: 2, quality: 1)",
+                "The sequence is 2 bytes long and the quality field is 1 byte long. Their lengths must match.",
             ),
         ] {
             let error = FastqParseError::new(kind, line, record.into());
             assert_eq!(
                 error.to_string(),
-                format!("FASTQ record (lines read: {line}): {reason}\n{record}")
+                format!("{reason} The reader has read {line} lines.\n{record}")
             );
         }
     }
@@ -179,7 +176,9 @@ mod tests {
             FastqParseError::new(FastqParseErrorKind::InvalidHeader, 1, format!("{prefix}末"));
         assert_eq!(
             error.to_string(),
-            format!("expected a FASTQ header starting with '@' (lines read: 1)\n{prefix}末")
+            format!(
+                "The FASTQ header must start with '@'. The reader has read 1 line.\n{prefix}末"
+            )
         );
     }
 }

@@ -14,7 +14,7 @@ use super::FormatError;
 #[derive(Debug, PartialEq, Eq, Error)]
 pub enum FastqError {
     /// The record violates a FASTQ format rule.
-    #[error("invalid FASTQ: {0}")]
+    #[error("{0}")]
     Format(#[from] FormatError),
     /// A sequence byte falls outside the allowed alphabet.
     #[error("The FASTQ sequence contains an unexpected '{}' at byte offset {index}.", escape_default(*.byte))]
@@ -25,7 +25,7 @@ pub enum FastqError {
         byte: u8,
     },
     /// The quality check found a byte outside the printable Phred+33 range.
-    #[error("invalid FASTQ quality at byte offset {index}: found b'{}', expected '!' through '~'", escape_default(*.byte))]
+    #[error("The FASTQ quality field contains an unexpected '{}' at byte offset {index}. Quality characters must range from '!' to '~'.", escape_default(*.byte))]
     Quality {
         /// Zero-based byte offset in the quality scores.
         index: usize,
@@ -47,7 +47,7 @@ mod tests {
         });
         assert_eq!(
             error.to_string(),
-            "invalid FASTQ: sequence: unexpected line feed at byte offset 2"
+            "The sequence field contains a line feed at byte offset 2."
         );
     }
 
@@ -59,7 +59,7 @@ mod tests {
         };
         assert_eq!(
             error.to_string(),
-            r"invalid FASTQ quality at byte offset 1: found b'\xff', expected '!' through '~'"
+            r"The FASTQ quality field contains an unexpected '\xff' at byte offset 1. Quality characters must range from '!' to '~'."
         );
     }
 }

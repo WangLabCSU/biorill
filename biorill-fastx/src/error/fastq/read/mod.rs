@@ -13,7 +13,7 @@ pub use self::parse::{FastqParseError, FastqParseErrorKind};
 #[derive(Debug, Error)]
 pub enum FastqReadError {
     /// The input failed while reading bytes for a record.
-    #[error("could not read FASTQ input: {source}")]
+    #[error("An I/O error occurred while reading the FASTQ input.\n{source}")]
     Read {
         /// The underlying input failure.
         #[from]
@@ -42,7 +42,7 @@ mod tests {
         };
         assert_eq!(
             error.to_string(),
-            "expected a FASTQ header starting with '@' (lines read: 42)\nSEQ_ID"
+            "The FASTQ header must start with '@'. The reader has read 42 lines.\nSEQ_ID"
         );
         assert!(error.source().unwrap().is::<FastqParseError>());
     }
@@ -55,7 +55,7 @@ mod tests {
         ));
         assert_eq!(
             error.to_string(),
-            "could not read FASTQ input: truncated input"
+            "An I/O error occurred while reading the FASTQ input.\ntruncated input"
         );
         assert_eq!(
             error

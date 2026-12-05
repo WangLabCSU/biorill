@@ -28,7 +28,7 @@ impl FastaParser {
         &mut self,
         buf: &[u8],
         eof: bool,
-        byte_offset: u64,
+        offset: u64,
     ) -> Result<ParsingStep, FastaParseError> {
         let sequence_start = if let Some(start) = self.sequence_start {
             start
@@ -49,7 +49,7 @@ impl FastaParser {
                     return Ok(ParsingStep::Skip(end));
                 }
                 return Err(FastaParseError::new(
-                    byte_offset,
+                    offset,
                     String::from_utf8_lossy(line).into_owned(),
                 ));
             }
