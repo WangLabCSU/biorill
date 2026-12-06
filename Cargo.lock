@@ -6,12 +6,25 @@ version = 4
 name = "biorill"
 version = "0.0.1"
 dependencies = [
- "biorill-fastx",
+ "biorill-fasta",
+ "biorill-fastq",
  "biorill-kraken",
 ]
 
 [[package]]
-name = "biorill-fastx"
+name = "biorill-fasta"
+version = "0.0.1"
+dependencies = [
+ "bytes",
+ "bytesetscan",
+ "bytesreader",
+ "memchr",
+ "stringbytes",
+ "thiserror",
+]
+
+[[package]]
+name = "biorill-fastq"
 version = "0.0.1"
 dependencies = [
  "bytes",

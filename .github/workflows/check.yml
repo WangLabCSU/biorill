@@ -5,6 +5,10 @@ permissions:
 jobs:
   policy:
     runs-on: ubuntu-latest
+    env:
+      FEATURES: >-
+        biorill/fasta biorill/fastq biorill/kraken biorill/simdutf8
+        biorill-fasta/bytes biorill-fastq/bytes
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,10 +25,10 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           TIP: ${{ github.event.pull_request.head.sha || github.sha }}
         run: python3 tools/check_policy.py commits "$BASE..$TIP"
-      - run: cargo clippy --locked --workspace --all-targets --features biorill/fastx,biorill/kraken,biorill/simdutf8,biorill-fastx/bytes -- -D missing_docs -D clippy::items_after_test_module -D clippy::missing_safety_doc -D clippy::undocumented_unsafe_blocks
+      - run: cargo clippy --locked --workspace --all-targets --features "$FEATURES" -- -D missing_docs -D clippy::items_after_test_module -D clippy::missing_safety_doc -D clippy::undocumented_unsafe_blocks
       - run: cargo test --locked --workspace
-      - run: cargo test --locked --workspace --features biorill/fastx,biorill/kraken,biorill/simdutf8,biorill-fastx/bytes
-      - run: cargo doc --locked --workspace --no-deps --features biorill/fastx,biorill/kraken,biorill/simdutf8,biorill-fastx/bytes
+      - run: cargo test --locked --workspace --features "$FEATURES"
+      - run: cargo doc --locked --workspace --no-deps --features "$FEATURES"
         env:
           RUSTDOCFLAGS: -D rustdoc::broken_intra_doc_links
   target-safety:
@@ -46,7 +50,7 @@ jobs:
         env:
           CHANNEL: ${{ matrix.channel }}
           TARGET: ${{ matrix.target }}
-      - run: cargo "+$CHANNEL" clippy --locked -p biorill-fastx --all-targets --target "$TARGET" --features "$FEATURES" -- -D clippy::undocumented_unsafe_blocks -D clippy::missing_safety_doc
+      - run: cargo "+$CHANNEL" clippy --locked -p biorill-fasta -p biorill-fastq --all-targets --target "$TARGET" --features "$FEATURES" -- -D clippy::undocumented_unsafe_blocks -D clippy::missing_safety_doc
         env:
           CHANNEL: ${{ matrix.channel }}
           TARGET: ${{ matrix.target }}
