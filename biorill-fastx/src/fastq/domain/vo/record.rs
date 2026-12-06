@@ -432,7 +432,7 @@ impl<T: StringBytes> FastqRecord<T> {
 
     /// Appends the record to `buf` in the same FASTQ format as [`Self::write`].
     /// Copies the field contents and grows the vector if needed.
-    #[inline(always)]
+    #[inline]
     pub fn encode_into_vec(&self, buf: &mut Vec<u8>) {
         if let Some(record) = self.lf_terminated_bytes() {
             buf.extend_from_slice(record);

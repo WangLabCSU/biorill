@@ -85,7 +85,7 @@ impl<R: Read> FastqReader<R> {
     /// invalid or incomplete record. A parse error leaves the input available
     /// for retry without skipping the record. Returns [`FastqReadError::OffsetOverflow`]
     /// if an input position would exceed `u64::MAX`.
-    #[inline(always)]
+    #[inline]
     pub fn slice_record(&mut self) -> Result<Option<FastqRecord<&[u8]>>, FastqReadError> {
         self.read_with(|reader, consumed| reader.take_view(..consumed, None))
     }
@@ -95,7 +95,7 @@ impl<R: Read> FastqReader<R> {
     ///
     /// # Errors
     /// Returns the same errors as [`Self::slice_record`].
-    #[inline(always)]
+    #[inline]
     pub fn vec_record(&mut self) -> Result<Option<FastqRecord<Vec<u8>>>, FastqReadError> {
         self.read_with(|reader, consumed| reader.take_view(..consumed, None).to_vec())
     }
@@ -121,7 +121,7 @@ impl<R: Read> FastqReader<R> {
     /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
     #[cfg(feature = "bytes")]
-    #[inline(always)]
+    #[inline]
     pub fn bytes_mut_record(&mut self) -> Result<Option<FastqRecord<BytesMut>>, FastqReadError> {
         self.read_with(|reader, consumed| reader.take_bytes(..consumed, None))
     }
@@ -144,7 +144,7 @@ impl<R: Read> FastqReader<R> {
     /// assert_eq!(field.sep, b"r");
     /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
-    #[inline(always)]
+    #[inline]
     pub fn slice_field(&mut self) -> Result<Option<FastqField<&[u8]>>, FastqReadError> {
         Ok(self.slice_record()?.map(FastqField::from))
     }
@@ -167,7 +167,7 @@ impl<R: Read> FastqReader<R> {
     /// assert_eq!(field.seq, b"AC");
     /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
-    #[inline(always)]
+    #[inline]
     pub fn vec_field(&mut self) -> Result<Option<FastqField<Vec<u8>>>, FastqReadError> {
         Ok(self.slice_field()?.map(FastqField::into_vec_field))
     }

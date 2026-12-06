@@ -76,13 +76,13 @@ impl<R: Read> FastaReader<R> {
     /// if the first nonblank line lacks a `>` marker.
     /// Returns [`FastaReadError::OffsetOverflow`] if the byte count would exceed `u64::MAX`.
     /// Reading again after a parse error retries that same line.
-    #[inline(always)]
+    #[inline]
     pub fn slice_record(&mut self) -> Result<Option<FastaRecord<&[u8]>>, FastaReadError> {
         self.read_with(|reader, len| reader.take_view(..len, None))
     }
 
     /// Copies the next complete record into its own vector. Returns `None` at EOF.
-    #[inline(always)]
+    #[inline]
     pub fn vec_record(&mut self) -> Result<Option<FastaRecord<Vec<u8>>>, FastaReadError> {
         self.read_with(|reader, len| reader.take_view(..len, None).to_vec())
     }
@@ -90,20 +90,20 @@ impl<R: Read> FastaReader<R> {
     /// Takes ownership of the next record without copying its completed bytes.
     /// Returns `None` at EOF. Reading may allocate or move buffered data.
     #[cfg(feature = "bytes")]
-    #[inline(always)]
+    #[inline]
     pub fn bytes_mut_record(&mut self) -> Result<Option<FastaRecord<BytesMut>>, FastaReadError> {
         self.read_with(|reader, len| reader.take_bytes(..len, None))
     }
 
     /// Borrows the next header and sequence with its original wrapping.
-    #[inline(always)]
+    #[inline]
     pub fn slice_field(&mut self) -> Result<Option<FastaField<&[u8]>>, FastaReadError> {
         Ok(self.slice_record()?.map(FastaField::from))
     }
 
     /// Copies the next header text and sequence body into separate vectors.
     /// The sequence keeps its original line endings. Returns `None` at EOF.
-    #[inline(always)]
+    #[inline]
     pub fn vec_field(&mut self) -> Result<Option<FastaField<Vec<u8>>>, FastaReadError> {
         Ok(self.slice_field()?.map(FastaField::into_vec_field))
     }
