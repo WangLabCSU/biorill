@@ -170,14 +170,14 @@ impl TaxonSpec {
             return Ok(rank.into());
         }
 
-        if let Ok(level) = TaxonLevel::parse(&value) {
+        if let Ok(level) = value.parse::<TaxonLevel>() {
             return Ok(level.into());
         }
 
         // Split only the first separator so later "__" sequences remain in the
         // name. Commit to this form only when both parts can be interpreted.
         if let Some((level, term)) = value.split_once("__").filter(|(_, term)| !term.is_empty()) {
-            if let Ok(level) = TaxonLevel::parse(level) {
+            if let Ok(level) = level.parse::<TaxonLevel>() {
                 return Ok(Self(TaxonSpecInner::TaxonLevelAndTaxonTerm {
                     level,
                     term: term.to_owned(),
@@ -324,7 +324,7 @@ mod tests {
         ]
         .map(|(level, taxid, term)| {
             Taxon::new(
-                TaxonLevel::parse(level).unwrap(),
+                level.parse::<TaxonLevel>().unwrap(),
                 Taxid::new(taxid.to_owned()).unwrap(),
                 term.to_owned(),
             )
@@ -477,7 +477,7 @@ mod tests {
     #[test]
     fn taxa_match_by_taxid_or_ranked_name() {
         let taxon = Taxon::new(
-            TaxonLevel::parse("D").unwrap(),
+            "D".parse::<TaxonLevel>().unwrap(),
             Taxid::new("2".into()).unwrap(),
             "Bacteria".to_owned(),
         );
@@ -499,7 +499,7 @@ mod tests {
         assert_eq!(
             TaxonSpec::parse("D__Bacteria".into()).unwrap().0,
             TaxonSpecInner::TaxonLevelAndTaxonTerm {
-                level: TaxonLevel::parse("D").unwrap(),
+                level: "D".parse::<TaxonLevel>().unwrap(),
                 term: "Bacteria".to_owned(),
             }
         );
@@ -523,7 +523,7 @@ mod tests {
             ("G1", "Genus", false),
         ] {
             let taxon = Taxon::new(
-                TaxonLevel::parse(rank).unwrap(),
+                rank.parse::<TaxonLevel>().unwrap(),
                 Taxid::new("10".into()).unwrap(),
                 name.to_owned(),
             );
@@ -533,7 +533,7 @@ mod tests {
 
     fn taxon(level: &str, term: &str) -> Taxon {
         Taxon::new(
-            TaxonLevel::parse(level).unwrap(),
+            level.parse::<TaxonLevel>().unwrap(),
             Taxid::new("10".into()).unwrap(),
             term.into(),
         )

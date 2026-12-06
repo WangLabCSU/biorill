@@ -1,6 +1,7 @@
 use std::error::Error as StdError;
 use std::fmt;
 use std::num::ParseIntError;
+use std::str::FromStr;
 
 use thiserror::Error;
 
@@ -102,8 +103,24 @@ pub struct TaxonLevel {
     depth: u8,
 }
 
-impl TaxonLevel {
-    pub(crate) fn parse(level: &str) -> Result<Self, TaxonLevelParseError> {
+impl FromStr for TaxonLevel {
+    type Err = TaxonLevelParseError;
+
+    /// Parses a Kraken report rank code such as `G` or `G2`.
+    ///
+    /// The optional depth is a decimal integer from 0 to 255. A single zero
+    /// denotes the major rank itself. Signs and leading zeros are rejected.
+    ///
+    /// ```
+    /// use biorill_kraken_report::{Rank, TaxonLevel};
+    ///
+    /// let level: TaxonLevel = "G2".parse()?;
+    /// assert_eq!(level.rank(), &Rank::Genus);
+    /// assert_eq!(level.depth(), 2);
+    /// assert!("G02".parse::<TaxonLevel>().is_err());
+    /// # Ok::<(), biorill_kraken_report::TaxonLevelParseError>(())
+    /// ```
+    fn from_str(level: &str) -> Result<Self, Self::Err> {
         let mut chars = level.chars();
         let rank = match chars.next().ok_or(TaxonLevelParseError::Empty)? {
             'U' => Rank::Unclassified,
@@ -130,7 +147,9 @@ impl TaxonLevel {
         }
         Ok(Self::with_depth(depth.parse()?, rank))
     }
+}
 
+impl TaxonLevel {
     fn with_depth(depth: u8, rank: Rank) -> Self {
         Self { rank, depth }
     }
@@ -194,18 +213,23 @@ impl fmt::Display for TaxonLevel {
 
 /// A taxonomic level could not be parsed.
 #[derive(Error)]
-pub(crate) enum TaxonLevelParseError {
+pub enum TaxonLevelParseError {
+    /// The input was empty.
     #[error("Missing taxonomic rank")]
     Empty,
 
+    /// The first character was not a recognized rank abbreviation.
     #[error("Invalid taxonomic rank, expected U, R, D, K, P, C, O, F, G or S")]
     InvalidRank,
 
+    /// The depth started with a plus sign or contained a leading zero.
     #[error("Invalid rank depth, expected decimal digits without a sign or leading zeros")]
     InvalidDepthFormat,
 
+    /// The depth could not be parsed as an unsigned eight-bit integer.
     #[error("Invalid rank depth, expected decimal digits from 0 to 255")]
     InvalidDepthInt {
+        /// The underlying integer parse error.
         #[from]
         source: ParseIntError,
     },
@@ -275,7 +299,7 @@ mod tests {
 
     #[test]
     fn taxon_level_parse_error_reports_expected_abbreviations() {
-        let error = TaxonLevel::parse("X").unwrap_err();
+        let error = "X".parse::<TaxonLevel>().unwrap_err();
         assert_eq!(
             error.to_string(),
             "Invalid taxonomic rank, expected U, R, D, K, P, C, O, F, G or S"
@@ -292,7 +316,7 @@ mod tests {
     #[test]
     fn taxon_level_parsing_preserves_rank_and_depth() {
         let rank = TaxonLevel::with_depth(2, Rank::Genus);
-        assert_eq!(rank, TaxonLevel::parse("G2").unwrap());
+        assert_eq!(rank, "G2".parse::<TaxonLevel>().unwrap());
         assert_eq!(rank.rank(), &Rank::Genus);
         assert_eq!(rank.depth(), 2);
         assert_eq!(TaxonLevel::new(Rank::Genus).depth(), 0);
@@ -301,21 +325,24 @@ mod tests {
     #[test]
     fn root_check_accepts_root_without_an_intermediate_depth() {
         for level in ["R", "R0"] {
-            assert!(TaxonLevel::parse(level).unwrap().is_root(), "{level}");
+            assert!(level.parse::<TaxonLevel>().unwrap().is_root(), "{level}");
         }
     }
 
     #[test]
     fn root_check_rejects_intermediate_depths() {
         for level in ["R1", "R2", "R255"] {
-            assert!(!TaxonLevel::parse(level).unwrap().is_root(), "{level}");
+            assert!(!level.parse::<TaxonLevel>().unwrap().is_root(), "{level}");
         }
     }
 
     #[test]
     fn root_rank_check_accepts_root_and_intermediate_depths() {
         for level in ["R", "R0", "R1", "R2", "R255"] {
-            assert!(TaxonLevel::parse(level).unwrap().is_root_rank(), "{level}");
+            assert!(
+                level.parse::<TaxonLevel>().unwrap().is_root_rank(),
+                "{level}"
+            );
         }
     }
 
@@ -325,7 +352,7 @@ mod tests {
             for depth in ["", "0", "1", "2", "255"] {
                 let level = format!("{rank}{depth}");
                 assert!(
-                    !TaxonLevel::parse(&level).unwrap().is_root_rank(),
+                    !level.parse::<TaxonLevel>().unwrap().is_root_rank(),
                     "{level}"
                 );
             }
@@ -334,7 +361,7 @@ mod tests {
 
     #[test]
     fn unclassified_check_accepts_intermediate_depths() {
-        assert!(TaxonLevel::parse("U1").unwrap().is_unclassified());
+        assert!("U1".parse::<TaxonLevel>().unwrap().is_unclassified());
     }
 
     #[test]
@@ -352,13 +379,13 @@ mod tests {
             (Rank::Species, "S"),
         ] {
             let taxon_level = TaxonLevel::new(rank.clone());
-            assert_eq!(TaxonLevel::parse(abbreviation).unwrap(), taxon_level);
+            assert_eq!(abbreviation.parse::<TaxonLevel>().unwrap(), taxon_level);
             assert_eq!(taxon_level.to_string(), abbreviation);
             assert_eq!(taxon_level.depth(), 0);
             for depth in 1..=255 {
                 let taxon_level = TaxonLevel::with_depth(depth, rank.clone());
                 let text = format!("{abbreviation}{depth}");
-                assert_eq!(TaxonLevel::parse(&text).unwrap(), taxon_level);
+                assert_eq!(text.parse::<TaxonLevel>().unwrap(), taxon_level);
                 assert_eq!(taxon_level.depth(), depth);
                 assert_eq!(taxon_level.to_string(), text);
             }
@@ -369,8 +396,8 @@ mod tests {
     fn taxon_level_parsing_treats_a_single_zero_as_no_intermediate_level() {
         for abbreviation in ["U", "R", "D", "K", "P", "C", "O", "F", "G", "S"] {
             let text = format!("{abbreviation}0");
-            let rank = TaxonLevel::parse(&text).unwrap();
-            assert_eq!(rank, TaxonLevel::parse(abbreviation).unwrap(), "{text}");
+            let rank = text.parse::<TaxonLevel>().unwrap();
+            assert_eq!(rank, abbreviation.parse::<TaxonLevel>().unwrap(), "{text}");
             assert_eq!(rank.depth(), 0, "{text}");
             assert_eq!(rank.to_string(), abbreviation);
         }
@@ -381,7 +408,7 @@ mod tests {
         for abbreviation in ["U", "R", "D", "K", "P", "C", "O", "F", "G", "S"] {
             for depth in ["00", "01", "02", "002", "0255"] {
                 let text = format!("{abbreviation}{depth}");
-                assert!(TaxonLevel::parse(&text).is_err(), "{text}");
+                assert!(text.parse::<TaxonLevel>().is_err(), "{text}");
             }
         }
     }
@@ -390,7 +417,7 @@ mod tests {
     fn equivalent_taxon_level_values_have_the_same_hash_identity() {
         let unique: HashSet<_> = [
             TaxonLevel::with_depth(2, Rank::Genus),
-            TaxonLevel::parse("G2").unwrap(),
+            "G2".parse::<TaxonLevel>().unwrap(),
         ]
         .into_iter()
         .collect();
@@ -401,7 +428,7 @@ mod tests {
     fn taxon_level_values_sort_by_rank_then_depth() {
         let mut ranks = ["S", "G10", "G2", "G", "D", "R", "U", "G1"]
             .into_iter()
-            .map(|rank| TaxonLevel::parse(rank).unwrap())
+            .map(|rank| rank.parse::<TaxonLevel>().unwrap())
             .collect::<Vec<_>>();
         ranks.sort();
         assert_eq!(
@@ -416,7 +443,7 @@ mod tests {
             ("G256", IntErrorKind::PosOverflow),
             ("Gx", IntErrorKind::InvalidDigit),
         ] {
-            let error = TaxonLevel::parse(rank).unwrap_err();
+            let error = rank.parse::<TaxonLevel>().unwrap_err();
             let TaxonLevelParseError::InvalidDepthInt { source } = &error else {
                 panic!("expected an invalid depth error for {rank}");
             };
@@ -428,7 +455,7 @@ mod tests {
     #[test]
     fn invalid_depth_display_reports_the_expected_range() {
         for rank in ["G256", "Gx"] {
-            let error = TaxonLevel::parse(rank).unwrap_err();
+            let error = rank.parse::<TaxonLevel>().unwrap_err();
             assert_eq!(
                 error.to_string(),
                 "Invalid rank depth, expected decimal digits from 0 to 255"
@@ -439,7 +466,7 @@ mod tests {
     #[test]
     fn taxon_level_parse_error_debug_includes_the_cause() {
         for rank in ["G256", "Gx"] {
-            let error = TaxonLevel::parse(rank).unwrap_err();
+            let error = rank.parse::<TaxonLevel>().unwrap_err();
             let source = error.source().unwrap();
             assert_eq!(
                 format!("{error:?}"),
@@ -451,7 +478,7 @@ mod tests {
     #[test]
     fn taxon_level_parse_error_alternate_debug_preserves_the_structure() {
         for rank in ["G256", "Gx"] {
-            let error = TaxonLevel::parse(rank).unwrap_err();
+            let error = rank.parse::<TaxonLevel>().unwrap_err();
             let structured = format!("{error:#?}");
             assert!(structured.starts_with("InvalidDepthInt {\n"));
             assert!(structured.contains("source: ParseIntError {"));

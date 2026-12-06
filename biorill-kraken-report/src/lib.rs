@@ -47,8 +47,8 @@ mod reader;
 
 pub use self::domain::{
     EntrySpec, EntrySpecScope, InvalidEntryError, KrakenReport, KrakenReportEntry,
-    KrakenReportEntryParts, ParseError, Rank, Taxid, Taxon, TaxonLevel, TaxonSpec,
-    TaxonSpecParseError,
+    KrakenReportEntryParts, ParseError, Rank, Taxid, Taxon, TaxonLevel, TaxonLevelParseError,
+    TaxonSpec, TaxonSpecParseError,
 };
 pub use self::error::Error;
 pub use self::reader::{load_kreport, Entries, KrakenReportReader};

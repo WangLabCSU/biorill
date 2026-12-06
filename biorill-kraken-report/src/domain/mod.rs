@@ -7,4 +7,5 @@ pub(crate) use self::parser::{KrakenReportParser, ParsingStep};
 pub use self::spec::{EntrySpec, EntrySpecScope, TaxonSpec, TaxonSpecParseError};
 pub use self::vo::{
     KrakenReport, KrakenReportEntry, KrakenReportEntryParts, Rank, Taxid, Taxon, TaxonLevel,
+    TaxonLevelParseError,
 };
