@@ -10,7 +10,7 @@ use crate::domain::ParseError;
 /// inspect the underlying cause.
 ///
 /// ```
-/// use biorill_kraken::{load_kreport, EntrySpec, Error};
+/// use biorill_kraken_report::{load_kreport, EntrySpec, Error};
 /// match load_kreport(b"broken\n".as_slice(), EntrySpec::new(Default::default())) {
 ///     Err(Error::Parse { line, source }) => {
 ///         assert_eq!(line, 1);

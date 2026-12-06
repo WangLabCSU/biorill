@@ -10,7 +10,7 @@ use thiserror::Error;
 /// Read a taxon's identifier with `taxon.taxid()`.
 ///
 /// ```
-/// use biorill_kraken::KrakenReportReader;
+/// use biorill_kraken_report::KrakenReportReader;
 /// let input = b"100\t2\t2\tS\t562\tEscherichia coli\n";
 /// let mut reader = KrakenReportReader::new(input.as_slice());
 /// let entry = reader.read_entry()?.unwrap();

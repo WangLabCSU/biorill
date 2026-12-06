@@ -376,7 +376,7 @@ impl KrakenReportParser {
 /// [`std::error::Error::source()`] to inspect its underlying cause, when available.
 ///
 /// ```
-/// use biorill_kraken::{Error, InvalidEntryError, KrakenReportReader, ParseError};
+/// use biorill_kraken_report::{Error, InvalidEntryError, KrakenReportReader, ParseError};
 ///
 /// let mut reader = KrakenReportReader::new(b"broken\n".as_slice());
 /// match reader.read_entry() {

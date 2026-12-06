@@ -7,7 +7,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       FEATURES: >-
-        biorill/fasta biorill/fastq biorill/kraken biorill/simdutf8
+        biorill/fasta biorill/fastq biorill/kraken-report biorill/simdutf8
         biorill-fasta/bytes biorill-fastq/bytes
     steps:
       - uses: actions/checkout@v4

@@ -39,13 +39,13 @@ use crate::error::Error;
 ///
 /// # Examples
 /// ```
-/// use biorill_kraken::{load_kreport, EntrySpec};
+/// use biorill_kraken_report::{load_kreport, EntrySpec};
 /// let input = b"100\t2\t2\tD\t2\tBacteria\n";
 /// let entry_spec = EntrySpec::new(Default::default());
 /// let report = load_kreport(input.as_slice(), entry_spec)?;
 /// let names: Vec<_> = report.iter().map(|entry| entry.taxon().term()).collect();
 /// assert_eq!(names, ["Bacteria"]);
-/// # Ok::<(), biorill_kraken::Error>(())
+/// # Ok::<(), biorill_kraken_report::Error>(())
 /// ```
 pub fn load_kreport<R: Read>(reader: R, entry_spec: EntrySpec) -> Result<KrakenReport, Error> {
     let mut reader = KrakenReportReader::with_entry_spec(entry_spec, reader);
@@ -75,12 +75,12 @@ pub fn load_kreport<R: Read>(reader: R, entry_spec: EntrySpec) -> Result<KrakenR
 /// Unclassified rows are skipped. Blank lines return [`ParseError::EmptyLine`].
 ///
 /// ```
-/// use biorill_kraken::KrakenReportReader;
+/// use biorill_kraken_report::KrakenReportReader;
 /// let mut reader = KrakenReportReader::new(&b"100\t2\t2\tD\t2\tBacteria\n"[..]);
 /// let entry = reader.read_entry()?.unwrap();
 /// assert_eq!(entry.taxon().term(), "Bacteria");
 /// assert!(reader.read_entry()?.is_none());
-/// # Ok::<(), biorill_kraken::Error>(())
+/// # Ok::<(), biorill_kraken_report::Error>(())
 /// ```
 pub struct KrakenReportReader<R: Read + ?Sized> {
     parser: KrakenReportParser,
@@ -108,7 +108,7 @@ impl<R: Read> KrakenReportReader<R> {
     /// [`EntrySpec::with_scope`] to choose the matching scope.
     ///
     /// ```
-    /// use biorill_kraken::{EntrySpec, KrakenReportReader};
+    /// use biorill_kraken_report::{EntrySpec, KrakenReportReader};
     /// let taxon_specs = ["G__Genus A"].into_iter().map(TryInto::try_into)
     ///     .collect::<Result<_, _>>()?;
     /// let entry_spec = EntrySpec::new(taxon_specs);
@@ -192,7 +192,7 @@ impl<R: Read + ?Sized> KrakenReportReader<R> {
     ///
     /// ```
     /// use std::io::Read;
-    /// use biorill_kraken::{Entries, KrakenReportReader};
+    /// use biorill_kraken_report::{Entries, KrakenReportReader};
     /// let input = b"100\t2\t2\tD\t2\tBacteria\n";
     /// let mut reader = KrakenReportReader::new(input.as_slice());
     /// let reader: &mut KrakenReportReader<dyn Read + '_> = &mut reader;
@@ -200,7 +200,7 @@ impl<R: Read + ?Sized> KrakenReportReader<R> {
     /// for entry in entries {
     ///     println!("{}", entry?.taxon().term());
     /// }
-    /// # Ok::<(), biorill_kraken::Error>(())
+    /// # Ok::<(), biorill_kraken_report::Error>(())
     /// ```
     #[inline]
     pub fn entries(&mut self) -> Entries<'_, R> {

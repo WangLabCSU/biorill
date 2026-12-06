@@ -87,7 +87,7 @@ pub(in crate::domain) struct RankParseError;
 /// Read a taxon's level with `taxon.level()`.
 ///
 /// ```
-/// use biorill_kraken::KrakenReportReader;
+/// use biorill_kraken_report::KrakenReportReader;
 /// let input = b"100\t2\t2\tG2\t10\tGenus group\n";
 /// let mut reader = KrakenReportReader::new(input.as_slice());
 /// let entry = reader.read_entry()?.unwrap();

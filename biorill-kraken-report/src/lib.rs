@@ -17,7 +17,7 @@
 //! ```no_run
 //! use std::fs::File;
 //!
-//! use biorill_kraken::{load_kreport, EntrySpec, KrakenReport, TaxonSpec};
+//! use biorill_kraken_report::{load_kreport, EntrySpec, KrakenReport, TaxonSpec};
 //!
 //! let taxon_specs = [TaxonSpec::parse("D__Bacteria".into())?].into_iter().collect();
 //! let entry_spec = EntrySpec::new(taxon_specs);
@@ -31,13 +31,13 @@
 //! Read entries from an existing source:
 //!
 //! ```
-//! use biorill_kraken::KrakenReportReader;
+//! use biorill_kraken_report::KrakenReportReader;
 //! let input = b"100\t2\t2\tD\t2\tBacteria\n";
 //! let mut reader = KrakenReportReader::new(input.as_slice());
 //! while let Some(entry) = reader.read_entry()? {
 //!     println!("{}", entry.taxon().term());
 //! }
-//! # Ok::<(), biorill_kraken::Error>(())
+//! # Ok::<(), biorill_kraken_report::Error>(())
 //! ```
 #![deny(unnameable_types, unreachable_pub)]
 

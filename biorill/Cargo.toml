@@ -11,11 +11,11 @@ readme = "../README.md"
 default = []
 fasta = ["dep:biorill-fasta"]
 fastq = ["dep:biorill-fastq"]
-kraken = ["dep:biorill-kraken"]
+kraken-report = ["dep:biorill-kraken-report"]
 nightly = ["biorill-fasta?/nightly", "biorill-fastq?/nightly"]
 simdutf8 = ["biorill-fasta?/simdutf8", "biorill-fastq?/simdutf8"]
 
 [dependencies]
 biorill-fasta = { version = "0.0.1", path = "../biorill-fasta", optional = true }
 biorill-fastq = { version = "0.0.1", path = "../biorill-fastq", optional = true }
-biorill-kraken = { version = "0.0.1", path = "../biorill-kraken", optional = true }
+biorill-kraken-report = { version = "0.0.1", path = "../biorill-kraken-report", optional = true }

@@ -8,7 +8,7 @@ version = "0.0.1"
 dependencies = [
  "biorill-fasta",
  "biorill-fastq",
- "biorill-kraken",
+ "biorill-kraken-report",
 ]
 
 [[package]]
@@ -37,7 +37,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "biorill-kraken"
+name = "biorill-kraken-report"
 version = "0.0.1"
 dependencies = [
  "leftover",

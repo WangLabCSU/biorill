@@ -32,13 +32,13 @@ impl KrakenReport {
     /// Iterate over borrowed entries in report order.
     ///
     /// ```
-    /// use biorill_kraken::{load_kreport, EntrySpec};
+    /// use biorill_kraken_report::{load_kreport, EntrySpec};
     ///
     /// let input = b"100\t2\t0\tD\t2\tBacteria\n100\t2\t2\tG\t10\t  Genus\n";
     /// let report = load_kreport(input.as_slice(), EntrySpec::new(Default::default()))?;
     /// let names: Vec<_> = report.iter().map(|entry| entry.taxon().term()).collect();
     /// assert_eq!(names, ["Bacteria", "Genus"]);
-    /// # Ok::<(), biorill_kraken::Error>(())
+    /// # Ok::<(), biorill_kraken_report::Error>(())
     /// ```
     #[inline]
     pub fn iter(&self) -> Iter<'_, KrakenReportEntry> {
@@ -50,7 +50,7 @@ impl KrakenReport {
     /// Entries can be replaced with updated report entries.
     ///
     /// ```
-    /// use biorill_kraken::{load_kreport, EntrySpec};
+    /// use biorill_kraken_report::{load_kreport, EntrySpec};
     ///
     /// let input = b"100\t2\t2\tD\t2\tBacteria\n";
     /// let updated_input = b"100\t3\t3\tD\t2\tBacteria\n";
@@ -61,7 +61,7 @@ impl KrakenReport {
     /// }
     /// let entry = report.into_iter().next().unwrap().into_parts();
     /// assert_eq!(entry.clade_reads, 3);
-    /// # Ok::<(), biorill_kraken::Error>(())
+    /// # Ok::<(), biorill_kraken_report::Error>(())
     /// ```
     #[inline]
     pub fn iter_mut(&mut self) -> IterMut<'_, KrakenReportEntry> {
@@ -94,13 +94,13 @@ impl<'a> IntoIterator for &'a mut KrakenReport {
 /// Consume the report and yield its entries in report order.
 ///
 /// ```
-/// use biorill_kraken::{load_kreport, EntrySpec};
+/// use biorill_kraken_report::{load_kreport, EntrySpec};
 ///
 /// let input = b"100\t2\t2\tD\t2\tBacteria\n";
 /// let report = load_kreport(input.as_slice(), EntrySpec::new(Default::default()))?;
 /// let parts: Vec<_> = report.into_iter().map(|entry| entry.into_parts()).collect();
 /// assert_eq!(parts[0].taxon.term(), "Bacteria");
-/// # Ok::<(), biorill_kraken::Error>(())
+/// # Ok::<(), biorill_kraken_report::Error>(())
 /// ```
 impl IntoIterator for KrakenReport {
     type Item = KrakenReportEntry;

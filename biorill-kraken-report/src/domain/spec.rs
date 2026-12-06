@@ -34,7 +34,7 @@ impl EntrySpec {
     /// No conditions select all entries.
     ///
     /// ```
-    /// use biorill_kraken::{EntrySpec, EntrySpecScope, Rank, TaxonSpec};
+    /// use biorill_kraken_report::{EntrySpec, EntrySpecScope, Rank, TaxonSpec};
     /// let conditions = [TaxonSpec::from(Rank::Genus)].into_iter().collect();
     /// let spec = EntrySpec::with_scope(EntrySpecScope::Taxon, conditions);
     /// ```
@@ -74,7 +74,7 @@ impl EntrySpec {
 /// `G__Genus group` matches that name at `G` (or equivalent `G0`), never at `G1` or `G2`.
 ///
 /// ```
-/// use biorill_kraken::{Rank, TaxonSpec};
+/// use biorill_kraken_report::{Rank, TaxonSpec};
 /// let spec = TaxonSpec::parse("Genus".into())?;
 /// assert_eq!(spec, TaxonSpec::from(Rank::Genus));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -193,7 +193,7 @@ impl TaxonSpec {
     /// Whether the given taxon satisfies this specification.
     ///
     /// ```
-    /// use biorill_kraken::{KrakenReportReader, TaxonSpec};
+    /// use biorill_kraken_report::{KrakenReportReader, TaxonSpec};
     ///
     /// let input = b"100\t2\t2\tG2\t10\tGenus group\n";
     /// let mut reader = KrakenReportReader::new(input.as_slice());

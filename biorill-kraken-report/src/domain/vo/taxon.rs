@@ -4,7 +4,7 @@ use super::{Rank, Taxid, TaxonLevel};
 /// Obtain taxa from report entries and their ancestor lineages.
 ///
 /// ```
-/// use biorill_kraken::KrakenReportReader;
+/// use biorill_kraken_report::KrakenReportReader;
 /// let input = b"100\t2\t2\tD\t2\tBacteria\n";
 /// let mut reader = KrakenReportReader::new(input.as_slice());
 /// let entry = reader.read_entry()?.unwrap();
@@ -61,7 +61,7 @@ impl Taxon {
     /// Takes the taxonomic level, identifier, and scientific name without copying.
     ///
     /// ```
-    /// use biorill_kraken::KrakenReportReader;
+    /// use biorill_kraken_report::KrakenReportReader;
     ///
     /// let mut reader = KrakenReportReader::new(b"100\t2\t2\tD\t2\tBacteria\n".as_slice());
     /// let taxon = reader.read_entry()?.unwrap().into_parts().taxon;
@@ -69,7 +69,7 @@ impl Taxon {
     /// assert_eq!(level.rank().abbre(), "D");
     /// assert_eq!(id.into_string(), "2");
     /// assert_eq!(name, "Bacteria");
-    /// # Ok::<(), biorill_kraken::Error>(())
+    /// # Ok::<(), biorill_kraken_report::Error>(())
     /// ```
     #[inline]
     pub fn into_parts(self) -> (TaxonLevel, Taxid, String) {
@@ -89,14 +89,14 @@ impl Taxon {
     /// See [`Self::is_root_rank`] to also match taxa at intermediate levels such as `R1` and `R2`.
     ///
     /// ```
-    /// use biorill_kraken::KrakenReportReader;
+    /// use biorill_kraken_report::KrakenReportReader;
     /// let input = b"100\t2\t0\tR\t1\troot\n100\t2\t2\tR1\t131567\t  cellular organisms\n";
     /// let mut reader = KrakenReportReader::new(input.as_slice());
     /// let root = reader.read_entry()?.unwrap();
     /// assert!(root.taxon().is_root());
     /// let cellular = reader.read_entry()?.unwrap();
     /// assert!(!cellular.taxon().is_root());
-    /// # Ok::<(), biorill_kraken::Error>(())
+    /// # Ok::<(), biorill_kraken_report::Error>(())
     /// ```
     #[inline]
     pub fn is_root(&self) -> bool {
@@ -109,14 +109,14 @@ impl Taxon {
     /// See [`Self::is_root`] to match only the root itself (`R` or `R0`).
     ///
     /// ```
-    /// use biorill_kraken::KrakenReportReader;
+    /// use biorill_kraken_report::KrakenReportReader;
     /// let input = b"100\t2\t0\tR1\t131567\tcellular organisms\n100\t2\t2\tD\t2\t  Bacteria\n";
     /// let mut reader = KrakenReportReader::new(input.as_slice());
     /// let cellular = reader.read_entry()?.unwrap();
     /// assert!(cellular.taxon().is_root_rank());
     /// let bacteria = reader.read_entry()?.unwrap();
     /// assert!(!bacteria.taxon().is_root_rank());
-    /// # Ok::<(), biorill_kraken::Error>(())
+    /// # Ok::<(), biorill_kraken_report::Error>(())
     /// ```
     #[inline]
     pub fn is_root_rank(&self) -> bool {

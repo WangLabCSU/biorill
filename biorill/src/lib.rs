@@ -1,6 +1,6 @@
 //! Bioinformatics file formats and I/O.
 //!
-//! Enable `fasta`, `fastq`, or `kraken` for the formats you use.
+//! Enable `fasta`, `fastq`, or `kraken-report` for the formats you use.
 //! No features are enabled by default.
 
 #[cfg(feature = "fasta")]
@@ -29,16 +29,16 @@ pub use biorill_fasta as fasta;
 /// ```
 pub use biorill_fastq as fastq;
 
-#[cfg(feature = "kraken")]
+#[cfg(feature = "kraken-report")]
 /// Kraken reports and taxonomic selection.
 ///
 /// ```
-/// use biorill::kraken::KrakenReportReader;
+/// use biorill::kraken_report::KrakenReportReader;
 ///
 /// let input = b"100\t2\t2\tD\t2\tBacteria\n";
 /// let mut reader = KrakenReportReader::new(input.as_slice());
 /// let entry = reader.read_entry()?.unwrap();
 /// assert_eq!(entry.taxon().term(), "Bacteria");
-/// # Ok::<(), biorill::kraken::Error>(())
+/// # Ok::<(), biorill::kraken_report::Error>(())
 /// ```
-pub use biorill_kraken as kraken;
+pub use biorill_kraken_report as kraken_report;
