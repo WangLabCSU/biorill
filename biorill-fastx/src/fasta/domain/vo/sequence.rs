@@ -26,6 +26,13 @@ impl<'a> FastaSequence<'a> {
         Self { buf }
     }
 
+    // With a final LF and no CR, the remaining bytes already contain every
+    // line and its output terminator, including any empty lines.
+    #[inline]
+    pub(super) fn lf_terminated_bytes(&self) -> Option<&'a [u8]> {
+        (self.buf.ends_with(b"\n") && memchr(b'\r', self.buf).is_none()).then_some(self.buf)
+    }
+
     /// Returns the number of source bytes remaining, including line endings.
     ///
     /// ```
