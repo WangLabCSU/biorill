@@ -138,6 +138,7 @@ impl<R: Read> KrakenReportReader<R> {
 
 impl<R: Read + ?Sized> KrakenReportReader<R> {
     /// Number of physical lines read, including blank, unclassified and unselected rows.
+    #[inline]
     pub fn offset(&self) -> usize {
         self.parser.offset()
     }
@@ -201,6 +202,7 @@ impl<R: Read + ?Sized> KrakenReportReader<R> {
     /// }
     /// # Ok::<(), biorill_kraken::Error>(())
     /// ```
+    #[inline]
     pub fn entries(&mut self) -> Entries<'_, R> {
         Entries { reader: self }
     }
@@ -214,6 +216,7 @@ pub struct Entries<'a, R: Read + ?Sized> {
 impl<R: Read + ?Sized> Iterator for Entries<'_, R> {
     type Item = Result<KrakenReportEntry, Error>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         // Only Ok(None) ends iteration; an error remains an item, allowing the
         // caller to request the following entry after a parsing failure.

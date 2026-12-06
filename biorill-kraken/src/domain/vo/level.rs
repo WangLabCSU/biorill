@@ -53,6 +53,7 @@ impl Rank {
     /// Report abbreviations are `U` (unclassified), `R` (root), `D` (domain),
     /// `K` (kingdom), `P` (phylum), `C` (class), `O` (order), `F` (family),
     /// `G` (genus) and `S` (species).
+    #[inline]
     pub fn abbre(&self) -> &'static str {
         match self {
             Self::Unclassified => "U",
@@ -140,6 +141,7 @@ impl TaxonLevel {
 
     /// The major rank of the taxon or its nearest ancestor at a major rank.
     /// For example, both `G` and `G2` refer to the major rank genus.
+    #[inline]
     pub fn rank(&self) -> &Rank {
         &self.rank
     }
@@ -147,12 +149,14 @@ impl TaxonLevel {
     /// The depth below the nearest ancestor at a major rank, measured in taxonomic levels.
     /// For example, `G2` has depth 2 below its genus ancestor.
     /// Zero denotes no intermediate level.
+    #[inline]
     pub fn depth(&self) -> u8 {
         self.depth
     }
 
     /// Whether the major rank is unclassified, with or without an intermediate level.
     /// For example, this includes both `U` and `U1`.
+    #[inline]
     pub fn is_unclassified(&self) -> bool {
         self.rank == Rank::Unclassified
     }
@@ -161,6 +165,7 @@ impl TaxonLevel {
     /// The root is represented by `R` or its equivalent `R0`.
     ///
     /// See [`Self::is_root_rank`] to also match intermediate levels such as `R1` and `R2`.
+    #[inline]
     pub fn is_root(&self) -> bool {
         // Intermediate depths count levels below the nearest major rank; R1 is not the root.
         self.is_root_rank() && self.depth == 0
@@ -170,6 +175,7 @@ impl TaxonLevel {
     /// For example, this includes `R`, `R0`, `R1` and `R2`.
     ///
     /// See [`Self::is_root`] to match only the root itself (`R` or `R0`).
+    #[inline]
     pub fn is_root_rank(&self) -> bool {
         self.rank == Rank::Root
     }

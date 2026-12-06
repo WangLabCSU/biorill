@@ -26,12 +26,14 @@ impl Taxon {
     }
 
     /// The taxonomic level, including its major rank and intermediate depth.
+    #[inline]
     pub fn level(&self) -> &TaxonLevel {
         &self.level
     }
 
     /// The major rank of the taxon or its nearest ancestor at a major rank.
     /// For example, taxa at both `G` and `G2` have the major rank genus.
+    #[inline]
     pub fn rank(&self) -> &Rank {
         self.level.rank()
     }
@@ -39,22 +41,26 @@ impl Taxon {
     /// The distance below the nearest ancestor at a major rank.
     /// For example, a taxon at `G2` is two levels below its genus ancestor.
     /// Zero denotes no intermediate level, such as genus itself (`G`).
+    #[inline]
     pub fn depth(&self) -> u8 {
         self.level.depth()
     }
 
     /// Taxonomic ID as supplied by the report.
+    #[inline]
     pub fn taxid(&self) -> &Taxid {
         &self.taxid
     }
 
     /// Scientific name without indentation.
+    #[inline]
     pub fn term(&self) -> &str {
         &self.term
     }
 
     /// Whether the major rank is unclassified, with or without an intermediate level.
     /// For example, this includes taxa at `U` and `U1`.
+    #[inline]
     pub fn is_unclassified(&self) -> bool {
         self.level.is_unclassified()
     }
@@ -74,6 +80,7 @@ impl Taxon {
     /// assert!(!cellular.taxon().is_root());
     /// # Ok::<(), biorill_kraken::Error>(())
     /// ```
+    #[inline]
     pub fn is_root(&self) -> bool {
         self.level.is_root()
     }
@@ -93,6 +100,7 @@ impl Taxon {
     /// assert!(!bacteria.taxon().is_root_rank());
     /// # Ok::<(), biorill_kraken::Error>(())
     /// ```
+    #[inline]
     pub fn is_root_rank(&self) -> bool {
         self.level.is_root_rank()
     }

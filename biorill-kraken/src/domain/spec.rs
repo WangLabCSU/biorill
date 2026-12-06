@@ -102,18 +102,21 @@ enum TaxonSpecInner {
 }
 
 impl From<Taxid> for TaxonSpec {
+    #[inline]
     fn from(value: Taxid) -> Self {
         Self(TaxonSpecInner::Taxid(value))
     }
 }
 
 impl From<Rank> for TaxonSpec {
+    #[inline]
     fn from(value: Rank) -> Self {
         Self(TaxonSpecInner::TaxonRank(value))
     }
 }
 
 impl From<TaxonLevel> for TaxonSpec {
+    #[inline]
     fn from(value: TaxonLevel) -> Self {
         Self(TaxonSpecInner::TaxonLevel(value))
     }
@@ -199,6 +202,7 @@ impl TaxonSpec {
     /// assert!(spec.is_satisfied_by(entry.taxon()));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    #[inline]
     pub fn is_satisfied_by(&self, taxon: &Taxon) -> bool {
         match &self.0 {
             TaxonSpecInner::Taxid(taxid) => taxon.taxid() == taxid,

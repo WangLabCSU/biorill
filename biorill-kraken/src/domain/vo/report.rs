@@ -18,11 +18,13 @@ impl KrakenReport {
     }
 
     /// Number of report entries.
+    #[inline]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
     /// Whether the report has no entries.
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -38,6 +40,7 @@ impl KrakenReport {
     /// assert_eq!(names, ["Bacteria", "Genus"]);
     /// # Ok::<(), biorill_kraken::Error>(())
     /// ```
+    #[inline]
     pub fn iter(&self) -> Iter<'_, KrakenReportEntry> {
         self.entries.iter()
     }
@@ -60,6 +63,7 @@ impl KrakenReport {
     /// assert_eq!(entry.clade_reads, 3);
     /// # Ok::<(), biorill_kraken::Error>(())
     /// ```
+    #[inline]
     pub fn iter_mut(&mut self) -> IterMut<'_, KrakenReportEntry> {
         self.entries.iter_mut()
     }
@@ -70,6 +74,7 @@ impl<'a> IntoIterator for &'a KrakenReport {
     type Item = &'a KrakenReportEntry;
     type IntoIter = Iter<'a, KrakenReportEntry>;
 
+    #[inline]
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
@@ -80,6 +85,7 @@ impl<'a> IntoIterator for &'a mut KrakenReport {
     type Item = &'a mut KrakenReportEntry;
     type IntoIter = IterMut<'a, KrakenReportEntry>;
 
+    #[inline]
     fn into_iter(self) -> Self::IntoIter {
         self.iter_mut()
     }
@@ -100,6 +106,7 @@ impl IntoIterator for KrakenReport {
     type Item = KrakenReportEntry;
     type IntoIter = IntoIter<KrakenReportEntry>;
 
+    #[inline]
     fn into_iter(self) -> Self::IntoIter {
         self.entries.into_iter()
     }
@@ -159,27 +166,32 @@ impl KrakenReportEntry {
     }
 
     /// Number of minimizers when provided by an eight-column report.
+    #[inline]
     pub fn minimizer_count(&self) -> Option<usize> {
         self.minimizer_count
     }
 
     /// Estimated number of distinct minimizers, when provided.
+    #[inline]
     pub fn distinct_minimizer_count(&self) -> Option<usize> {
         self.distinct_minimizer_count
     }
 
     /// The taxon reported on this row.
+    #[inline]
     pub fn taxon(&self) -> &Taxon {
         &self.taxon
     }
 
     /// Ancestors in report order, excluding the current taxon and ancestors whose
     /// major rank is root, such as `R`, `R1` and `R2`.
+    #[inline]
     pub fn lineage(&self) -> &[Taxon] {
         &self.lineage
     }
 
     /// Consume the entry into its owned report fields.
+    #[inline]
     pub fn into_parts(self) -> KrakenReportEntryParts {
         KrakenReportEntryParts {
             percentage: self.percentage,

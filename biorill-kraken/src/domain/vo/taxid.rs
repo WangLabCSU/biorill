@@ -38,12 +38,14 @@ impl Taxid {
     }
 
     /// The identifier in canonical decimal notation, such as `562`.
+    #[inline]
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
 impl AsRef<str> for Taxid {
+    #[inline]
     fn as_ref(&self) -> &str {
         self.as_str()
     }

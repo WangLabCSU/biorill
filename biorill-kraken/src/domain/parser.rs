@@ -122,6 +122,7 @@ impl KrakenReportParser {
         }
     }
 
+    #[inline]
     pub(crate) fn offset(&self) -> usize {
         self.offset
     }
