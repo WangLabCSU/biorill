@@ -613,8 +613,8 @@ fn missing_quality(header: &[u8], seq: &[u8], sep: &[u8], offset: u64) -> FastqP
     )
 }
 
-// Format the complete lines available at each error stage. The record parser
-// assembles any split line before calling these helpers.
+// The reader retains the whole record across refills. Each argument is a
+// contiguous slice, including an unterminated final line in an EOF diagnostic.
 #[cold]
 fn display_header(header: &[u8]) -> String {
     String::from_utf8_lossy(header).into_owned()

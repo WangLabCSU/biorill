@@ -96,8 +96,8 @@ impl<R: Read> FastaReader<R> {
         Ok(self.slice_record()?.map(FastaField::from))
     }
 
-    /// Copies the next header and sequence into separate vectors, preserving line endings.
-    /// Both fields can outlive the reader. Returns `None` at EOF.
+    /// Copies the next header text and sequence body into separate vectors.
+    /// The sequence keeps its original line endings. Returns `None` at EOF.
     pub fn vec_field(&mut self) -> Result<Option<FastaField<Vec<u8>>>, FastaReadError> {
         Ok(self.slice_field()?.map(FastaField::into_vec_field))
     }

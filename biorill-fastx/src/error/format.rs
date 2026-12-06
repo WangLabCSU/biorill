@@ -25,7 +25,7 @@ pub enum FormatError {
         /// Zero-based byte offset of the line feed in the field.
         index: usize,
     },
-    /// The field ends a line with a literal carriage return (`\r`).
+    /// The last byte of the field is a carriage return (`\r`).
     #[error("The {} ends with a carriage return at byte offset {index}.", field_name(.field))]
     TrailingCarriageReturn {
         /// The field containing the rejected byte.

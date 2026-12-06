@@ -53,7 +53,8 @@ pub(crate) enum ParsingStep {
 }
 
 impl FastaParser {
-    // The buffer starts at the header; only bytes from scanned onward need searching.
+    // Before the first header, the buffer can also start with a blank or invalid
+    // line. Refills retain that prefix and append at the saved scan position.
     pub(crate) fn parse(
         &self,
         buf: &[u8],
@@ -136,7 +137,7 @@ impl FastaParser {
         ParsingStep::NeedMore
     }
 
-    /// Finish the same nonempty buffer for which parse returned NeedMore.
+    /// Finish the retained input after a refill reaches EOF.
     pub(crate) fn parse_eof(
         &self,
         buf: &[u8],

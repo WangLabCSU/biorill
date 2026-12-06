@@ -7,7 +7,8 @@
 //!   the sequence or the whole header. The sequence keeps its original wrapping.
 //! - [`FastaParts`] holds the sequence ID, description, and sequence separately.
 //!   Use it to rename a sequence while keeping its description. On output, a
-//!   nonempty description follows the ID with one space.
+//!   nonempty description follows the ID with one space. A header such as
+//!   `b"r "` splits into ID `b"r"` and an empty description and writes back as `b"r"`.
 //!
 //! `FastaField` and `FastaParts` can both hold invalid FASTA data.
 //! To check the current values before writing, call
@@ -17,8 +18,10 @@
 //! the reader. To keep the result after the next read, use [`FastaReader::vec_record`]
 //! or [`FastaReader::vec_field`]. Use [`FastaRecord::parts`] or [`FastaField::parts`]
 //! to edit the sequence ID or description separately.
-//! All three forms can write FASTA directly. Writing ends the header and each
-//! sequence line with LF, preserving the line breaks in a wrapped sequence.
+//! [`write()`](FastaField::write) and the encoding methods on all three forms
+//! end the header and each sequence line with LF, preserving empty lines and
+//! wrapping. When formatting text fields or parts with `Display`, the sequence
+//! is printed as supplied and followed by a newline.
 //!
 //! # Examples
 //!

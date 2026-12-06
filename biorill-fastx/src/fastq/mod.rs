@@ -85,9 +85,11 @@
 //! # Ok::<(), biorill_fastx::error::FastqError>(())
 //! ```
 //!
-//! Borrowing [`field()`](FastqRecord::field) or [`parts()`](FastqRecord::parts)
-//! preserves the field bytes without validating them. An extra `\r` survives
-//! the conversion, so either view can fail its own check before any edits.
+//! [`field()`](FastqRecord::field) borrows the full header.
+//! [`parts()`](FastqRecord::parts) splits it at the first ASCII space. For
+//! example, `b"r "` gives ID `b"r"` and an empty description, which writes
+//! back as `b"r"`. Both views borrow the remaining fields as supplied and can
+//! fail their own format check before any edits.
 //!
 //! # Storage
 //!

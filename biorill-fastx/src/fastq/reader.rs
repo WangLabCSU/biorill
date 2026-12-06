@@ -13,9 +13,11 @@ use crate::fastq::{FastqField, FastqRecord};
 /// A buffered reader for four-line FASTQ records.
 ///
 /// Handles LF and CRLF and skips whitespace-only lines between records.
-/// Wrapped sequences and qualities are not supported. A nonempty final quality
-/// line may omit its newline; an empty quality line requires its own line ending.
-/// Records preserve the original bytes and line endings.
+/// The sequence and quality must each occupy one line and have the same byte
+/// length. A nonempty final quality line may omit its newline. An empty quality
+/// line needs a line ending of its own. Records preserve the original bytes.
+/// See the [format checks](crate::fastq#format-checks) for optional checks on
+/// field contents.
 ///
 /// Use [`Self::slice_record`] to borrow records, or [`Self::vec_record`] to copy
 /// them into owned storage that can outlive the reader.
@@ -33,7 +35,7 @@ use crate::fastq::{FastqField, FastqRecord};
 /// let input = b"@r note\r\nAC\r\n+r\r\n12\r\n";
 /// let mut reader = FastqReader::new(input.as_slice());
 /// let record = reader.slice_record()?.unwrap();
-/// /// assert_eq!(record.seqid(), b"r");
+/// assert_eq!(record.seqid(), b"r");
 /// assert_eq!(record.seq(), b"AC");
 /// assert_eq!(record.into_parts().0, input);
 /// assert!(reader.slice_record()?.is_none());
@@ -72,7 +74,7 @@ impl<R: Read> FastqReader<R> {
         self.state.offset()
     }
 
-    /// Reads and validates the next record, borrowing it from the reader.
+    /// Borrows the next record from the reader.
     /// Returns `None` at EOF. The record must be released before reading again.
     ///
     /// Reading may allocate and copy data.
@@ -87,7 +89,7 @@ impl<R: Read> FastqReader<R> {
         self.read_with(|reader, consumed| reader.take_view(..consumed, None))
     }
 
-    /// Reads and validates the next record, copying it into owned storage.
+    /// Copies the next record into its own vector.
     /// The record can outlive the reader. Returns `None` at EOF.
     ///
     /// # Errors
@@ -97,7 +99,7 @@ impl<R: Read> FastqReader<R> {
         self.read_with(|reader, consumed| reader.take_view(..consumed, None).to_vec())
     }
 
-    /// Reads and validates the next record into [`BytesMut`].
+    /// Reads the next record into an owned [`BytesMut`].
     /// The record can outlive the reader. Returns `None` at EOF.
     ///
     /// Taking the completed record does not copy its bytes, but may allocate.
@@ -123,7 +125,7 @@ impl<R: Read> FastqReader<R> {
         self.read_with(|reader, consumed| reader.take_bytes(..consumed, None))
     }
 
-    /// Reads and validates the next record, borrowing its fields as byte slices.
+    /// Borrows the next record's fields as byte slices.
     /// Fields exclude FASTQ markers and line endings. Returns `None` at EOF.
     /// The fields must be released before reading again.
     ///
