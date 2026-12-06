@@ -9,7 +9,7 @@ impl FastqParts<Vec<u8>> {
     /// Splits the header at the first ASCII space and copies the five fields
     /// into independent vectors.
     pub fn from_record<T: StringBytes>(record: FastqRecord<T>) -> Self {
-        record.parts().into_vec_parts()
+        record.parts().into_byte_vec_parts()
     }
 }
 

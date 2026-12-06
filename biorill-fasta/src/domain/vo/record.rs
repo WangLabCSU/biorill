@@ -156,7 +156,7 @@ impl<T: StringBytes> FastaRecord<T> {
 
     /// Borrows the complete record as a slice-backed record.
     #[inline]
-    pub fn as_slice_record(&self) -> FastaRecord<&[u8]> {
+    pub fn as_byte_slice_record(&self) -> FastaRecord<&[u8]> {
         FastaRecord {
             buf: self.buf.as_bytes(),
             layout: self.layout.clone(),
@@ -164,7 +164,7 @@ impl<T: StringBytes> FastaRecord<T> {
     }
 
     /// Converts the complete buffer to a vector, reusing storage where possible.
-    pub fn into_vec_record(self) -> FastaRecord<Vec<u8>> {
+    pub fn into_byte_vec_record(self) -> FastaRecord<Vec<u8>> {
         FastaRecord {
             buf: self.buf.into_bytes(),
             layout: self.layout,
@@ -172,7 +172,7 @@ impl<T: StringBytes> FastaRecord<T> {
     }
 
     /// Converts the record buffer to a boxed slice. The buffer may be copied or shrunk to fit.
-    pub fn into_boxed_record(self) -> FastaRecord<Box<[u8]>> {
+    pub fn into_boxed_slice_record(self) -> FastaRecord<Box<[u8]>> {
         FastaRecord {
             buf: self.buf.into_bytes().into_boxed_slice(),
             layout: self.layout,
@@ -295,7 +295,7 @@ impl<T: StringBytes> FastaRecord<T> {
 
 impl<'a, T: StringBytes> From<&'a FastaRecord<T>> for FastaRecord<&'a [u8]> {
     fn from(record: &'a FastaRecord<T>) -> Self {
-        record.as_slice_record()
+        record.as_byte_slice_record()
     }
 }
 
@@ -322,7 +322,7 @@ impl FastaRecord<Vec<u8>> {
     /// ```
     pub fn try_from_fields<T: StringBytes>(fields: FastaFields<T>) -> Result<Self, FastaError> {
         fields.check_format()?;
-        let fields = fields.as_slice_fields();
+        let fields = fields.as_byte_slice_fields();
         let mut buf = Vec::new();
         fields.encode_into_vec(&mut buf);
         Ok(Self::from_encoded(buf, fields.header.len()))
@@ -335,7 +335,7 @@ impl FastaRecord<Vec<u8>> {
     /// Returns the first error from [`FastaParts::check_format`].
     pub fn try_from_parts<T: StringBytes>(parts: FastaParts<T>) -> Result<Self, FastaError> {
         parts.check_format()?;
-        let parts = parts.as_slice_parts();
+        let parts = parts.as_byte_slice_parts();
         let mut buf = Vec::new();
         parts.encode_into_vec(&mut buf);
         let header_len = if parts.description.is_empty() {

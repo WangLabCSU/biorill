@@ -105,7 +105,7 @@ impl<R: Read> FastaReader<R> {
     /// The sequence keeps its original line endings. Returns `None` at EOF.
     #[inline]
     pub fn vec_fields(&mut self) -> Result<Option<FastaFields<Vec<u8>>>, FastaReadError> {
-        Ok(self.slice_fields()?.map(FastaFields::into_vec_fields))
+        Ok(self.slice_fields()?.map(FastaFields::into_byte_vec_fields))
     }
 
     #[inline(always)]

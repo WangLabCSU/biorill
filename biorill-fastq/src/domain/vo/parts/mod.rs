@@ -16,7 +16,7 @@ use crate::utils::check;
 /// Use [`crate::FastqFields::parts`] to split a complete header without copying.
 /// A title of `"read "` has an empty description and is written as `"read"`.
 /// Keep the full header when the original spacing matters. Use
-/// [`Self::as_slice_parts`] or [`Self::try_str_parts`] to borrow all five fields.
+/// [`Self::as_byte_slice_parts`] or [`Self::try_str_parts`] to borrow all five fields.
 /// [`crate::FastqFields::from_parts`] joins the ID and description back into a header.
 ///
 /// ```
@@ -151,21 +151,21 @@ impl<T: StringBytes> FastqParts<T> {
 
     /// Borrows all five fields as byte slices without copying.
     #[inline]
-    pub fn as_slice_parts(&self) -> FastqParts<&[u8]> {
+    pub fn as_byte_slice_parts(&self) -> FastqParts<&[u8]> {
         self.as_ref().map_fields(T::as_bytes)
     }
 
     /// Converts each field to a vector, reusing storage where
     /// [`StringBytes::into_bytes`] allows it.
     #[inline]
-    pub fn into_vec_parts(self) -> FastqParts<Vec<u8>> {
+    pub fn into_byte_vec_parts(self) -> FastqParts<Vec<u8>> {
         self.map_fields(StringBytes::into_bytes)
     }
 
     /// Converts each field to a boxed byte slice. Fields may be copied or
     /// shrunk to fit their length.
     #[inline]
-    pub fn into_boxed_parts(self) -> FastqParts<Box<[u8]>> {
+    pub fn into_boxed_slice_parts(self) -> FastqParts<Box<[u8]>> {
         self.map_fields(|value| value.into_bytes().into_boxed_slice())
     }
 
@@ -266,7 +266,7 @@ impl<T: StringBytes> FastqParts<T> {
 
 impl<'a, T: StringBytes> From<&'a FastqParts<T>> for FastqParts<&'a [u8]> {
     fn from(parts: &'a FastqParts<T>) -> Self {
-        parts.as_slice_parts()
+        parts.as_byte_slice_parts()
     }
 }
 

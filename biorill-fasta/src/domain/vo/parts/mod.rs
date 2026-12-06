@@ -101,21 +101,21 @@ impl<T: StringBytes> FastaParts<T> {
 
     /// Borrows all three fields as byte slices without copying.
     #[inline]
-    pub fn as_slice_parts(&self) -> FastaParts<&[u8]> {
+    pub fn as_byte_slice_parts(&self) -> FastaParts<&[u8]> {
         self.as_ref().map_fields(T::as_bytes)
     }
 
     /// Converts each field to a vector, reusing storage where
     /// [`StringBytes::into_bytes`] allows it.
     #[inline]
-    pub fn into_vec_parts(self) -> FastaParts<Vec<u8>> {
+    pub fn into_byte_vec_parts(self) -> FastaParts<Vec<u8>> {
         self.map_fields(StringBytes::into_bytes)
     }
 
     /// Converts each field to a boxed byte slice. Fields may be copied or
     /// shrunk to fit their length.
     #[inline]
-    pub fn into_boxed_parts(self) -> FastaParts<Box<[u8]>> {
+    pub fn into_boxed_slice_parts(self) -> FastaParts<Box<[u8]>> {
         self.map_fields(|value| value.into_bytes().into_boxed_slice())
     }
 
@@ -214,7 +214,7 @@ impl<T: StringBytes> FastaParts<T> {
 
 impl<'a, T: StringBytes> From<&'a FastaParts<T>> for FastaParts<&'a [u8]> {
     fn from(parts: &'a FastaParts<T>) -> Self {
-        parts.as_slice_parts()
+        parts.as_byte_slice_parts()
     }
 }
 

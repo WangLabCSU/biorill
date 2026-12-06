@@ -133,21 +133,21 @@ impl<T: StringBytes> FastaFields<T> {
 
     /// Borrows both fields as byte slices without copying.
     #[inline]
-    pub fn as_slice_fields(&self) -> FastaFields<&[u8]> {
+    pub fn as_byte_slice_fields(&self) -> FastaFields<&[u8]> {
         self.as_ref().map_fields(T::as_bytes)
     }
 
     /// Converts each field to a vector, reusing storage where
     /// [`StringBytes::into_bytes`] allows it.
     #[inline]
-    pub fn into_vec_fields(self) -> FastaFields<Vec<u8>> {
+    pub fn into_byte_vec_fields(self) -> FastaFields<Vec<u8>> {
         self.map_fields(StringBytes::into_bytes)
     }
 
     /// Converts each field to a boxed byte slice. Fields may be copied or
     /// shrunk to fit their length.
     #[inline]
-    pub fn into_boxed_fields(self) -> FastaFields<Box<[u8]>> {
+    pub fn into_boxed_slice_fields(self) -> FastaFields<Box<[u8]>> {
         self.map_fields(|value| value.into_bytes().into_boxed_slice())
     }
 
@@ -228,7 +228,7 @@ impl<T: StringBytes> FastaFields<T> {
 
 impl<'a, T: StringBytes> From<&'a FastaFields<T>> for FastaFields<&'a [u8]> {
     fn from(fields: &'a FastaFields<T>) -> Self {
-        fields.as_slice_fields()
+        fields.as_byte_slice_fields()
     }
 }
 

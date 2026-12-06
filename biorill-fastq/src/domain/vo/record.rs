@@ -265,12 +265,12 @@ impl<T: StringBytes> FastqRecord<T> {
     ///
     /// let mut reader = FastqReader::new(b"@r1\nAC\n+\n12\n".as_slice());
     /// let record = reader.vec_record()?.unwrap();
-    /// let bytes: FastqRecord<&[u8]> = record.as_slice_record();
+    /// let bytes: FastqRecord<&[u8]> = record.as_byte_slice_record();
     /// assert_eq!(bytes.into_parts().0, b"@r1\nAC\n+\n12\n");
     /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
     /// ```
     #[inline]
-    pub fn as_slice_record(&self) -> FastqRecord<&[u8]> {
+    pub fn as_byte_slice_record(&self) -> FastqRecord<&[u8]> {
         FastqRecord {
             buf: self.buf.as_bytes(),
             ranges: self.ranges.clone(),
@@ -286,11 +286,11 @@ impl<T: StringBytes> FastqRecord<T> {
     ///
     /// let mut reader = FastqReader::new(b"@r1\nAC\n+\n12\n".as_slice());
     /// let record = reader.slice_record()?.unwrap();
-    /// let bytes: FastqRecord<Vec<u8>> = record.into_vec_record();
+    /// let bytes: FastqRecord<Vec<u8>> = record.into_byte_vec_record();
     /// assert_eq!(bytes.into_parts().0, b"@r1\nAC\n+\n12\n");
     /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
     /// ```
-    pub fn into_vec_record(self) -> FastqRecord<Vec<u8>> {
+    pub fn into_byte_vec_record(self) -> FastqRecord<Vec<u8>> {
         // StringBytes::into_bytes preserves the buffer bytes, so the validated
         // field ranges still apply without revalidation.
         FastqRecord {
@@ -302,7 +302,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// Converts the buffer to boxed byte storage, consuming `self`.
     /// Reuses storage where possible and copies otherwise. Allocations with
     /// spare capacity may be shrunk to fit the record.
-    pub fn into_boxed_record(self) -> FastqRecord<Box<[u8]>> {
+    pub fn into_boxed_slice_record(self) -> FastqRecord<Box<[u8]>> {
         // Both conversions preserve the record bytes, so the ranges still apply.
         FastqRecord {
             buf: self.buf.into_bytes().into_boxed_slice(),
@@ -513,7 +513,7 @@ impl<'a, T: StringBytes> From<&'a FastqRecord<T>> for FastqRecord<&'a [u8]> {
     /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
     /// ```
     fn from(record: &'a FastqRecord<T>) -> Self {
-        record.as_slice_record()
+        record.as_byte_slice_record()
     }
 }
 
@@ -558,7 +558,7 @@ impl FastqRecord<Vec<u8>> {
     /// ```
     pub fn try_from_fields<T: StringBytes>(fields: FastqFields<T>) -> Result<Self, FastqError> {
         fields.check_format()?;
-        let fields = fields.as_slice_fields();
+        let fields = fields.as_byte_slice_fields();
         let mut buf = Vec::new();
         fields.encode_into_vec(&mut buf);
         Ok(Self::from_encoded(
@@ -586,7 +586,7 @@ impl FastqRecord<Vec<u8>> {
     /// ```
     pub fn try_from_parts<T: StringBytes>(parts: FastqParts<T>) -> Result<Self, FastqError> {
         parts.check_format()?;
-        let parts = parts.as_slice_parts();
+        let parts = parts.as_byte_slice_parts();
         let mut buf = Vec::new();
         parts.encode_into_vec(&mut buf);
         Ok(Self::from_encoded(
@@ -833,11 +833,11 @@ mod tests {
     }
 
     #[test]
-    fn into_boxed_record_reuses_an_exact_capacity_buffer() {
+    fn into_boxed_slice_record_reuses_an_exact_capacity_buffer() {
         let mut record = read_record(DATA);
         record.buf = record.buf.into_boxed_slice().into_vec();
         let pointer = record.buf.as_ptr();
-        let boxed = record.into_boxed_record();
+        let boxed = record.into_boxed_slice_record();
         let (buffer, returned_ranges) = boxed.into_parts();
         assert_eq!(buffer.as_ptr(), pointer);
         assert_eq!(buffer.as_ref(), DATA);
@@ -882,7 +882,7 @@ mod tests {
         drop(record);
         drop(other);
         assert_eq!(
-            fields.as_slice_fields().into_parts(),
+            fields.as_byte_slice_fields().into_parts(),
             FastqParts::new(
                 b"read1".as_slice(),
                 b"note".as_slice(),
@@ -931,7 +931,7 @@ mod tests {
             assert_eq!(bytes.as_ptr(), pointer.wrapping_add(offset));
         }
         assert_eq!(
-            fields.as_slice_fields().into_parts(),
+            fields.as_byte_slice_fields().into_parts(),
             FastqParts::new(
                 b"read1".as_slice(),
                 b"note".as_slice(),
@@ -1129,10 +1129,10 @@ mod tests {
     }
 
     #[test]
-    fn as_slice_record_borrows_nested_storage_without_changing_ranges() {
+    fn as_byte_slice_record_borrows_nested_storage_without_changing_ranges() {
         let record = read_nested_record(DATA);
         let pointer = record.buf.as_bytes().as_ptr();
-        let borrowed = record.as_slice_record();
+        let borrowed = record.as_byte_slice_record();
         assert_eq!(borrowed.parts(), record.parts());
         let (bytes, returned_ranges) = borrowed.into_parts();
         assert_eq!(bytes.as_ptr(), pointer);
@@ -1223,7 +1223,7 @@ mod tests {
         assert_eq!(buffer.as_bytes(), DATA);
         assert_eq!(text_ranges, ranges());
 
-        let (buffer, byte_ranges) = text.into_vec_record().into_parts();
+        let (buffer, byte_ranges) = text.into_byte_vec_record().into_parts();
         assert_eq!(buffer.as_ptr(), pointer);
         assert_eq!(buffer, DATA);
         assert_eq!(byte_ranges, ranges());
@@ -1234,7 +1234,7 @@ mod tests {
         let (bytes, text) = {
             let source = read_record(DATA);
             let pointer = source.buf.as_ptr();
-            let bytes = source.as_ref().into_vec_record();
+            let bytes = source.as_ref().into_byte_vec_record();
             let text = source.as_ref().try_into_string_record().unwrap();
             assert_ne!(bytes.buf.as_ptr(), pointer);
             assert_ne!(text.buf.as_ptr(), pointer);
@@ -1267,7 +1267,7 @@ mod tests {
     fn try_into_string_record_retains_a_borrowed_buffer_on_utf8_error() {
         let record = read_record(b"@r\nA\xff\n+\n12\n");
         let error = record
-            .as_slice_record()
+            .as_byte_slice_record()
             .try_into_string_record()
             .unwrap_err();
         let details = error.source().unwrap().downcast_ref::<Utf8Error>().unwrap();

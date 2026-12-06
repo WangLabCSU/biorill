@@ -9,7 +9,7 @@ impl FastaParts<Vec<u8>> {
     /// Splits the header at the first ASCII space and copies the three fields
     /// into independent vectors.
     pub fn from_record<T: StringBytes>(record: FastaRecord<T>) -> Self {
-        record.parts().into_vec_parts()
+        record.parts().into_byte_vec_parts()
     }
 }
 

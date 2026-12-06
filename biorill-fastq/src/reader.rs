@@ -169,7 +169,7 @@ impl<R: Read> FastqReader<R> {
     /// ```
     #[inline]
     pub fn vec_fields(&mut self) -> Result<Option<FastqFields<Vec<u8>>>, FastqReadError> {
-        Ok(self.slice_fields()?.map(FastqFields::into_vec_fields))
+        Ok(self.slice_fields()?.map(FastqFields::into_byte_vec_fields))
     }
 
     // Retain incomplete input, refill on request, and consume skipped lines.

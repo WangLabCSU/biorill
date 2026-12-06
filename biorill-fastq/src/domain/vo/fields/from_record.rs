@@ -218,10 +218,10 @@ mod tests {
             .vec_record()
             .unwrap()
             .unwrap();
-        let pointer = record.as_slice_record().into_parts().0.as_ptr();
+        let pointer = record.as_byte_slice_record().into_parts().0.as_ptr();
         let fields = FastqFields::<Bytes>::from_record(record);
         assert_eq!(
-            fields.as_slice_fields().into_parts(),
+            fields.as_byte_slice_fields().into_parts(),
             FastqParts::new(
                 b"read1".as_slice(),
                 b"description".as_slice(),
@@ -254,7 +254,7 @@ mod tests {
             fields
         };
         assert_eq!(
-            fields.as_slice_fields().into_parts(),
+            fields.as_byte_slice_fields().into_parts(),
             FastqParts::new(b"r".as_slice(), b"".as_slice(), b"AC", b"", b"12")
         );
     }
@@ -267,7 +267,7 @@ mod tests {
             .unwrap();
         let fields = FastqFields::<Bytes>::from_record(record);
         assert_eq!(
-            fields.as_slice_fields().into_parts(),
+            fields.as_byte_slice_fields().into_parts(),
             FastqParts::new(b"".as_slice(), b"".as_slice(), b"", b"", b"")
         );
     }
@@ -278,7 +278,7 @@ mod tests {
             .vec_record()
             .unwrap()
             .unwrap();
-        let pointer = record.as_slice_record().into_parts().0.as_ptr();
+        let pointer = record.as_byte_slice_record().into_parts().0.as_ptr();
         let parts = FastqFields::<Bytes>::from_record(record).into_parts();
         let owned = Vec::from(parts.seqid);
         assert_eq!(owned.as_ptr(), pointer);

@@ -257,11 +257,11 @@ impl<T: StringBytes> FastqFields<T> {
     /// use biorill_fastq::FastqFields;
     ///
     /// let fields = FastqFields::new("read1", "AC", "", "12");
-    /// let view = fields.as_slice_fields();
+    /// let view = fields.as_byte_slice_fields();
     /// assert_eq!(view.seq, b"AC");
     /// ```
     #[inline]
-    pub fn as_slice_fields(&self) -> FastqFields<&[u8]> {
+    pub fn as_byte_slice_fields(&self) -> FastqFields<&[u8]> {
         self.as_ref().map_fields(T::as_bytes)
     }
 
@@ -273,11 +273,11 @@ impl<T: StringBytes> FastqFields<T> {
     /// use biorill_fastq::FastqFields;
     ///
     /// let fields = FastqFields::new("r1", "AC", "", "12");
-    /// let bytes: FastqFields<Vec<u8>> = fields.into_vec_fields();
+    /// let bytes: FastqFields<Vec<u8>> = fields.into_byte_vec_fields();
     /// assert_eq!(bytes.seq, b"AC");
     /// ```
     #[inline]
-    pub fn into_vec_fields(self) -> FastqFields<Vec<u8>> {
+    pub fn into_byte_vec_fields(self) -> FastqFields<Vec<u8>> {
         self.map_fields(StringBytes::into_bytes)
     }
 
@@ -290,12 +290,12 @@ impl<T: StringBytes> FastqFields<T> {
     ///
     /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
     /// let record = reader.slice_record()?.unwrap();
-    /// let fields = record.fields().into_boxed_fields();
+    /// let fields = record.fields().into_boxed_slice_fields();
     /// assert_eq!(fields.seq.as_ref(), b"AC");
     /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
     /// ```
     #[inline]
-    pub fn into_boxed_fields(self) -> FastqFields<Box<[u8]>> {
+    pub fn into_boxed_slice_fields(self) -> FastqFields<Box<[u8]>> {
         self.map_fields(|value| value.into_bytes().into_boxed_slice())
     }
 
@@ -484,7 +484,7 @@ impl<'a, T: StringBytes> From<&'a FastqFields<T>> for FastqFields<&'a [u8]> {
     /// assert_eq!(view.seq.as_ptr(), fields.seq.as_ptr());
     /// ```
     fn from(fields: &'a FastqFields<T>) -> Self {
-        fields.as_slice_fields()
+        fields.as_byte_slice_fields()
     }
 }
 
@@ -642,12 +642,12 @@ mod tests {
     }
 
     #[test]
-    fn into_boxed_fields_reuses_exact_capacity_vectors() {
+    fn into_boxed_slice_fields_reuses_exact_capacity_vectors() {
         let fields = vectors(0);
         let pointers = field_pointers(&fields);
-        let boxed = fields.into_boxed_fields();
+        let boxed = fields.into_boxed_slice_fields();
         assert_eq!(field_pointers(&boxed), pointers);
-        assert_eq!(boxed.as_slice_fields(), sample_fields());
+        assert_eq!(boxed.as_byte_slice_fields(), sample_fields());
     }
 
     #[cfg(feature = "bytes")]
@@ -659,7 +659,7 @@ mod tests {
             let shared = fields.into_bytes_fields();
             assert_eq!(field_pointers(&shared), pointers);
             assert_eq!(
-                shared.as_slice_fields(),
+                shared.as_byte_slice_fields(),
                 FastqFields::new(b"read1 note".as_slice(), b"A\xff", b"read1", b"12")
             );
         }
@@ -675,7 +675,7 @@ mod tests {
             let mutable = fields.into_bytes_mut_fields();
             assert_eq!(field_pointers(&mutable), pointers);
             assert_eq!(mutable.seq.capacity(), capacity);
-            assert_eq!(mutable.as_slice_fields(), sample_fields());
+            assert_eq!(mutable.as_byte_slice_fields(), sample_fields());
         }
     }
 
@@ -691,7 +691,7 @@ mod tests {
         drop(reader);
         assert_eq!(field_pointers(&frozen), pointers);
         assert_eq!(
-            frozen.as_slice_fields(),
+            frozen.as_byte_slice_fields(),
             FastqFields::new(b"read1 note".as_slice(), b"A\xff", b"read1", b"12")
         );
     }
@@ -788,7 +788,7 @@ mod tests {
     }
 
     #[test]
-    fn as_slice_fields_borrows_binary_fields_through_nested_storage() {
+    fn as_byte_slice_fields_borrows_binary_fields_through_nested_storage() {
         let wrap = |bytes: &'static [u8]| Rc::new(Arc::new(Box::<[u8]>::from(bytes)));
         for header in [b"read1".as_slice(), b"read1 \xff".as_slice()] {
             let expected = FastqFields {
@@ -801,7 +801,7 @@ mod tests {
                 wrap(expected.sep),
                 wrap(expected.qual),
             );
-            let bytes = source.as_slice_fields();
+            let bytes = source.as_byte_slice_fields();
             assert_eq!(bytes, expected);
             for (original, borrowed) in [
                 (source.seqid(), bytes.seqid()),
@@ -816,12 +816,12 @@ mod tests {
     }
 
     #[test]
-    fn into_vec_fields_copies_borrowed_storage_and_preserves_descriptions() {
+    fn into_byte_vec_fields_copies_borrowed_storage_and_preserves_descriptions() {
         for header in [b"read1".as_slice(), b"read1 \xff".as_slice()] {
             let fields = {
                 let mut source = vectors(0);
                 source.header = header.to_vec();
-                let fields = source.as_deref().into_vec_fields();
+                let fields = source.as_deref().into_byte_vec_fields();
                 assert_eq!(fields.as_deref(), source.as_deref());
                 assert_ne!(fields.seqid().as_ptr(), source.seqid().as_ptr());
                 fields
@@ -854,7 +854,7 @@ mod tests {
     fn try_into_string_fields_retains_a_borrowed_slice_on_utf8_error() {
         let fields = vectors(0);
         let error = fields
-            .as_slice_fields()
+            .as_byte_slice_fields()
             .try_into_string_fields()
             .unwrap_err();
         let details = error.source().unwrap().downcast_ref::<Utf8Error>().unwrap();
@@ -897,10 +897,10 @@ mod tests {
                     qual: wrap(qual),
                 };
                 let borrowed = bytes.try_str_fields().unwrap();
-                let slices = bytes.as_slice_fields();
+                let slices = bytes.as_byte_slice_fields();
                 let from_slices = slices.try_str_fields().unwrap();
                 assert_eq!(borrowed, from_slices);
-                assert_eq!(borrowed.as_slice_fields(), slices.clone());
+                assert_eq!(borrowed.as_byte_slice_fields(), slices.clone());
                 for text in [&borrowed, &from_slices] {
                     for (text, data) in [
                         (text.seqid(), bytes.seqid()),
@@ -928,9 +928,9 @@ mod tests {
                 };
                 let owned = {
                     let source = expected.clone();
-                    let slices = source.as_slice_fields();
+                    let slices = source.as_byte_slice_fields();
                     let owned = slices.try_into_string_fields().unwrap();
-                    assert_eq!(owned.as_slice_fields(), source.as_slice_fields());
+                    assert_eq!(owned.as_byte_slice_fields(), source.as_byte_slice_fields());
                     for (copied, original) in [
                         (owned.seqid(), source.seqid()),
                         (owned.seq.as_bytes(), source.seq.as_bytes()),
@@ -981,7 +981,7 @@ mod tests {
                 "qual" => fields.qual = invalid,
                 _ => unreachable!(),
             }
-            let fields = fields.into_vec_fields();
+            let fields = fields.into_byte_vec_fields();
             let borrowed = fields.try_str_fields().unwrap_err();
             assert_eq!(borrowed.field, name);
             assert_eq!(borrowed.source.valid_up_to(), offset);
@@ -1525,7 +1525,7 @@ mod tests {
     }
 
     #[test]
-    fn into_vec_fields_reuses_uniquely_owned_nested_buffers() {
+    fn into_byte_vec_fields_reuses_uniquely_owned_nested_buffers() {
         let wrap = |bytes: &[u8]| Rc::new(Arc::new(bytes.to_vec()));
         let fields = FastqFields::new(
             wrap(b"read1 note"),
@@ -1534,10 +1534,10 @@ mod tests {
             wrap(b"12"),
         );
         let pointers = field_pointers(&fields);
-        let owned = fields.into_vec_fields();
+        let owned = fields.into_byte_vec_fields();
         assert_eq!(field_pointers(&owned), pointers);
         assert_eq!(
-            owned.as_slice_fields(),
+            owned.as_byte_slice_fields(),
             FastqFields::new(b"read1 note".as_slice(), b"A\xff", b"read1", b"12",)
         );
     }

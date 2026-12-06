@@ -10,7 +10,7 @@ impl FastaFields<Vec<u8>> {
     /// The sequence keeps its original wrapping and line endings.
     #[inline]
     pub fn from_record<T: StringBytes>(record: FastaRecord<T>) -> Self {
-        record.fields().into_vec_fields()
+        record.fields().into_byte_vec_fields()
     }
 }
 
