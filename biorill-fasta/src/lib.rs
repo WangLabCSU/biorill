@@ -16,9 +16,9 @@
 //! To check the current values before writing, call
 //! [`FastaFields::check_format`] or [`FastaParts::check_format`].
 //!
-//! [`FastaReader::slice_record`] and [`FastaReader::slice_fields`] borrow from
-//! the reader. To keep the result after the next read, use [`FastaReader::vec_record`]
-//! or [`FastaReader::vec_fields`]. Use [`FastaRecord::parts`] or [`FastaFields::parts`]
+//! [`FastaReader::borrowed_record`] and [`FastaReader::borrowed_fields`] borrow from
+//! the reader. To keep the result after the next read, use [`FastaReader::owned_record`]
+//! or [`FastaReader::owned_fields`]. Use [`FastaRecord::parts`] or [`FastaFields::parts`]
 //! to edit the sequence ID or description separately.
 //! [`write()`](FastaFields::write) and the encoding methods on all three forms
 //! end the header and each sequence line with LF, preserving empty lines and
@@ -35,7 +35,7 @@
 //! let input = b">r1\nAC\nG\n>r2\nTT\n";
 //! let mut reader = FastaReader::new(input.as_slice());
 //! let mut bases = 0;
-//! while let Some(record) = reader.slice_record()? {
+//! while let Some(record) = reader.borrowed_record()? {
 //!     for line in record.seq_lines() {
 //!         bases += line.len();
 //!     }
@@ -50,7 +50,7 @@
 //! use biorill_fasta::FastaReader;
 //!
 //! let mut reader = FastaReader::new(b">r1 sample\r\nAC\r\nGU\n".as_slice());
-//! let record = reader.slice_record()?.unwrap();
+//! let record = reader.borrowed_record()?.unwrap();
 //! let mut parts = record.parts();
 //! parts.seqid = b"r2";
 //!

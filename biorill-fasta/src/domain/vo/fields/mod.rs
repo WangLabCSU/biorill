@@ -14,7 +14,7 @@ use crate::utils::{check, header};
 
 /// An editable FASTA header and a sequence with optional line breaks.
 ///
-/// Construct one with [`Self::new`] or read one with [`crate::FastaReader::vec_fields`].
+/// Construct one with [`Self::new`] or read one with [`crate::FastaReader::owned_fields`].
 /// A supplied sequence keeps its wrapping. Protein and nucleotide sequences are
 /// both accepted. Use [`Self::check_sequence`] to require IUPAC nucleotides.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -341,7 +341,7 @@ mod tests {
     #[test]
     fn into_parts_reuses_the_header_allocation_for_the_sequence_id() {
         let fields = FastaReader::new(b">original note\nAC\n".as_slice())
-            .vec_fields()
+            .owned_fields()
             .unwrap()
             .unwrap();
         let pointer = fields.seqid().as_ptr();

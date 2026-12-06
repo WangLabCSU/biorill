@@ -21,10 +21,10 @@ use crate::{FastaFields, FastaRecord, RecordLayout};
 /// use biorill_fasta::FastaReader;
 ///
 /// let mut reader = FastaReader::new(b">r1 sample\r\nAC\r\nGU\n>r2\nMELK".as_slice());
-/// let record = reader.slice_record()?.unwrap();
+/// let record = reader.borrowed_record()?.unwrap();
 /// assert_eq!(record.desc(), b"sample");
 /// record.check_sequence()?;
-/// let protein = reader.vec_fields()?.unwrap();
+/// let protein = reader.owned_fields()?.unwrap();
 /// assert!(protein.seq_lines().eq([b"MELK"]));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -59,7 +59,7 @@ impl<R: Read> FastaReader<R> {
     ///
     /// let mut reader = FastaReader::new(b">a\r\nAC\r\n>b\n".as_slice());
     /// assert_eq!(reader.offset(), 0);
-    /// assert_eq!(reader.slice_record()?.unwrap().header(), b"a");
+    /// assert_eq!(reader.borrowed_record()?.unwrap().header(), b"a");
     /// assert_eq!(reader.offset(), 8);
     /// # Ok::<(), biorill_fasta::error::FastaReadError>(())
     /// ```
@@ -77,13 +77,13 @@ impl<R: Read> FastaReader<R> {
     /// Returns [`FastaReadError::OffsetOverflow`] if the byte count would exceed `u64::MAX`.
     /// Reading again after a parse error retries that same line.
     #[inline]
-    pub fn slice_record(&mut self) -> Result<Option<FastaRecord<&[u8]>>, FastaReadError> {
+    pub fn borrowed_record(&mut self) -> Result<Option<FastaRecord<&[u8]>>, FastaReadError> {
         self.read_with(|reader, len| reader.take_view(..len, None))
     }
 
     /// Copies the next complete record into its own vector. Returns `None` at EOF.
     #[inline]
-    pub fn vec_record(&mut self) -> Result<Option<FastaRecord<Vec<u8>>>, FastaReadError> {
+    pub fn owned_record(&mut self) -> Result<Option<FastaRecord<Vec<u8>>>, FastaReadError> {
         self.read_with(|reader, len| reader.take_view(..len, None).to_vec())
     }
 
@@ -97,15 +97,17 @@ impl<R: Read> FastaReader<R> {
 
     /// Borrows the next header and sequence with its original wrapping.
     #[inline]
-    pub fn slice_fields(&mut self) -> Result<Option<FastaFields<&[u8]>>, FastaReadError> {
-        Ok(self.slice_record()?.map(FastaFields::from))
+    pub fn borrowed_fields(&mut self) -> Result<Option<FastaFields<&[u8]>>, FastaReadError> {
+        Ok(self.borrowed_record()?.map(FastaFields::from))
     }
 
     /// Copies the next header text and sequence body into separate vectors.
     /// The sequence keeps its original line endings. Returns `None` at EOF.
     #[inline]
-    pub fn vec_fields(&mut self) -> Result<Option<FastaFields<Vec<u8>>>, FastaReadError> {
-        Ok(self.slice_fields()?.map(FastaFields::into_byte_vec_fields))
+    pub fn owned_fields(&mut self) -> Result<Option<FastaFields<Vec<u8>>>, FastaReadError> {
+        Ok(self
+            .borrowed_fields()?
+            .map(FastaFields::into_byte_vec_fields))
     }
 
     #[inline(always)]
@@ -190,31 +192,31 @@ mod tests {
                     limit,
                 },
             );
-            let record = reader.slice_record().unwrap().unwrap();
+            let record = reader.borrowed_record().unwrap().unwrap();
             assert_eq!(record.seqid(), b"a");
             assert_eq!(record.desc(), b" note");
             assert!(record.seq_lines().eq([b"AC".as_slice(), b"", b"G>T"]));
             assert_eq!(record.into_parts().0, first);
             assert_eq!(reader.offset(), 22);
             assert_eq!(
-                reader.vec_record().unwrap().unwrap().into_parts().0,
+                reader.owned_record().unwrap().unwrap().into_parts().0,
                 b">b\n"
             );
             assert_eq!(reader.offset(), 25);
             assert_eq!(
-                reader.vec_record().unwrap().unwrap().into_parts().0,
+                reader.owned_record().unwrap().unwrap().into_parts().0,
                 b">last"
             );
             assert_eq!(reader.offset(), 30);
-            assert!(reader.slice_record().unwrap().is_none());
+            assert!(reader.borrowed_record().unwrap().is_none());
         }
     }
 
     #[test]
-    fn vec_fields_keeps_original_sequence_bytes_after_the_reader_is_dropped() {
+    fn owned_fields_keeps_original_sequence_bytes_after_the_reader_is_dropped() {
         let input = b">r note\r\nAC\r\n\nGU\n>next";
         let mut reader = FastaReader::with_capacity(2, input.as_slice());
-        let fields = reader.vec_fields().unwrap().unwrap();
+        let fields = reader.owned_fields().unwrap().unwrap();
         drop(reader);
         assert_eq!(fields.header, b"r note");
         assert_eq!(fields.seq, b"AC\r\n\nGU\n");
@@ -226,9 +228,9 @@ mod tests {
             let input = [b" \t\r\n".as_slice(), rejected].concat();
             for capacity in [1, input.len()] {
                 let mut reader = FastaReader::with_capacity(capacity, input.as_slice());
-                let first = reader.vec_record().unwrap_err();
+                let first = reader.owned_record().unwrap_err();
                 assert_eq!(reader.offset(), 4);
-                let retry = reader.slice_record().unwrap_err();
+                let retry = reader.borrowed_record().unwrap_err();
                 for error in [first, retry] {
                     let FastaReadError::Parse { source } = error else {
                         panic!("expected an invalid FASTA header");
@@ -245,9 +247,9 @@ mod tests {
     #[test]
     fn blank_input_has_no_records() {
         let mut reader = FastaReader::new(b"\n\r\n \t".as_slice());
-        assert!(reader.slice_record().unwrap().is_none());
+        assert!(reader.borrowed_record().unwrap().is_none());
         assert_eq!(reader.offset(), 3);
-        assert!(reader.vec_fields().unwrap().is_none());
+        assert!(reader.owned_fields().unwrap().is_none());
     }
 
     #[test]
@@ -260,9 +262,9 @@ mod tests {
         }
         let input = [b" \t".as_slice(), b"", b"\n>next\nAC\n"];
         let mut reader = FastaReader::new(Source(input.into_iter()));
-        assert!(reader.slice_record().unwrap().is_none());
+        assert!(reader.borrowed_record().unwrap().is_none());
         assert_eq!(reader.offset(), 0);
-        assert_eq!(reader.slice_record().unwrap().unwrap().header(), b"next");
+        assert_eq!(reader.borrowed_record().unwrap().unwrap().header(), b"next");
         assert_eq!(reader.offset(), 12);
     }
 
@@ -284,10 +286,10 @@ mod tests {
         }
         let mut reader = FastaReader::new(Source(0));
         assert!(
-            matches!(reader.slice_record(), Err(FastaReadError::Read(e)) if e.kind() == io::ErrorKind::Interrupted)
+            matches!(reader.borrowed_record(), Err(FastaReadError::Read(e)) if e.kind() == io::ErrorKind::Interrupted)
         );
         assert_eq!(reader.offset(), 0);
-        let fields = reader.vec_fields().unwrap().unwrap();
+        let fields = reader.owned_fields().unwrap().unwrap();
         assert!(fields.seq_lines().eq([b"ACGT"]));
         assert_eq!(reader.offset(), 8);
     }

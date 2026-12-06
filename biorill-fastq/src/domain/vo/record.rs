@@ -31,7 +31,7 @@ use crate::utils::header;
 ///
 /// let input = b"@read1\r\nAC\r\n+\r\n12\r\n";
 /// let mut reader = FastqReader::new(input.as_slice());
-/// let record = reader.slice_record()?.unwrap();
+/// let record = reader.borrowed_record()?.unwrap();
 /// assert_eq!(record.seq(), b"AC");
 /// assert_eq!(record.qual(), b"12");
 /// assert_eq!(record.into_parts().0, input);
@@ -67,7 +67,7 @@ impl<T> FastqRecord<T> {
     /// use biorill_fastq::{FastqReader, FastqRecord};
     ///
     /// let mut reader = FastqReader::new(b"@read1\nAC\n+\n12\n".as_slice());
-    /// let record = reader.vec_record()?.unwrap();
+    /// let record = reader.owned_record()?.unwrap();
     /// let borrowed: FastqRecord<&Vec<u8>> = record.as_ref();
     /// assert_eq!(borrowed.seq(), b"AC");
     /// assert_eq!(borrowed.into_parts().0, b"@read1\nAC\n+\n12\n");
@@ -108,7 +108,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// use biorill_fastq::{FastqReader, FastqRecord};
     ///
     /// let mut reader = FastqReader::new(b"@read1\nAC\n+\n12\n".as_slice());
-    /// let record = reader.vec_record()?.unwrap().try_into_string_record()?;
+    /// let record = reader.owned_record()?.unwrap().try_into_string_record()?;
     /// let text: FastqRecord<&str> = record.as_deref();
     /// assert_eq!(text.seq(), b"AC");
     /// assert_eq!(text.into_parts().0, "@read1\nAC\n+\n12\n");
@@ -133,7 +133,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// use biorill_fastq::FastqReader;
     ///
     /// let mut reader = FastqReader::new(b"@r  note\nA\n+\n!\n".as_slice());
-    /// let record = reader.slice_record()?.unwrap();
+    /// let record = reader.borrowed_record()?.unwrap();
     /// assert_eq!(record.header(), b"r  note");
     /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
     /// ```
@@ -198,7 +198,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// use biorill_fastq::FastqReader;
     ///
     /// let mut reader = FastqReader::new(b"@r\r\nAC\r\n+\r\n!!\r\n".as_slice());
-    /// let record = reader.slice_record()?.unwrap();
+    /// let record = reader.borrowed_record()?.unwrap();
     /// record.check_format()?;
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
@@ -264,7 +264,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// use biorill_fastq::{FastqReader, FastqRecord};
     ///
     /// let mut reader = FastqReader::new(b"@r1\nAC\n+\n12\n".as_slice());
-    /// let record = reader.vec_record()?.unwrap();
+    /// let record = reader.owned_record()?.unwrap();
     /// let bytes: FastqRecord<&[u8]> = record.as_byte_slice_record();
     /// assert_eq!(bytes.into_parts().0, b"@r1\nAC\n+\n12\n");
     /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
@@ -285,7 +285,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// use biorill_fastq::{FastqReader, FastqRecord};
     ///
     /// let mut reader = FastqReader::new(b"@r1\nAC\n+\n12\n".as_slice());
-    /// let record = reader.slice_record()?.unwrap();
+    /// let record = reader.borrowed_record()?.unwrap();
     /// let bytes: FastqRecord<Vec<u8>> = record.into_byte_vec_record();
     /// assert_eq!(bytes.into_parts().0, b"@r1\nAC\n+\n12\n");
     /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
@@ -350,7 +350,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// use biorill_fastq::{FastqReader, FastqRecord};
     ///
     /// let mut reader = FastqReader::new(b"@r1\nAC\n+\n12\n".as_slice());
-    /// let record = reader.slice_record()?.unwrap();
+    /// let record = reader.borrowed_record()?.unwrap();
     /// let text: FastqRecord<&str> = record.try_str_record().unwrap();
     /// assert_eq!(text.into_parts().0, "@r1\nAC\n+\n12\n");
     /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -375,7 +375,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// use biorill_fastq::{FastqReader, FastqRecord};
     ///
     /// let mut reader = FastqReader::new(b"@r1\nAC\n+\n12\n".as_slice());
-    /// let record = reader.vec_record()?.unwrap();
+    /// let record = reader.owned_record()?.unwrap();
     /// let text: FastqRecord<String> = record.try_into_string_record()?;
     /// assert_eq!(text.into_parts().0, "@r1\nAC\n+\n12\n");
     /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -466,7 +466,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// use biorill_fastq::{FastqFields, FastqReader};
     ///
     /// let mut reader = FastqReader::new(b"@read1\nAC\n+\n12\n".as_slice());
-    /// let record = reader.slice_record()?.unwrap();
+    /// let record = reader.borrowed_record()?.unwrap();
     /// let fields = record.fields();
     /// let text: FastqFields<&str> = fields.try_str_fields().unwrap();
     /// assert_eq!(text.to_string(), "@read1\nAC\n+\n12\n");
@@ -507,7 +507,7 @@ impl<'a, T: StringBytes> From<&'a FastqRecord<T>> for FastqRecord<&'a [u8]> {
     /// use biorill_fastq::{FastqReader, FastqRecord};
     ///
     /// let mut reader = FastqReader::new(b"@r\r\nAC\r\n+\r\n12\r\n".as_slice());
-    /// let record = reader.vec_record()?.unwrap();
+    /// let record = reader.owned_record()?.unwrap();
     /// let view: FastqRecord<&[u8]> = (&record).into();
     /// assert_eq!(view.into_parts().0, b"@r\r\nAC\r\n+\r\n12\r\n");
     /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
@@ -530,7 +530,7 @@ impl<'a, T: StringBytes> TryFrom<&'a FastqRecord<T>> for FastqRecord<&'a str> {
     /// use biorill_fastq::{FastqReader, FastqRecord};
     ///
     /// let mut reader = FastqReader::new(b"@r\r\nAC\r\n+\r\n12\r\n".as_slice());
-    /// let record = reader.vec_record()?.unwrap();
+    /// let record = reader.owned_record()?.unwrap();
     /// let view: FastqRecord<&str> = (&record).try_into()?;
     /// assert_eq!(view.into_parts().0, "@r\r\nAC\r\n+\r\n12\r\n");
     /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -657,7 +657,7 @@ impl FastqRecord<Bytes> {
     /// use biorill_fastq::FastqReader;
     ///
     /// let mut reader = FastqReader::new(b"@r note\nAC\n+r\n12\n".as_slice());
-    /// let record = reader.vec_record()?.unwrap().into_bytes_record();
+    /// let record = reader.owned_record()?.unwrap().into_bytes_record();
     /// let fields = record.slice_bytes_fields();
     /// drop(record);
     /// assert_eq!(fields.seqid(), b"r");
@@ -1464,7 +1464,7 @@ mod tests {
     }
 
     fn read_record(input: &[u8]) -> FastqRecord<Vec<u8>> {
-        FastqReader::new(input).vec_record().unwrap().unwrap()
+        FastqReader::new(input).owned_record().unwrap().unwrap()
     }
 
     fn ranges() -> RecordLayout {

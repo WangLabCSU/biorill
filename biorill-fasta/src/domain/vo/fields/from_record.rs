@@ -90,7 +90,7 @@ mod tests {
     #[test]
     fn converting_a_record_to_owned_fields_preserves_folding() {
         let record = FastaReader::new(b">r\nAC\r\nGU\n".as_slice())
-            .vec_record()
+            .owned_record()
             .unwrap()
             .unwrap();
         let fields = FastaFields::<Vec<u8>>::from_record(record.as_ref());

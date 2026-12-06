@@ -82,7 +82,7 @@ mod tests {
     #[test]
     fn consuming_a_borrowed_record_preserves_the_input_lifetime() {
         let mut reader = FastqReader::new(b"@r  note\r\nAC\r\n+r\r\n!!\r\n".as_slice());
-        let record = reader.slice_record().unwrap().unwrap();
+        let record = reader.borrowed_record().unwrap().unwrap();
         let seqid = record.seqid().as_ptr();
         let parts = FastqParts::<&[u8]>::from(record);
         assert_eq!(

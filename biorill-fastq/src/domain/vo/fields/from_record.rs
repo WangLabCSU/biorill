@@ -15,7 +15,7 @@ impl FastqFields<Vec<u8>> {
     /// use biorill_fastq::{FastqFields, FastqReader};
     ///
     /// let mut reader = FastqReader::new(b"@r note\r\nAC\r\n+r\r\n12\r\n".as_slice());
-    /// let record = reader.slice_record()?.unwrap();
+    /// let record = reader.borrowed_record()?.unwrap();
     /// let fields = FastqFields::<Vec<u8>>::from_record(record);
     /// drop(reader);
     /// assert_eq!(fields.seqid(), b"r");
@@ -48,7 +48,7 @@ impl<T: StringBytes> From<FastqRecord<T>> for FastqFields<Vec<u8>> {
     /// use biorill_fastq::{FastqFields, FastqReader};
     ///
     /// let mut reader = FastqReader::new(b"@r note\nAC\n+r\n12\n".as_slice());
-    /// let fields: FastqFields<Vec<u8>> = reader.vec_record()?.unwrap().into();
+    /// let fields: FastqFields<Vec<u8>> = reader.owned_record()?.unwrap().into();
     /// assert_eq!(fields.seqid(), b"r");
     /// assert_eq!(fields.seq, b"AC");
     /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
@@ -66,7 +66,7 @@ impl<'a> FastqFields<&'a [u8]> {
     /// use biorill_fastq::{FastqFields, FastqReader};
     ///
     /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
-    /// let record = reader.vec_record()?.unwrap();
+    /// let record = reader.owned_record()?.unwrap();
     /// let fields = FastqFields::<&[u8]>::from_record(&record);
     /// assert_eq!(fields.seq, b"AC");
     /// assert_eq!(fields.seq.as_ptr(), record.seq().as_ptr());
@@ -120,7 +120,7 @@ impl FastqFields<Bytes> {
     ///
     /// let fields = {
     ///     let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
-    ///     FastqFields::<Bytes>::from_record(reader.vec_record()?.unwrap())
+    ///     FastqFields::<Bytes>::from_record(reader.owned_record()?.unwrap())
     /// };
     /// assert_eq!(fields.seq.as_ref(), b"AC");
     /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
@@ -161,7 +161,7 @@ impl<T: StringBytes> From<FastqRecord<T>> for FastqFields<Bytes> {
     /// use bytes::Bytes;
     ///
     /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
-    /// let fields: FastqFields<Bytes> = reader.vec_record()?.unwrap().into();
+    /// let fields: FastqFields<Bytes> = reader.owned_record()?.unwrap().into();
     /// assert_eq!(fields.seq.as_ref(), b"AC");
     /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
     /// ```
@@ -215,7 +215,7 @@ mod tests {
     fn from_record_reuses_the_owned_buffer_for_all_fields() {
         let input = b"@read1 description\r\nA\xff\r\n+read1\r\n12";
         let record = crate::FastqReader::new(input.as_slice())
-            .vec_record()
+            .owned_record()
             .unwrap()
             .unwrap();
         let pointer = record.as_byte_slice_record().into_parts().0.as_ptr();
@@ -247,7 +247,7 @@ mod tests {
     fn from_record_copies_borrowed_storage_and_outlives_the_reader() {
         let fields = {
             let mut reader = crate::FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
-            let record = reader.slice_record().unwrap().unwrap();
+            let record = reader.borrowed_record().unwrap().unwrap();
             let pointer = record.seq().as_ptr();
             let fields = FastqFields::<Bytes>::from_record(record);
             assert_ne!(fields.seq.as_ptr(), pointer);
@@ -262,7 +262,7 @@ mod tests {
     #[test]
     fn from_record_preserves_empty_fields() {
         let record = crate::FastqReader::new(b"@\n\n+\n\n".as_slice())
-            .vec_record()
+            .owned_record()
             .unwrap()
             .unwrap();
         let fields = FastqFields::<Bytes>::from_record(record);
@@ -275,7 +275,7 @@ mod tests {
     #[test]
     fn empty_quality_does_not_share_the_headers_allocation() {
         let record = crate::FastqReader::new(b"@read\n\n+\n\n".as_slice())
-            .vec_record()
+            .owned_record()
             .unwrap()
             .unwrap();
         let pointer = record.as_byte_slice_record().into_parts().0.as_ptr();

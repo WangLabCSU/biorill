@@ -289,7 +289,7 @@ impl<T: StringBytes> FastqFields<T> {
     /// use biorill_fastq::FastqReader;
     ///
     /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
-    /// let record = reader.slice_record()?.unwrap();
+    /// let record = reader.borrowed_record()?.unwrap();
     /// let fields = record.fields().into_boxed_slice_fields();
     /// assert_eq!(fields.seq.as_ref(), b"AC");
     /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
@@ -329,7 +329,7 @@ impl<T: StringBytes> FastqFields<T> {
     /// use biorill_fastq::FastqReader;
     ///
     /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
-    /// let record = reader.slice_record()?.unwrap();
+    /// let record = reader.borrowed_record()?.unwrap();
     /// let fields = record.fields().into_bytes_mut_fields();
     /// assert_eq!(fields.seq.as_ref(), b"AC");
     /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
@@ -1133,7 +1133,7 @@ mod tests {
     #[test]
     fn encoding_parts_after_replacing_the_seqid_keeps_the_original_description() {
         let mut reader = FastqReader::new(b"@old  original\nAC\n+\n!!\n".as_slice());
-        let mut parts = reader.vec_fields().unwrap().unwrap().into_parts();
+        let mut parts = reader.owned_fields().unwrap().unwrap().into_parts();
         parts.seqid = b"new".to_vec();
         let expected = b"@new  original\nAC\n+\n!!\n";
         let mut encoded = Vec::new();

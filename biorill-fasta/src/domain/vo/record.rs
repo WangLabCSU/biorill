@@ -49,7 +49,7 @@ impl<T> FastaRecord<T> {
     /// use biorill_fasta::{FastaReader, RecordLayout};
     ///
     /// let mut reader = FastaReader::new(b">read\r\nAC\n".as_slice());
-    /// let (bytes, layout) = reader.slice_record()?.unwrap().into_parts();
+    /// let (bytes, layout) = reader.borrowed_record()?.unwrap().into_parts();
     /// assert_eq!(layout, RecordLayout { header_end: 5, sequence_start: 7 });
     /// assert_eq!(&bytes[1..layout.header_end], b"read");
     /// assert_eq!(&bytes[layout.sequence_start..], b"AC\n");
@@ -271,7 +271,7 @@ impl<T: StringBytes> FastaRecord<T> {
     /// use biorill_fasta::{FastaReader, FastaRecord};
     ///
     /// let mut reader = FastaReader::new(b">r\nAC\r".as_slice());
-    /// let record = reader.slice_record()?.unwrap();
+    /// let record = reader.borrowed_record()?.unwrap();
     /// let fields = record.fields();
     /// assert_eq!(fields.seq, b"AC\r");
     /// assert!(fields.check_format().is_err());
@@ -431,7 +431,7 @@ mod tests {
             (b">", (1, 1)),
         ] {
             let mut reader = FastaReader::with_capacity(1, input);
-            let (buf, layout) = reader.slice_record().unwrap().unwrap().into_parts();
+            let (buf, layout) = reader.borrowed_record().unwrap().unwrap().into_parts();
             assert_eq!(buf, input);
             assert_eq!((layout.header_end, layout.sequence_start), expected);
         }
@@ -474,7 +474,7 @@ mod tests {
     #[test]
     fn writing_normalizes_line_endings_and_preserves_wrapping() {
         let mut reader = FastaReader::new(b">r  note\r\nAC\r\n\nGU".as_slice());
-        let record = reader.slice_record().unwrap().unwrap();
+        let record = reader.borrowed_record().unwrap().unwrap();
         let mut output = b"prefix\n".to_vec();
         record.encode_into_vec(&mut output);
         assert_eq!(output, b"prefix\n>r  note\nAC\n\nGU\n");
@@ -484,7 +484,7 @@ mod tests {
     #[test]
     fn encode_into_buf_keeps_the_header_when_a_fixed_buffer_fills() {
         let mut reader = FastaReader::new(b">r\nAC\n".as_slice());
-        let record = reader.slice_record().unwrap().unwrap();
+        let record = reader.borrowed_record().unwrap().unwrap();
         let mut out = [0; 3];
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             record.encode_into_buf(&mut out.as_mut_slice());
@@ -496,7 +496,7 @@ mod tests {
     #[test]
     fn nucleotide_error_indexes_the_raw_sequence_after_crlf_and_a_blank_line() {
         let mut reader = FastaReader::new(b">r\nAC\r\n\nG*\n".as_slice());
-        let record = reader.slice_record().unwrap().unwrap();
+        let record = reader.borrowed_record().unwrap().unwrap();
         let Err(FastaError::Sequence { index, byte }) = record.check_sequence() else {
             panic!("expected an invalid nucleotide");
         };
@@ -559,7 +559,7 @@ mod tests {
     #[test]
     fn check_format_reports_a_bare_carriage_return_at_sequence_eof() {
         let mut reader = FastaReader::new(b">r\nAC\r".as_slice());
-        let record = reader.slice_record().unwrap().unwrap();
+        let record = reader.borrowed_record().unwrap().unwrap();
         assert_eq!(
             record.check_format(),
             Err(FastaError::Format(FormatError::TrailingCarriageReturn {
@@ -572,7 +572,7 @@ mod tests {
     #[test]
     fn writing_preserves_a_literal_cr_and_appends_one_lf_per_line() {
         let mut source = FastaReader::new(b">r\r\r\nAC\r\r\n".as_slice());
-        let record = source.slice_record().unwrap().unwrap();
+        let record = source.borrowed_record().unwrap().unwrap();
         assert_eq!(
             record.check_format(),
             Err(FastaError::Format(FormatError::TrailingCarriageReturn {

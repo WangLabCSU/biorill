@@ -17,9 +17,9 @@
 //! To check the current values before writing, call
 //! [`FastqFields::check_format`] or [`FastqParts::check_format`].
 //!
-//! [`FastqReader::slice_record`] and [`FastqReader::slice_fields`] borrow from
-//! the reader. To keep the result after the next read, use [`FastqReader::vec_record`]
-//! or [`FastqReader::vec_fields`]. Call [`FastqRecord::parts`] or [`FastqFields::parts`]
+//! [`FastqReader::borrowed_record`] and [`FastqReader::borrowed_fields`] borrow from
+//! the reader. To keep the result after the next read, use [`FastqReader::owned_record`]
+//! or [`FastqReader::owned_fields`]. Call [`FastqRecord::parts`] or [`FastqFields::parts`]
 //! when you want to edit the ID or description separately. All three forms can
 //! write FASTQ directly with LF endings.
 //!
@@ -33,7 +33,7 @@
 //! let input = b"@r1\nACG\n+\n123\n@r2\nTT\n+\n45\n";
 //! let mut reader = FastqReader::new(input.as_slice());
 //! let mut bases = 0;
-//! while let Some(record) = reader.slice_record()? {
+//! while let Some(record) = reader.borrowed_record()? {
 //!     bases += record.seq().len();
 //! }
 //! assert_eq!(bases, 5);
