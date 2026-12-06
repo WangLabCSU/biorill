@@ -1,62 +1,98 @@
 //! Read, edit, and write four-line FASTQ records.
 //!
-//! Each record has four lines. The header follows `@` on the first line.
-//! [`seq`](FastqRecord::seq) (sequence) holds the second line,
-//! [`sep`](FastqRecord::sep) (separator) holds the text after `+` on the third,
-//! and [`qual`](FastqRecord::qual) (quality) holds one score character per
-//! sequence byte on the fourth. A bare `+` gives an empty `sep`.
+//! - [`FastqRecord`] keeps the complete record in one buffer, including the
+//!   `@` and `+` markers, header spacing, and line endings. Every record has
+//!   four lines and one quality byte per sequence byte.
+//! - [`FastqField`] holds the header after `@`, `seq` (sequence), `sep`
+//!   (text after `+`), and `qual` (quality scores) as four editable fields.
+//!   Use it to trim a sequence and its quality scores together. A bare `+`
+//!   gives an empty `sep`.
+//! - [`FastqParts`] splits the header into a sequence ID and description so you
+//!   can edit either one. It keeps the same sequence, separator, and quality
+//!   fields. On output, a nonempty description follows the ID with one space.
 //!
-//! [`FastqReader`] accepts LF and CRLF, skips whitespace-only lines between
-//! records, and checks the four-line structure and the two field lengths.
-//! To check the sequence against the IUPAC nucleotide alphabet, call
-//! [`FastqRecord::check_sequence`]. To check that quality scores are printable
-//! Phred+33 characters (`!` through `~`), call [`FastqRecord::check_quality`].
+//! `FastqField` and `FastqParts` can both hold invalid FASTQ data.
+//! To check the current values before writing, call
+//! [`FastqField::check_format`] or [`FastqParts::check_format`].
 //!
-//! Use [`FastqReader::slice_record`] to borrow a record, or
-//! [`FastqReader::vec_record`] to copy it into an independent record.
-//! Both methods retain the original line endings and header whitespace.
-//! [`FastqRecord`] stores the complete record, including its `@` and `+` markers.
-//! It can also be constructed from [`FastqField`] or [`FastqParts`], copying and
-//! encoding the fields into a new buffer with LF endings.
+//! [`FastqReader::slice_record`] and [`FastqReader::slice_field`] borrow from
+//! the reader. To keep the result after the next read, use [`FastqReader::vec_record`]
+//! or [`FastqReader::vec_field`]. Call [`FastqRecord::parts`] or [`FastqField::parts`]
+//! when you want to edit the ID or description separately. All three forms can
+//! write FASTQ directly with LF endings.
 //!
-//! [`FastqRecord::field`] borrows the fields into an editable value; replacing
-//! fields in that value does not modify the source record. [`FastqField`] can
-//! also be built with [`FastqField::new`]. Construction and edits keep
-//! the supplied bytes. Call [`FastqField::check_format`] to check that the
-//! fields fit on four lines and the sequence and quality have equal byte lengths.
-//! To check only one field's line structure, use [`FastqField::check_header`],
-//! [`FastqField::check_seq`], [`FastqField::check_sep`], or [`FastqField::check_qual`].
-//! Both record types support storage implementing [`stringbytes::StringBytes`].
-//! Enable `simdutf8` to use SIMD when validating UTF-8 during text conversions
-//! on supported CPUs.
-//! [`FastqReader::slice_field`] borrows fields directly; [`FastqReader::vec_field`]
-//! copies them into independent byte vectors.
+//! # Examples
 //!
-//! [`FastqRecord::write`] and [`FastqField::write`] write FASTQ with LF endings
-//! and preserve the complete header. Use [`FastqField::as_parts`] to borrow the
-//! sequence ID and description separately. [`FastqParts::write`] adds one space before a nonempty description.
-//! Use `encode_into_vec` to append FASTQ to a vector. The optional `bytes` feature
-//! adds `encode_into_buf`.
+//! Count the bases across all reads.
 //!
 //! ```
 //! use biorill_fastx::fastq::FastqReader;
 //!
-//! let input = b"@read1 UMI:AC\r\nAC\r\n+\r\nII\r\n";
+//! let input = b"@r1\nACG\n+\n123\n@r2\nTT\n+\n45\n";
 //! let mut reader = FastqReader::new(input.as_slice());
-//! let record = reader.vec_record()?.unwrap();
-//! let (seqid, description) = record.header_components();
-//! assert_eq!(seqid, b"read1");
-//! assert_eq!(description, b"UMI:AC".as_slice());
-//! assert_eq!(record.seq(), b"AC");
-//! assert_eq!(record.sep(), b"");
-//! assert_eq!(record.qual(), b"II");
-//! let mut encoded = Vec::new();
-//! record.encode_into_vec(&mut encoded);
-//! assert_eq!(encoded, b"@read1 UMI:AC\nAC\n+\nII\n");
-//! assert_eq!(record.into_parts().0, input);
-//! assert!(reader.vec_record()?.is_none());
+//! let mut bases = 0;
+//! while let Some(record) = reader.slice_record()? {
+//!     bases += record.seq().len();
+//! }
+//! assert_eq!(bases, 5);
 //! # Ok::<(), biorill_fastx::error::FastqReadError>(())
 //! ```
+//!
+//! Replace a read's ID and write it with its original description and quality scores.
+//!
+//! ```
+//! use biorill_fastx::fastq::FastqField;
+//!
+//! let field = FastqField::new("r1 sample", "AC", "", "12");
+//! let mut parts = field.parts();
+//! parts.seqid = b"r2";
+//!
+//! let mut output = Vec::new();
+//! parts.write(&mut output)?;
+//! assert_eq!(output, b"@r2 sample\nAC\n+\n12\n");
+//! # Ok::<(), std::io::Error>(())
+//! ```
+//!
+//! # Format checks
+//!
+//! Use [`check_sequence()`](FastqRecord::check_sequence) when you require IUPAC
+//! nucleotides, or [`check_quality()`](FastqRecord::check_quality) to check for
+//! printable Phred+33 scores (`!` through `~`).
+//!
+//! [`FastqReader`] checks the four-line structure, the `@` and `+` markers, and
+//! the sequence and quality lengths. It skips whitespace-only lines between
+//! records. The reader excludes LF and CRLF line endings from the fields, so
+//! with ordinary FASTQ input you can use the record directly. For performance,
+//! the reader skips checking for a stray `\r` at the end of a field. Call
+//! [`FastqRecord::check_format`] if you need to reject it. For example,
+//! `b"@r\r\n"` gives the header `b"r"` and passes the check. The header
+//! from `b"@r\r\r\n"` retains an extra `\r` and fails the check.
+//!
+//! When you build a record from editable values, [`FastqRecord::try_from_field`]
+//! and [`FastqRecord::try_from_parts`] run the full format check before encoding.
+//! A successful conversion guarantees that the record passes `check_format()`.
+//!
+//! ```
+//! use biorill_fastx::fastq::{FastqField, FastqRecord};
+//!
+//! let mut field = FastqField::new("r1", "ACGT", "", "1234");
+//! field.seq = "AC";
+//! assert!(field.check_format().is_err());
+//!
+//! field.qual = "12";
+//! let record = FastqRecord::try_from_field(field)?;
+//! record.check_format()?;
+//! # Ok::<(), biorill_fastx::error::FastqError>(())
+//! ```
+//!
+//! Borrowing [`field()`](FastqRecord::field) or [`parts()`](FastqRecord::parts)
+//! preserves the field bytes without validating them. An extra `\r` survives
+//! the conversion, so either view can fail its own check before any edits.
+//!
+//! # Storage
+//!
+//! All three forms support storage implementing [`stringbytes::StringBytes`].
+//! Enable `simdutf8` for SIMD-accelerated UTF-8 checks during text conversions.
 
 mod domain;
 mod reader;

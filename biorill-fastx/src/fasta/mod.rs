@@ -1,20 +1,45 @@
-//! Read, edit, and write FASTA records.
+//! Read, edit, and write FASTA records. Sequences can span several lines.
 //!
-//! [`FastaReader`] accepts wrapped nucleotide and protein sequences.
-//! A [`FastaRecord`] holds the complete record. Its [`field()`](FastaRecord::field)
-//! borrows the full title and sequence body. [`parts()`](FastaRecord::parts) splits
-//! the title into a sequence ID and description. Both keep the original wrapping.
-//! Use [`FastaRecord::seq_lines`] to borrow one sequence line at a time.
-//! [`FastaReader::vec_field`] copies the header and sequence, keeping their original contents.
-//! Writing appends LF after the header and each sequence line. For example,
-//! a sequence field containing `b"AC\r\nGT\n"` is written as `b"AC\nGT\n"`.
+//! - [`FastaRecord`] keeps the complete record in one buffer, including the
+//!   leading `>`, header spacing, and sequence line endings. Use
+//!   [`seq_lines()`](FastaRecord::seq_lines) to read the sequence a line at a time.
+//! - [`FastaField`] holds an editable header and sequence. Use it to replace
+//!   the sequence or the whole header. The sequence keeps its original wrapping.
+//! - [`FastaParts`] holds the sequence ID, description, and sequence separately.
+//!   Use it to rename a sequence while keeping its description. On output, a
+//!   nonempty description follows the ID with one space.
 //!
-//! Constructing or editing a [`FastaField`] or [`FastaParts`] takes the supplied
-//! bytes as they are. [`FastaField::check_format`] checks the header and sequence
-//! fields. Use [`FastaField::check_seq`] to check the sequence field for a line
-//! starting with `>` or a trailing carriage return. Call [`FastaField::check_sequence`]
-//! when you require IUPAC nucleotides. [`FastaRecord::try_from_field`] and
-//! [`FastaRecord::try_from_parts`] check the format before building a record.
+//! `FastaField` and `FastaParts` can both hold invalid FASTA data.
+//! To check the current values before writing, call
+//! [`FastaField::check_format`] or [`FastaParts::check_format`].
+//!
+//! [`FastaReader::slice_record`] and [`FastaReader::slice_field`] borrow from
+//! the reader. To keep the result after the next read, use [`FastaReader::vec_record`]
+//! or [`FastaReader::vec_field`]. Use [`FastaRecord::parts`] or [`FastaField::parts`]
+//! to edit the sequence ID or description separately.
+//! All three forms can write FASTA directly. Writing ends the header and each
+//! sequence line with LF, preserving the line breaks in a wrapped sequence.
+//!
+//! # Examples
+//!
+//! Count the bases across records, including sequences that span several lines.
+//!
+//! ```
+//! use biorill_fastx::fasta::FastaReader;
+//!
+//! let input = b">r1\nAC\nG\n>r2\nTT\n";
+//! let mut reader = FastaReader::new(input.as_slice());
+//! let mut bases = 0;
+//! while let Some(record) = reader.slice_record()? {
+//!     for line in record.seq_lines() {
+//!         bases += line.len();
+//!     }
+//! }
+//! assert_eq!(bases, 5);
+//! # Ok::<(), biorill_fastx::error::FastaReadError>(())
+//! ```
+//!
+//! Replace the sequence ID and write the record with its original description and wrapping.
 //!
 //! ```
 //! use biorill_fastx::fasta::FastaReader;
@@ -23,14 +48,49 @@
 //! let record = reader.slice_record()?.unwrap();
 //! let mut parts = record.parts();
 //! parts.seqid = b"r2";
-//! assert_eq!(parts.seq, b"AC\r\nGU\n");
-//! let edited = biorill_fastx::fasta::FastaRecord::try_from_parts(parts)?;
-//! assert_eq!(edited.header(), b"r2 sample");
-//! let mut lines = edited.seq_lines();
-//! assert_eq!(lines.next().unwrap(), b"AC");
-//! assert_eq!(lines.next().unwrap(), b"GU");
+//!
+//! let mut output = Vec::new();
+//! parts.write(&mut output)?;
+//! assert_eq!(output, b">r2 sample\nAC\nGU\n");
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
+//!
+//! # Format checks
+//!
+//! FASTA accepts both protein and nucleotide sequences. Call
+//! [`check_sequence()`](FastaRecord::check_sequence) when you require IUPAC nucleotides.
+//!
+//! [`FastaReader`] recognizes `>` at the start of a line as a new header and
+//! accepts LF and CRLF line endings. With ordinary FASTA input you can use
+//! the record directly. For performance, the reader skips checking for a stray
+//! `\r` at the end of the header text or the complete sequence body. If a file
+//! ends with `b"AC\r"`, the `\r` belongs to the sequence. Call
+//! [`FastaRecord::check_format`] if you need to reject it.
+//!
+//! [`FastaRecord::try_from_field`] and [`FastaRecord::try_from_parts`] check
+//! the supplied values before encoding them. On success, the record passes
+//! [`FastaRecord::check_format`].
+//!
+//! ```
+//! use biorill_fastx::fasta::{FastaField, FastaRecord};
+//!
+//! let mut field = FastaField::new("r1", "AC\n>GT");
+//! assert!(field.check_format().is_err()); // A line starting with '>' opens another record.
+//!
+//! field.seq = "AC\nGT";
+//! let record = FastaRecord::try_from_field(field)?;
+//! record.check_format()?;
+//! # Ok::<(), biorill_fastx::error::FastaError>(())
+//! ```
+//!
+//! [`FastaRecord::field`] and [`FastaRecord::parts`] borrow the field bytes
+//! without validating them. Both retain a trailing `\r` in the sequence body,
+//! so either view can fail its own format check before any edits.
+//!
+//! # Storage
+//!
+//! All three forms support storage implementing [`stringbytes::StringBytes`].
+//! Enable `simdutf8` for SIMD-accelerated UTF-8 checks during text conversions.
 
 mod domain;
 mod reader;

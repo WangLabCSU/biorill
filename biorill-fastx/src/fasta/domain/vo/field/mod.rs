@@ -48,7 +48,7 @@ impl<T> FastaField<T> {
 
 impl<T: StringBytes> FastaField<T> {
     /// Splits the header at the first ASCII space and borrows the sequence with its original wrapping.
-    pub fn as_parts(&self) -> FastaParts<&[u8]> {
+    pub fn parts(&self) -> FastaParts<&[u8]> {
         let (seqid, description) = self.header_components();
         FastaParts::new(seqid, description, self.seq.as_bytes())
     }

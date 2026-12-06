@@ -13,7 +13,7 @@ use crate::error::{FastqError, FieldFromUtf8Error, FieldUtf8Error};
 use crate::utils::check;
 
 /// FASTQ fields with a separate sequence ID and description.
-/// Use [`crate::fastq::FastqField::as_parts`] to split a complete header without copying.
+/// Use [`crate::fastq::FastqField::parts`] to split a complete header without copying.
 /// A title of `"read "` has an empty description and is written as `"read"`.
 /// Keep the full field when the original spacing matters. Use
 /// [`Self::as_slice_parts`] or [`Self::try_str_parts`] to borrow all five fields.
@@ -23,7 +23,7 @@ use crate::utils::check;
 /// use biorill_fastx::fastq::FastqField;
 ///
 /// let field = FastqField::new("old  note", "AC", "", "!!");
-/// let mut parts = field.as_parts();
+/// let mut parts = field.parts();
 /// parts.seqid = b"new";
 /// assert_eq!(parts.description, b" note");
 /// let mut output = Vec::new();

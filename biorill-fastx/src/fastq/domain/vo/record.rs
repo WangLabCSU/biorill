@@ -447,7 +447,8 @@ impl<T: StringBytes> FastqRecord<T> {
             .then_some(bytes)
     }
 
-    /// Borrows the fields as byte slices.
+    /// Borrows the fields as byte slices without checking their format.
+    /// A field ending in a literal carriage return still fails [`FastqField::check_format`].
     /// Replacing fields in the result does not change this record.
     ///
     /// To format the fields as FASTQ text:
@@ -466,8 +467,22 @@ impl<T: StringBytes> FastqRecord<T> {
         FastqField::new(self.header(), self.seq(), self.sep(), self.qual())
     }
 
-    /// Borrows the fields as editable [`FastqParts`].
-    /// Replacing fields in the result does not change this record.
+    /// Borrows the fields as editable [`FastqParts`], splitting the header at its first space.
+    /// [`FastqParts::check_format`] checks the sequence ID and description separately.
+    /// Even a record that passes [`Self::check_format`] can yield parts that fail this check.
+    ///
+    /// ```
+    /// use biorill_fastx::fastq::{FastqField, FastqRecord};
+    ///
+    /// let record = FastqRecord::try_from_field(FastqField::new("r\r ", "A", "", "!"))?;
+    /// record.check_format()?;
+    /// let parts = record.parts();
+    /// assert_eq!(parts.seqid, b"r\r");
+    /// assert!(parts.description.is_empty());
+    /// assert!(parts.check_format().is_err());
+    /// assert!(FastqRecord::try_from_parts(parts).is_err());
+    /// # Ok::<(), biorill_fastx::error::FastqError>(())
+    /// ```
     pub fn parts(&self) -> FastqParts<&[u8]> {
         let (seqid, description) = self.header_components();
         FastqParts::new(seqid, description, self.seq(), self.sep(), self.qual())

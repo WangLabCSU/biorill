@@ -248,11 +248,26 @@ impl<T: StringBytes> FastaRecord<T> {
     }
 
     /// Borrows the header and the sequence body, including its original line endings.
+    /// The fields can fail [`FastaField::check_format`] even before editing.
+    ///
+    /// ```
+    /// use biorill_fastx::fasta::{FastaReader, FastaRecord};
+    ///
+    /// let mut reader = FastaReader::new(b">r\nAC\r".as_slice());
+    /// let record = reader.slice_record()?.unwrap();
+    /// let field = record.field();
+    /// assert_eq!(field.seq, b"AC\r");
+    /// assert!(field.check_format().is_err());
+    /// assert!(field.parts().check_format().is_err());
+    /// assert!(FastaRecord::try_from_field(field).is_err());
+    /// # Ok::<(), biorill_fastx::error::FastaReadError>(())
+    /// ```
     pub fn field(&self) -> FastaField<&[u8]> {
         FastaField::new(self.header(), self.raw_seq())
     }
 
     /// Borrows the sequence ID, description and original sequence body.
+    /// Use [`FastaParts::check_format`] to validate the split header and sequence.
     pub fn parts(&self) -> FastaParts<&[u8]> {
         let (seqid, description) = self.header_components();
         FastaParts::new(seqid, description, self.raw_seq())

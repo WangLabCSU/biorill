@@ -23,7 +23,7 @@ use crate::utils::header;
 /// Use [`Self::check_sequence`] and [`Self::check_quality`] for optional
 /// nucleotide and quality-character checks.
 ///
-/// Readers keep the entire header. Use [`Self::as_parts`] to edit the sequence ID or description separately.
+/// Readers keep the entire header. Use [`Self::parts`] to edit the sequence ID or description separately.
 ///
 /// # Examples
 ///
@@ -104,7 +104,7 @@ impl<T: StringBytes> FastqField<T> {
     /// Splits the header at the first ASCII space and borrows all five fields.
     /// Changing a component of the result leaves the source unchanged.
     #[inline]
-    pub fn as_parts(&self) -> FastqParts<&[u8]> {
+    pub fn parts(&self) -> FastqParts<&[u8]> {
         let (seqid, description) = self.header_components();
         FastqParts::new(
             seqid,
@@ -995,7 +995,7 @@ mod tests {
             String::new(),
             "12".to_owned(),
         );
-        let parts = field.as_parts();
+        let parts = field.parts();
         assert_eq!(parts.seqid.as_ptr(), field.header.as_ptr());
         assert_eq!(
             parts.description.as_ptr(),
@@ -1118,7 +1118,7 @@ mod tests {
     fn whole_and_split_header_replacements_work_with_fixed_size_storage() {
         let mut field = FastqField::new(*b"read", *b"ACGT", *b"read", *b"1234");
         field.header = *b"r\t x";
-        let mut parts = field.as_parts();
+        let mut parts = field.parts();
         parts.seqid = b"next";
         assert_eq!(parts.description, b"x");
         assert_eq!(field.header, *b"r\t x");
