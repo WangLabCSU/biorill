@@ -48,23 +48,20 @@ use crate::error::Error;
 /// # Ok::<(), biorill_kraken::Error>(())
 /// ```
 pub fn load_kreport<R: Read>(reader: R, entry_spec: EntrySpec) -> Result<KrakenReport, Error> {
-    // The reader parses every row before selection, so unselected ancestors
-    // still contribute to selected entries' lineages.
     let mut reader = KrakenReportReader::with_entry_spec(entry_spec, reader);
     let entries = reader
         .entries()
+        // Blank lines are allowed when loading a whole report. Keep every other
+        // error so a malformed row still identifies where loading stopped.
         .filter(|entry| {
-            // Skip only blank lines and validated unclassified rows; validation
-            // errors from malformed unclassified rows must still propagate.
             !matches!(
                 entry,
                 Err(Error::Parse {
-                    source: ParseError::EmptyLine | ParseError::Unclassified,
+                    source: ParseError::EmptyLine,
                     ..
                 })
             )
         })
-        // Preserve report order and stop at the first remaining read or parse error.
         .collect::<Result<Vec<_>, Error>>()?;
     Ok(KrakenReport::new(entries))
 }
@@ -75,8 +72,7 @@ pub fn load_kreport<R: Read>(reader: R, entry_spec: EntrySpec) -> Result<KrakenR
 /// Ancestor lineages omit the current taxon and ancestors whose major rank is
 /// root, such as `R`, `R1` and `R2`.
 /// With no conditions, all classified entries are returned, including root entries.
-/// Blank and unclassified rows return parsing errors with their report line.
-/// Reading can continue after these errors.
+/// Unclassified rows are skipped. Blank lines return [`ParseError::EmptyLine`].
 ///
 /// ```
 /// use biorill_kraken::KrakenReportReader;
@@ -153,9 +149,7 @@ impl<R: Read + ?Sized> KrakenReportReader<R> {
     ///
     /// # Errors
     ///
-    /// Returns an [`Error`] if reading fails or a line cannot produce an entry,
-    /// including blank and unclassified rows. Match [`ParseError::EmptyLine`] and
-    /// [`ParseError::Unclassified`] to identify those two cases.
+    /// Returns an [`Error`] if reading fails or a report line is blank or malformed.
     /// After a parsing error, the next call reads the following line.
     /// After an I/O error, it resumes the interrupted line.
     /// Taxonomy conditions do not suppress errors in unselected rows.
@@ -167,13 +161,17 @@ impl<R: Read + ?Sized> KrakenReportReader<R> {
                 line: self.parser.offset() + 1,
                 source,
             })?;
-            // Parse before selecting: a filtered-out taxon can be the next entry's ancestor.
+            // Parse before filtering. An unselected genus can still be the parent
+            // of a selected species, and a malformed U row must report its error.
             let step = self.parser.parse(view).map_err(|source| Error::Parse {
                 line: self.parser.offset(),
                 source,
             })?;
             match step {
-                ParsingStep::Entry(entry) if self.entry_spec.is_satisfied_by(&entry) => {
+                ParsingStep::Entry(entry)
+                    if !entry.taxon().is_unclassified()
+                        && self.entry_spec.is_satisfied_by(&entry) =>
+                {
                     return Ok(Some(entry));
                 }
                 ParsingStep::Continue | ParsingStep::Entry(_) => continue,
@@ -188,8 +186,7 @@ impl<R: Read + ?Sized> KrakenReportReader<R> {
     ///
     /// # Errors
     ///
-    /// Yields `Err(error)` if reading fails or a line cannot produce an entry,
-    /// including blank and unclassified rows.
+    /// Yields `Err(error)` if reading fails or a report line is blank or malformed.
     /// After a parsing error, iteration can continue with the following report line.
     ///
     /// ```
@@ -239,7 +236,7 @@ mod tests {
     const FILTER_REPORT: &[u8] = b"100\t4\t0\tR\t1\troot\n100\t4\t0\tD\t2\t  Bacteria\n100\t4\t0\tG2\t10\t    Genus A\n50\t2\t2\tS\t11\t      Species A\n50\t2\t2\tS\t12\t      Species B\n100\t4\t0\tG\t20\t    Genus B\n100\t4\t4\tS\t21\t      Species C\n100\t4\t0\tD\t3\t  Archaea\n100\t4\t4\tS\t31\t    Species D\n";
 
     #[test]
-    fn entry_iteration_reports_blank_and_unclassified_rows_and_continues() {
+    fn entry_iteration_continues_after_a_blank_line() {
         let input = b"100\t4\t0\tD\t2\tBacteria\n \t\n20\t1\t1\tU\t0\tunclassified\n100\t4\t4\tS\t11\t  Species\n";
         let mut reader = KrakenReportReader::new(input.as_slice());
         let mut entries = reader.entries();
@@ -249,13 +246,6 @@ mod tests {
             Some(Err(Error::Parse {
                 line: 2,
                 source: ParseError::EmptyLine
-            }))
-        ));
-        assert!(matches!(
-            entries.next(),
-            Some(Err(Error::Parse {
-                line: 3,
-                source: ParseError::Unclassified
             }))
         ));
         let species = entries.next().unwrap().unwrap();
@@ -810,7 +800,7 @@ mod tests {
                     !matches!(
                         entry,
                         Err(Error::Parse {
-                            source: ParseError::EmptyLine | ParseError::Unclassified,
+                            source: ParseError::EmptyLine,
                             ..
                         })
                     )
@@ -1002,20 +992,16 @@ mod tests {
                 Err(io::Error::other("interrupted report input"))
             }
         }
-        for (input, entry_count, expected_line, unclassified) in [
-            (b"100\t4\t0\tD\t2\tBacteria\n".as_slice(), 1, 2, false),
+        for (input, entry_count, expected_line) in [
+            (b"100\t4\t0\tD\t2\tBacteria\n".as_slice(), 1, 2),
             (
                 b"0\t0\t0\tU\t0\tunclassified\n100\t2\t0\tR\t1\troot\n100\t2\t0\tD\t2\t  Bacteria\n100\t2\t2\tS\t11\t    Species\n",
                 3,
                 5,
-                true,
             ),
         ] {
             let source = Cursor::new(input).chain(FailedRead);
             let mut reader = KrakenReportReader::new(source);
-            if unclassified {
-                assert!(matches!(reader.read_entry(), Err(Error::Parse { line: 1, source: ParseError::Unclassified })));
-            }
             for _ in 0..entry_count {
                 reader.read_entry().unwrap().unwrap();
             }
@@ -1035,7 +1021,7 @@ mod tests {
     }
 
     #[test]
-    fn unclassified_errors_leave_ancestry_unchanged() {
+    fn unclassified_rows_are_skipped_without_changing_ancestry() {
         let input = b"100\t4\t0\tD\t2\tBacteria\n20\t1\t1\tU\t0\tunclassified\n100\t4\t4\tS\t11\t  Species\n20\t1\t1\tU\t0\tunclassified";
         let mut reader = KrakenReportReader::new(Cursor::new(input));
         assert_eq!(
@@ -1048,25 +1034,11 @@ mod tests {
                 .as_str(),
             "2"
         );
-        assert!(matches!(
-            reader.read_entry(),
-            Err(Error::Parse {
-                line: 2,
-                source: ParseError::Unclassified
-            })
-        ));
         let species = reader.read_entry().unwrap().unwrap();
         assert_eq!(species.taxon().taxid().as_str(), "11");
         assert_eq!(species.lineage().len(), 1);
         assert_eq!(species.lineage()[0].taxid().as_str(), "2");
         assert_eq!(reader.offset(), 3);
-        assert!(matches!(
-            reader.read_entry(),
-            Err(Error::Parse {
-                line: 4,
-                source: ParseError::Unclassified
-            })
-        ));
         assert!(reader.read_entry().unwrap().is_none());
         assert_eq!(reader.offset(), 4);
     }

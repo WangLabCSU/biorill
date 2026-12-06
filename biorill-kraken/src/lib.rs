@@ -5,8 +5,8 @@
 //! Both support six- and eight-column reports, preserve report order and retain
 //! ancestor lineages without the current taxon or ancestors whose major rank is
 //! root, such as `R`, `R1` and `R2`.
-//! [`load_kreport`] skips blank and unclassified rows. [`KrakenReportReader`]
-//! returns parsing errors for these rows and supports continuing with the next line.
+//! Both skip unclassified rows. On a blank line, [`load_kreport`] continues
+//! and [`KrakenReportReader`] returns [`ParseError::EmptyLine`].
 //! Create taxon conditions with [`TaxonSpec`] and combine them with
 //! [`EntrySpec::new`] to match the entry's taxon or its ancestors.
 //! Use [`EntrySpec::with_scope`] to choose a different matching scope. Inspect the

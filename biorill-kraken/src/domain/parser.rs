@@ -100,8 +100,11 @@ enum LineagePathError {
 }
 
 pub(crate) enum ParsingStep {
+    // A complete, validated row, including one reporting unclassified reads.
     Entry(KrakenReportEntry),
+    // The current line spans buffers. Its prefix is saved for the next call.
     Continue,
+    // No more input and no final line left to parse.
     Eof,
 }
 
@@ -150,7 +153,8 @@ impl KrakenReportParser {
             view.accumulate();
             return Ok(ParsingStep::Continue);
         };
-        // A malformed row still occupies a physical line. A partial row hasn't reached here.
+        // Count each physical line once, including an unterminated final line.
+        // Advance before parsing so a field error carries this line's number.
         self.offset += 1;
         self.parse_entry(line).map(ParsingStep::Entry)
     }
@@ -280,38 +284,37 @@ impl KrakenReportParser {
             Taxid::new(taxid.to_owned())?,
             term.to_owned(),
         );
-        let lineage;
-        if !taxon.is_unclassified() {
-            // Update ancestry before parsing statistics: a rejected numeric field
-            // still leaves a known parent for subsequent rows. For example, a
-            // species following a genus with an invalid count belongs to that
-            // genus, not to the previous branch. Do not roll back this path later.
-            // Keep the incoming taxon's parent, dropping the previous branch
-            // below it. A depth-zero row has no parent; descend validates it.
+        let lineage = if taxon.is_unclassified() {
+            // A U row counts fragments that Kraken could not place in the tree.
+            // It has no lineage of its own. If it occurs between a genus and
+            // a species, that genus must still be the parent of the species.
+            Vec::new()
+        } else {
+            // Indentation identifies the parent. A sibling starts at the same
+            // depth as the previous taxon, so return to their shared parent.
+            // A depth-zero taxon has no parent. descend rejects a second top-level taxon.
             if let Some(parent_depth) = hierarchy_depth.checked_sub(1) {
                 self.path.ascend(parent_depth)?;
             }
 
-            // Build the entry's ancestors between ascent and descent so the
-            // current taxon is not included. Keep the full path for later ascents,
-            // but skip root-rank ancestors (R, R1, R2, ...) before cloning.
-            lineage = Some(
-                self.path
-                    .lineage()
-                    .iter()
-                    .skip_while(|taxon| taxon.is_root_rank())
-                    .cloned()
-                    .collect(),
-            );
+            // At this point the path ends at the parent. Keep root ranks on the
+            // path for later ascents, and omit them from the entry's lineage.
+            let lineage = self
+                .path
+                .lineage()
+                .iter()
+                .skip_while(|taxon| taxon.is_root_rank())
+                .cloned()
+                .collect();
+            // Record the taxon before checking its counts. Even if a genus has
+            // a malformed count, its species still belong to that genus.
             self.path.descend(taxon.clone(), hierarchy_depth)?;
-        } else {
-            // Leave the path unchanged, but still validate statistics before
-            // reporting an unclassified row so malformed fields remain errors.
-            lineage = None;
-        }
+            lineage
+        };
 
-        // Missing minimizer columns remain None; malformed values in present
-        // columns must still fail parsing.
+        // Classified and unclassified rows use the same numeric fields. Only
+        // six-column reports omit minimizer counts. In an eight-column row,
+        // an empty or malformed count is a field error.
         let minimizer_count = minimizer_count
             .map(|value| Self::parse_usize(value, "minimizer count"))
             .transpose()?;
@@ -323,8 +326,6 @@ impl KrakenReportParser {
         let clade_reads = Self::parse_usize(clade_reads, "clade reads")?;
         let direct_reads = Self::parse_usize(direct_reads, "direct reads")?;
 
-        // Report an unclassified row only after all its fields are validated.
-        let lineage = lineage.ok_or(ParseError::Unclassified)?;
         Ok(KrakenReportEntry::new(
             percentage,
             clade_reads,
@@ -369,8 +370,8 @@ impl KrakenReportParser {
 
 /// A report entry could not be parsed.
 ///
-/// Match the variant to distinguish a blank line, a valid unclassified row,
-/// or an invalid report entry. Display the error for diagnostic details and use
+/// Match the variant to distinguish a blank line from an invalid report entry.
+/// Display the error for diagnostic details and use
 /// [`std::error::Error::source()`] to inspect its underlying cause, when available.
 ///
 /// ```
@@ -392,10 +393,6 @@ pub enum ParseError {
     /// The report line is blank.
     #[error("Empty report line")]
     EmptyLine,
-
-    /// The row describes unclassified reads and has valid report fields.
-    #[error("Report row describes unclassified reads")]
-    Unclassified,
 
     /// The report entry is invalid.
     #[error(transparent)]
@@ -523,15 +520,21 @@ mod tests {
     }
 
     #[test]
-    fn unclassified_rows_return_unclassified_errors() {
+    fn unclassified_rows_preserve_abundance_and_have_no_ancestors() {
         let mut parser = KrakenReportParser::new();
-        for minimizers in ["", "20\t5\t"] {
+        parser.parse_entry(b"100\t4\t0\tD\t2\tBacteria").unwrap();
+        for (minimizers, counts) in [("", (None, None)), ("20\t5\t", (Some(20), Some(5)))] {
             for level in ["U", "U1"] {
                 let line = format!("20\t1\t1\t{minimizers}{level}\t0\tunclassified");
-                assert!(matches!(
-                    parser.parse_entry(line.as_bytes()),
-                    Err(ParseError::Unclassified)
-                ));
+                let row = parser.parse_entry(line.as_bytes()).unwrap().into_parts();
+                assert!(row.taxon.is_unclassified());
+                assert_eq!(row.taxon.taxid().as_str(), "0");
+                assert_eq!(
+                    (row.percentage, row.clade_reads, row.direct_reads),
+                    (20.0, 1, 1)
+                );
+                assert_eq!((row.minimizer_count, row.distinct_minimizer_count), counts);
+                assert!(row.lineage.is_empty());
             }
         }
     }
@@ -630,10 +633,9 @@ mod tests {
     }
 
     #[test]
-    fn blank_unclassified_and_invalid_taxonomy_lines_preserve_lineage() {
+    fn blank_and_invalid_taxonomy_lines_preserve_lineage() {
         for line in [
             b" \t\r\n".as_slice(),
-            b"20\t1\t1\tU\t0\tunclassified",
             b"broken",
             b"100\t4\t0\tG2\t02\t  Genus",
         ] {

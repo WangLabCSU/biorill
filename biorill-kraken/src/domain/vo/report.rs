@@ -105,7 +105,7 @@ impl IntoIterator for KrakenReport {
     }
 }
 
-/// A classified taxon with its reported abundance and ancestor lineage.
+/// A report row with its taxon, abundance and ancestor lineage.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KrakenReportEntry {
     percentage: f64,
@@ -129,7 +129,7 @@ pub struct KrakenReportEntryParts {
     pub minimizer_count: Option<usize>,
     /// Estimated distinct minimizers, when present.
     pub distinct_minimizer_count: Option<usize>,
-    /// The classified taxon.
+    /// The taxon reported on this row.
     pub taxon: Taxon,
     /// Ancestors in report order, excluding this taxon and ancestors whose major
     /// rank is root, such as `R`, `R1` and `R2`.
@@ -168,7 +168,7 @@ impl KrakenReportEntry {
         self.distinct_minimizer_count
     }
 
-    /// The taxon classified by this entry.
+    /// The taxon reported on this row.
     pub fn taxon(&self) -> &Taxon {
         &self.taxon
     }
