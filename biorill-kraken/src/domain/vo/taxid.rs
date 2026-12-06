@@ -42,6 +42,12 @@ impl Taxid {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Returns the decimal identifier as a string, consuming `self` without copying.
+    #[inline]
+    pub fn into_string(self) -> String {
+        self.0
+    }
 }
 
 impl AsRef<str> for Taxid {

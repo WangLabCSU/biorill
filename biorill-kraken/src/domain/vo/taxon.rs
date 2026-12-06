@@ -58,6 +58,24 @@ impl Taxon {
         &self.term
     }
 
+    /// Takes the taxonomic level, identifier, and scientific name without copying.
+    ///
+    /// ```
+    /// use biorill_kraken::KrakenReportReader;
+    ///
+    /// let mut reader = KrakenReportReader::new(b"100\t2\t2\tD\t2\tBacteria\n".as_slice());
+    /// let taxon = reader.read_entry()?.unwrap().into_parts().taxon;
+    /// let (level, id, name) = taxon.into_parts();
+    /// assert_eq!(level.rank().abbre(), "D");
+    /// assert_eq!(id.into_string(), "2");
+    /// assert_eq!(name, "Bacteria");
+    /// # Ok::<(), biorill_kraken::Error>(())
+    /// ```
+    #[inline]
+    pub fn into_parts(self) -> (TaxonLevel, Taxid, String) {
+        (self.level, self.taxid, self.term)
+    }
+
     /// Whether the major rank is unclassified, with or without an intermediate level.
     /// For example, this includes taxa at `U` and `U1`.
     #[inline]
