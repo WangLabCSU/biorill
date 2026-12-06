@@ -46,6 +46,7 @@ pub struct FastqParts<T> {
 
 impl<T> FastqParts<T> {
     /// Takes the five fields as supplied.
+    #[inline]
     pub fn new(seqid: T, description: T, seq: T, sep: T, qual: T) -> Self {
         Self {
             seqid,
@@ -57,6 +58,7 @@ impl<T> FastqParts<T> {
     }
 
     /// Borrows all five fields.
+    #[inline]
     pub fn as_ref(&self) -> FastqParts<&T> {
         FastqParts::new(
             &self.seqid,
@@ -68,6 +70,7 @@ impl<T> FastqParts<T> {
     }
 
     /// Borrows each field through one level of dereference.
+    #[inline]
     pub fn as_deref(&self) -> FastqParts<&T::Target>
     where
         T: Deref,
@@ -130,6 +133,7 @@ impl<T: StringBytes> FastqParts<T> {
 
     /// Checks that the sequence and quality have the same byte length.
     /// A mismatch reports both lengths.
+    #[inline]
     pub fn check_equal_seq_and_qual(&self) -> Result<(), FastqError> {
         check::check_equal_seq_and_qual(self.seq.as_bytes().len(), self.qual.as_bytes().len())
             .map_err(FastqError::from)

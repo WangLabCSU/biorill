@@ -73,6 +73,7 @@ impl<T> FastqRecord<T> {
     /// assert_eq!(borrowed.into_parts().0, b"@read1\nAC\n+\n12\n");
     /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
+    #[inline]
     pub fn as_ref(&self) -> FastqRecord<&T> {
         FastqRecord {
             buf: &self.buf,
@@ -81,6 +82,7 @@ impl<T> FastqRecord<T> {
     }
 
     /// Returns the complete record buffer and field byte ranges, consuming `self`.
+    #[inline]
     pub fn into_parts(self) -> (T, RecordLayout) {
         (self.buf, self.ranges)
     }
@@ -92,6 +94,7 @@ impl<T> FastqRecord<T> {
     /// to produce `ranges`. Every range must satisfy `start <= end <= buf.len()`
     /// in bytes and select its corresponding field, excluding markers and line
     /// endings. Ranges must occur in FASTQ field order without overlap.
+    #[inline]
     pub(in crate::fastq::domain) unsafe fn from_parsed(buf: T, ranges: RecordLayout) -> Self {
         Self { buf, ranges }
     }
@@ -111,6 +114,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// assert_eq!(text.into_parts().0, "@read1\nAC\n+\n12\n");
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    #[inline]
     pub fn as_deref(&self) -> FastqRecord<&T::Target>
     where
         T: Deref,
@@ -206,21 +210,25 @@ impl<T: StringBytes> FastqRecord<T> {
     }
 
     /// Checks the header for a trailing carriage return.
+    #[inline]
     pub fn check_header(&self) -> Result<(), FastqError> {
         check_trailing_cr("header", self.header()).map_err(FastqError::from)
     }
 
     /// Checks the sequence for a trailing carriage return.
+    #[inline]
     pub fn check_seq(&self) -> Result<(), FastqError> {
         check_trailing_cr("seq", self.seq()).map_err(FastqError::from)
     }
 
     /// Checks the contents after the separator marker for a trailing carriage return.
+    #[inline]
     pub fn check_sep(&self) -> Result<(), FastqError> {
         check_trailing_cr("sep", self.sep()).map_err(FastqError::from)
     }
 
     /// Checks the quality scores for a trailing carriage return.
+    #[inline]
     pub fn check_qual(&self) -> Result<(), FastqError> {
         check_trailing_cr("qual", self.qual()).map_err(FastqError::from)
     }
@@ -261,6 +269,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// assert_eq!(bytes.into_parts().0, b"@r1\nAC\n+\n12\n");
     /// # Ok::<(), biorill_fastx::error::FastqReadError>(())
     /// ```
+    #[inline]
     pub fn as_slice_record(&self) -> FastqRecord<&[u8]> {
         FastqRecord {
             buf: self.buf.as_bytes(),
@@ -463,6 +472,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// assert_eq!(text.to_string(), "@read1\nAC\n+\n12\n");
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    #[inline]
     pub fn field(&self) -> FastqField<&[u8]> {
         FastqField::new(self.header(), self.seq(), self.sep(), self.qual())
     }
@@ -483,6 +493,7 @@ impl<T: StringBytes> FastqRecord<T> {
     /// assert!(FastqRecord::try_from_parts(parts).is_err());
     /// # Ok::<(), biorill_fastx::error::FastqError>(())
     /// ```
+    #[inline]
     pub fn parts(&self) -> FastqParts<&[u8]> {
         let (seqid, description) = self.header_components();
         FastqParts::new(seqid, description, self.seq(), self.sep(), self.qual())

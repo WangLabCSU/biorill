@@ -180,6 +180,7 @@ impl<T: StringBytes> FastqField<T> {
 
     /// Checks that the sequence and quality have the same byte length.
     /// A mismatch reports both lengths.
+    #[inline]
     pub fn check_equal_seq_and_qual(&self) -> Result<(), FastqError> {
         check_equal_seq_and_qual(self.seq.as_bytes().len(), self.qual.as_bytes().len())
             .map_err(FastqError::from)
@@ -529,6 +530,7 @@ impl<T: StringBytes + fmt::Display> fmt::Display for FastqField<T> {
 
 impl<'a> FastqField<&'a [u8]> {
     /// Splits the header without copying. The parts borrow the original slices.
+    #[inline]
     pub fn into_parts(self) -> FastqParts<&'a [u8]> {
         let (seqid, description) = header::components(self.header);
         FastqParts::new(seqid, description, self.seq, self.sep, self.qual)

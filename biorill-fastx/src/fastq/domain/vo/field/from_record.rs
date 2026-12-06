@@ -88,6 +88,7 @@ impl<'a, T: StringBytes> From<&'a FastqRecord<T>> for FastqField<&'a [u8]> {
 impl<'a> From<FastqRecord<&'a [u8]>> for FastqField<&'a [u8]> {
     /// Takes the fields from a borrowed record without copying or revalidating them.
     /// The fields retain the lifetime of the original byte slice.
+    #[inline]
     fn from(record: FastqRecord<&'a [u8]>) -> Self {
         let (buf, ranges) = record.into_parts();
         // SAFETY: the record's ranges are in bounds for its buffer.

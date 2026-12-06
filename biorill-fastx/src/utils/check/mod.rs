@@ -75,6 +75,7 @@ pub(crate) fn check_fasta_seq(sequence: &[u8]) -> Result<(), FormatError> {
     check_trailing_cr("seq", sequence)
 }
 
+#[inline(always)]
 fn find_header_marker(sequence: &[u8]) -> Option<usize> {
     let first = memchr(b'>', sequence)?;
     // SAFETY: when first is nonzero, it has a preceding byte in sequence.
@@ -91,6 +92,7 @@ fn find_header_marker(sequence: &[u8]) -> Option<usize> {
     LINE_MARKER.find(tail).map(|pair| start + pair + 1)
 }
 
+#[inline(always)]
 pub(crate) fn check_fasta_sequence(sequence: &[u8]) -> Result<(), FastaError> {
     static IUPAC_WITH_LF: LazyLock<Shufti> = LazyLock::new(|| {
         let mut alphabet = [b'\n'; IUPAC_NUCLEOBASES.len() + 1];

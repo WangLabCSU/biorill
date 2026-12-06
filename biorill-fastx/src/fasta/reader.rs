@@ -63,6 +63,7 @@ impl<R: Read> FastaReader<R> {
     /// assert_eq!(reader.offset(), 8);
     /// # Ok::<(), biorill_fastx::error::FastaReadError>(())
     /// ```
+    #[inline]
     pub fn offset(&self) -> u64 {
         self.state.offset()
     }

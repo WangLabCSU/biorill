@@ -70,6 +70,7 @@ impl<R: Read> FastqReader<R> {
     /// full byte length, including line endings. On a parse error, this points
     /// to the start of the rejected record. [`crate::error::FastqParseError::offset`]
     /// gives the position of the invalid or missing line.
+    #[inline]
     pub fn offset(&self) -> u64 {
         self.state.offset()
     }

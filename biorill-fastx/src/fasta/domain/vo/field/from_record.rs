@@ -36,6 +36,7 @@ impl<'a, T: StringBytes> From<&'a FastaRecord<T>> for FastaField<&'a [u8]> {
 
 impl<'a> From<FastaRecord<&'a [u8]>> for FastaField<&'a [u8]> {
     /// Consumes the record, borrowing from its original input slice.
+    #[inline]
     fn from(record: FastaRecord<&'a [u8]>) -> Self {
         let (buf, layout) = record.into_parts();
         // SAFETY: the header starts after '>', and both offsets came from this record.

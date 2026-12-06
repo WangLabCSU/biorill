@@ -28,11 +28,13 @@ pub struct FastaField<T> {
 impl<T> FastaField<T> {
     /// Takes the complete header and sequence as supplied. Use [`Self::check_format`]
     /// to check record boundaries before writing.
+    #[inline]
     pub fn new(header: T, seq: T) -> Self {
         Self { header, seq }
     }
 
     /// Borrows the stored header and sequence.
+    #[inline]
     pub fn as_ref(&self) -> FastaField<&T> {
         FastaField::new(&self.header, &self.seq)
     }
@@ -48,27 +50,32 @@ impl<T> FastaField<T> {
 
 impl<T: StringBytes> FastaField<T> {
     /// Splits the header at the first ASCII space and borrows the sequence with its original wrapping.
+    #[inline]
     pub fn parts(&self) -> FastaParts<&[u8]> {
         let (seqid, description) = self.header_components();
         FastaParts::new(seqid, description, self.seq.as_bytes())
     }
 
     /// Borrows the sequence ID up to the first ASCII space.
+    #[inline]
     pub fn seqid(&self) -> &[u8] {
         self.header_components().0
     }
 
     /// Borrows the description, or an empty slice if absent.
+    #[inline]
     pub fn desc(&self) -> &[u8] {
         self.header_components().1
     }
 
     /// Borrows the sequence ID and description together.
+    #[inline]
     pub fn header_components(&self) -> (&[u8], &[u8]) {
         header::components(self.header.as_bytes())
     }
 
     /// Borrows each sequence line without its LF or CRLF ending.
+    #[inline]
     pub fn seq_lines(&self) -> FastaSequence<'_> {
         FastaSequence::new(self.seq.as_bytes())
     }
@@ -247,6 +254,7 @@ impl<T: StringBytes + fmt::Display> fmt::Display for FastaField<T> {
 
 impl<'a> FastaField<&'a [u8]> {
     /// Splits the header without copying. The parts borrow the original slices.
+    #[inline]
     pub fn into_parts(self) -> FastaParts<&'a [u8]> {
         let (seqid, description) = header::components(self.header);
         FastaParts::new(seqid, description, self.seq)

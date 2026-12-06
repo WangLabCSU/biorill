@@ -31,6 +31,7 @@ pub struct RecordLayout {
 
 impl<T> FastaRecord<T> {
     /// Borrows the buffer and retains the record's field boundaries.
+    #[inline]
     pub fn as_ref(&self) -> FastaRecord<&T> {
         FastaRecord {
             buf: &self.buf,
@@ -50,6 +51,7 @@ impl<T> FastaRecord<T> {
     /// assert_eq!(&bytes[layout.sequence_start..], b"AC\n");
     /// # Ok::<(), biorill_fastx::error::FastaReadError>(())
     /// ```
+    #[inline]
     pub fn into_parts(self) -> (T, RecordLayout) {
         (self.buf, self.layout)
     }
@@ -61,6 +63,7 @@ impl<T> FastaRecord<T> {
     /// `header_end` must be the exclusive end of the header contents, and
     /// `sequence_start` must follow the header's line ending. For an unterminated
     /// header at EOF, both offsets must equal the buffer length.
+    #[inline]
     pub(in crate::fasta) unsafe fn from_parsed(buf: T, layout: RecordLayout) -> Self {
         Self { buf, layout }
     }
@@ -68,6 +71,7 @@ impl<T> FastaRecord<T> {
 
 impl<T: StringBytes> FastaRecord<T> {
     /// Borrows the buffer through one level of dereference.
+    #[inline]
     pub fn as_deref(&self) -> FastaRecord<&T::Target>
     where
         T: Deref,
@@ -79,27 +83,32 @@ impl<T: StringBytes> FastaRecord<T> {
     }
 
     /// Borrows the header without the leading `>` or line ending.
+    #[inline]
     pub fn header(&self) -> &[u8] {
         // SAFETY: the record starts with '>' and header_end is within its buffer.
         unsafe { self.buf.as_bytes().get_unchecked(1..self.layout.header_end) }
     }
 
     /// Splits the title at the first ASCII space, borrowing both components.
+    #[inline]
     pub fn header_components(&self) -> (&[u8], &[u8]) {
         header::components(self.header())
     }
 
     /// Borrows the sequence ID up to the first ASCII space.
+    #[inline]
     pub fn seqid(&self) -> &[u8] {
         header::components(self.header()).0
     }
 
     /// Borrows the description, or an empty slice if absent.
+    #[inline]
     pub fn desc(&self) -> &[u8] {
         header::components(self.header()).1
     }
 
     /// Borrows the sequence body, including all of its original line endings.
+    #[inline]
     pub fn raw_seq(&self) -> &[u8] {
         // SAFETY: sequence_start is at or before the end of this record's buffer.
         unsafe {
@@ -110,6 +119,7 @@ impl<T: StringBytes> FastaRecord<T> {
     }
 
     /// Returns an iterator over the sequence lines.
+    #[inline]
     pub fn seq_lines(&self) -> FastaSequence<'_> {
         FastaSequence::new(self.raw_seq())
     }
@@ -123,11 +133,13 @@ impl<T: StringBytes> FastaRecord<T> {
     }
 
     /// Rejects a carriage return at the end of the header contents.
+    #[inline]
     pub fn check_header(&self) -> Result<(), FastaError> {
         check::check_trailing_cr("header", self.header()).map_err(FastaError::from)
     }
 
     /// Rejects a carriage return at the end of the stored sequence body.
+    #[inline]
     pub fn check_seq(&self) -> Result<(), FastaError> {
         check::check_trailing_cr("seq", self.raw_seq()).map_err(FastaError::from)
     }
@@ -139,6 +151,7 @@ impl<T: StringBytes> FastaRecord<T> {
     }
 
     /// Borrows the complete record as a slice-backed record.
+    #[inline]
     pub fn as_slice_record(&self) -> FastaRecord<&[u8]> {
         FastaRecord {
             buf: self.buf.as_bytes(),
@@ -262,12 +275,14 @@ impl<T: StringBytes> FastaRecord<T> {
     /// assert!(FastaRecord::try_from_field(field).is_err());
     /// # Ok::<(), biorill_fastx::error::FastaReadError>(())
     /// ```
+    #[inline]
     pub fn field(&self) -> FastaField<&[u8]> {
         FastaField::new(self.header(), self.raw_seq())
     }
 
     /// Borrows the sequence ID, description and original sequence body.
     /// Use [`FastaParts::check_format`] to validate the split header and sequence.
+    #[inline]
     pub fn parts(&self) -> FastaParts<&[u8]> {
         let (seqid, description) = self.header_components();
         FastaParts::new(seqid, description, self.raw_seq())

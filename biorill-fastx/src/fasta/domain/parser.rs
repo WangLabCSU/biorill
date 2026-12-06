@@ -17,6 +17,7 @@ pub(crate) struct ReadingState {
 }
 
 impl ReadingState {
+    #[inline]
     pub(crate) fn offset(&self) -> u64 {
         self.offset
     }

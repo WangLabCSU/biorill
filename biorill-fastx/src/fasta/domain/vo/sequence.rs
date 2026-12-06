@@ -22,6 +22,7 @@ pub struct FastaSequence<'a> {
 }
 
 impl<'a> FastaSequence<'a> {
+    #[inline]
     pub(super) fn new(buf: &'a [u8]) -> Self {
         Self { buf }
     }

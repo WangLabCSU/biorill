@@ -27,6 +27,7 @@ pub struct FastaParts<T> {
 
 impl<T> FastaParts<T> {
     /// Takes the sequence ID, description and sequence as supplied.
+    #[inline]
     pub fn new(seqid: T, description: T, seq: T) -> Self {
         Self {
             seqid,
@@ -36,11 +37,13 @@ impl<T> FastaParts<T> {
     }
 
     /// Borrows all three fields.
+    #[inline]
     pub fn as_ref(&self) -> FastaParts<&T> {
         FastaParts::new(&self.seqid, &self.description, &self.seq)
     }
 
     /// Borrows each field through one level of dereference.
+    #[inline]
     pub fn as_deref(&self) -> FastaParts<&T::Target>
     where
         T: Deref,

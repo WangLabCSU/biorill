@@ -48,6 +48,7 @@ impl ReadingState {
         }
     }
 
+    #[inline]
     pub(crate) fn offset(&self) -> u64 {
         self.offset
     }
@@ -568,6 +569,7 @@ impl FastqParser {
 }
 
 impl ParsedRecord {
+    #[inline]
     pub(crate) fn len(&self) -> usize {
         self.consumed
     }

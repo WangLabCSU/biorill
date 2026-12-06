@@ -35,6 +35,7 @@ impl<'a, T: StringBytes> From<&'a FastqRecord<T>> for FastqParts<&'a [u8]> {
 
 impl<'a> From<FastqRecord<&'a [u8]>> for FastqParts<&'a [u8]> {
     /// Consumes the record and borrows from its original input slice.
+    #[inline]
     fn from(record: FastqRecord<&'a [u8]>) -> Self {
         FastqField::<&[u8]>::from(record).into_parts()
     }

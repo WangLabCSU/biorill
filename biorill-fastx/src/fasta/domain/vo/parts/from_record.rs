@@ -35,6 +35,7 @@ impl<'a, T: StringBytes> From<&'a FastaRecord<T>> for FastaParts<&'a [u8]> {
 
 impl<'a> From<FastaRecord<&'a [u8]>> for FastaParts<&'a [u8]> {
     /// Consumes the record and borrows from its original input slice.
+    #[inline]
     fn from(record: FastaRecord<&'a [u8]>) -> Self {
         FastaField::<&[u8]>::from(record).into_parts()
     }
