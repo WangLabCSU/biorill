@@ -2,39 +2,39 @@
 use bytes::{Bytes, BytesMut};
 use stringbytes::StringBytes;
 
-use super::FastaField;
+use super::FastaFields;
 use crate::FastaRecord;
 
-impl FastaField<Vec<u8>> {
+impl FastaFields<Vec<u8>> {
     /// Copies the header and the complete sequence body into independent vectors.
     /// The sequence keeps its original wrapping and line endings.
     #[inline]
     pub fn from_record<T: StringBytes>(record: FastaRecord<T>) -> Self {
-        record.field().into_vec_field()
+        record.fields().into_vec_fields()
     }
 }
 
-impl<T: StringBytes> From<FastaRecord<T>> for FastaField<Vec<u8>> {
+impl<T: StringBytes> From<FastaRecord<T>> for FastaFields<Vec<u8>> {
     /// Copies both fields as in [`Self::from_record`].
     fn from(record: FastaRecord<T>) -> Self {
         Self::from_record(record)
     }
 }
 
-impl<'a> FastaField<&'a [u8]> {
+impl<'a> FastaFields<&'a [u8]> {
     /// Borrows the complete header and wrapped sequence from the record.
     pub fn from_record<T: StringBytes>(record: &'a FastaRecord<T>) -> Self {
-        record.field()
+        record.fields()
     }
 }
 
-impl<'a, T: StringBytes> From<&'a FastaRecord<T>> for FastaField<&'a [u8]> {
+impl<'a, T: StringBytes> From<&'a FastaRecord<T>> for FastaFields<&'a [u8]> {
     fn from(record: &'a FastaRecord<T>) -> Self {
         Self::from_record(record)
     }
 }
 
-impl<'a> From<FastaRecord<&'a [u8]>> for FastaField<&'a [u8]> {
+impl<'a> From<FastaRecord<&'a [u8]>> for FastaFields<&'a [u8]> {
     /// Consumes the record, borrowing from its original input slice.
     #[inline]
     fn from(record: FastaRecord<&'a [u8]>) -> Self {
@@ -51,16 +51,16 @@ impl<'a> From<FastaRecord<&'a [u8]>> for FastaField<&'a [u8]> {
 }
 
 #[cfg(feature = "bytes")]
-impl FastaField<Bytes> {
+impl FastaFields<Bytes> {
     /// Shares the header and wrapped sequence in an owned buffer. Borrowed input is copied.
-    /// For an already shared record use [`FastaRecord::slice_bytes_field`].
+    /// For an already shared record use [`FastaRecord::slice_bytes_fields`].
     pub fn from_record<T: StringBytes>(record: FastaRecord<T>) -> Self {
-        record.into_bytes_record().slice_bytes_field()
+        record.into_bytes_record().slice_bytes_fields()
     }
 }
 
 #[cfg(feature = "bytes")]
-impl<T: StringBytes> From<FastaRecord<T>> for FastaField<Bytes> {
+impl<T: StringBytes> From<FastaRecord<T>> for FastaFields<Bytes> {
     /// Shares the fields in an owned buffer as in [`Self::from_record`].
     fn from(record: FastaRecord<T>) -> Self {
         Self::from_record(record)
@@ -68,15 +68,15 @@ impl<T: StringBytes> From<FastaRecord<T>> for FastaField<Bytes> {
 }
 
 #[cfg(feature = "bytes")]
-impl FastaField<BytesMut> {
+impl FastaFields<BytesMut> {
     /// Takes the header and wrapped sequence without copying field bytes.
     pub fn from_record(record: FastaRecord<BytesMut>) -> Self {
-        record.split_bytes_mut_field()
+        record.split_bytes_mut_fields()
     }
 }
 
 #[cfg(feature = "bytes")]
-impl From<FastaRecord<BytesMut>> for FastaField<BytesMut> {
+impl From<FastaRecord<BytesMut>> for FastaFields<BytesMut> {
     fn from(record: FastaRecord<BytesMut>) -> Self {
         Self::from_record(record)
     }
@@ -84,7 +84,7 @@ impl From<FastaRecord<BytesMut>> for FastaField<BytesMut> {
 
 #[cfg(test)]
 mod tests {
-    use super::FastaField;
+    use super::FastaFields;
     use crate::FastaReader;
 
     #[test]
@@ -93,9 +93,9 @@ mod tests {
             .vec_record()
             .unwrap()
             .unwrap();
-        let field = FastaField::<Vec<u8>>::from_record(record.as_ref());
-        assert_eq!(field.seq, b"AC\r\nGU\n");
-        let field: FastaField<Vec<u8>> = record.into();
-        assert_eq!(field.seq, b"AC\r\nGU\n");
+        let fields = FastaFields::<Vec<u8>>::from_record(record.as_ref());
+        assert_eq!(fields.seq, b"AC\r\nGU\n");
+        let fields: FastaFields<Vec<u8>> = record.into();
+        assert_eq!(fields.seq, b"AC\r\nGU\n");
     }
 }

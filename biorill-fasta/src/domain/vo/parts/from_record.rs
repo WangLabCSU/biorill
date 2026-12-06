@@ -3,7 +3,7 @@ use bytes::{Bytes, BytesMut};
 use stringbytes::StringBytes;
 
 use super::FastaParts;
-use crate::{FastaField, FastaRecord};
+use crate::{FastaFields, FastaRecord};
 
 impl FastaParts<Vec<u8>> {
     /// Splits the header at the first ASCII space and copies the three fields
@@ -37,7 +37,7 @@ impl<'a> From<FastaRecord<&'a [u8]>> for FastaParts<&'a [u8]> {
     /// Consumes the record and borrows from its original input slice.
     #[inline]
     fn from(record: FastaRecord<&'a [u8]>) -> Self {
-        FastaField::<&[u8]>::from(record).into_parts()
+        FastaFields::<&[u8]>::from(record).into_parts()
     }
 }
 
@@ -46,7 +46,7 @@ impl FastaParts<Bytes> {
     /// Shares the three fields in a single owned buffer. Borrowed storage is copied.
     /// For other inputs, storage reuse follows [`StringBytes::into_bytes`].
     pub fn from_record<T: StringBytes>(record: FastaRecord<T>) -> Self {
-        FastaField::<Bytes>::from_record(record).into_parts()
+        FastaFields::<Bytes>::from_record(record).into_parts()
     }
 }
 
@@ -63,7 +63,7 @@ impl FastaParts<BytesMut> {
     /// Splits the record into three mutable buffers without copying field bytes.
     /// Splitting may allocate.
     pub fn from_record(record: FastaRecord<BytesMut>) -> Self {
-        record.split_bytes_mut_field().into_parts()
+        record.split_bytes_mut_fields().into_parts()
     }
 }
 

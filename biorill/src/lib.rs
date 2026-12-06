@@ -2,11 +2,6 @@
 //!
 //! Enable `fasta`, `fastq`, or `kraken` for the formats you use.
 //! No features are enabled by default.
-//!
-//! Each format crate can also be used directly. For FASTA and FASTQ,
-//! `simdutf8` enables SIMD-accelerated UTF-8 checks on supported CPUs.
-//! The `nightly` feature enables `Read::read_buf` on nightly Rust and NEON
-//! quality checks for FASTQ on supported 32-bit ARMv7 CPUs.
 
 #[cfg(feature = "fasta")]
 /// FASTA records, reading, and writing.

@@ -8,7 +8,7 @@ use stringbytes::StringBytes;
 
 use super::domain::parser::{FastaParser, ParsingStep, ReadingState};
 use crate::error::FastaReadError;
-use crate::{FastaField, FastaRecord, RecordLayout};
+use crate::{FastaFields, FastaRecord, RecordLayout};
 
 /// A buffered FASTA reader for single-line and wrapped sequences.
 ///
@@ -24,7 +24,7 @@ use crate::{FastaField, FastaRecord, RecordLayout};
 /// let record = reader.slice_record()?.unwrap();
 /// assert_eq!(record.desc(), b"sample");
 /// record.check_sequence()?;
-/// let protein = reader.vec_field()?.unwrap();
+/// let protein = reader.vec_fields()?.unwrap();
 /// assert!(protein.seq_lines().eq([b"MELK"]));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -97,15 +97,15 @@ impl<R: Read> FastaReader<R> {
 
     /// Borrows the next header and sequence with its original wrapping.
     #[inline]
-    pub fn slice_field(&mut self) -> Result<Option<FastaField<&[u8]>>, FastaReadError> {
-        Ok(self.slice_record()?.map(FastaField::from))
+    pub fn slice_fields(&mut self) -> Result<Option<FastaFields<&[u8]>>, FastaReadError> {
+        Ok(self.slice_record()?.map(FastaFields::from))
     }
 
     /// Copies the next header text and sequence body into separate vectors.
     /// The sequence keeps its original line endings. Returns `None` at EOF.
     #[inline]
-    pub fn vec_field(&mut self) -> Result<Option<FastaField<Vec<u8>>>, FastaReadError> {
-        Ok(self.slice_field()?.map(FastaField::into_vec_field))
+    pub fn vec_fields(&mut self) -> Result<Option<FastaFields<Vec<u8>>>, FastaReadError> {
+        Ok(self.slice_fields()?.map(FastaFields::into_vec_fields))
     }
 
     #[inline(always)]
@@ -211,13 +211,13 @@ mod tests {
     }
 
     #[test]
-    fn vec_field_keeps_original_sequence_bytes_after_the_reader_is_dropped() {
+    fn vec_fields_keeps_original_sequence_bytes_after_the_reader_is_dropped() {
         let input = b">r note\r\nAC\r\n\nGU\n>next";
         let mut reader = FastaReader::with_capacity(2, input.as_slice());
-        let field = reader.vec_field().unwrap().unwrap();
+        let fields = reader.vec_fields().unwrap().unwrap();
         drop(reader);
-        assert_eq!(field.header, b"r note");
-        assert_eq!(field.seq, b"AC\r\n\nGU\n");
+        assert_eq!(fields.header, b"r note");
+        assert_eq!(fields.seq, b"AC\r\n\nGU\n");
     }
 
     #[test]
@@ -247,7 +247,7 @@ mod tests {
         let mut reader = FastaReader::new(b"\n\r\n \t".as_slice());
         assert!(reader.slice_record().unwrap().is_none());
         assert_eq!(reader.offset(), 3);
-        assert!(reader.vec_field().unwrap().is_none());
+        assert!(reader.vec_fields().unwrap().is_none());
     }
 
     #[test]
@@ -287,8 +287,8 @@ mod tests {
             matches!(reader.slice_record(), Err(FastaReadError::Read(e)) if e.kind() == io::ErrorKind::Interrupted)
         );
         assert_eq!(reader.offset(), 0);
-        let field = reader.vec_field().unwrap().unwrap();
-        assert!(field.seq_lines().eq([b"ACGT"]));
+        let fields = reader.vec_fields().unwrap().unwrap();
+        assert!(fields.seq_lines().eq([b"ACGT"]));
         assert_eq!(reader.offset(), 8);
     }
 

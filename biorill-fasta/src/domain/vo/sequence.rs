@@ -8,11 +8,11 @@ use memchr::memchr;
 /// empty slices. A final terminator adds no extra line.
 ///
 /// ```
-/// use biorill_fasta::FastaField;
+/// use biorill_fasta::FastaFields;
 ///
-/// let field = FastaField::new("r1", "AC\r\n\nGU");
-/// assert_eq!(field.seq, "AC\r\n\nGU");
-/// let mut lines = field.seq_lines();
+/// let fields = FastaFields::new("r1", "AC\r\n\nGU");
+/// assert_eq!(fields.seq, "AC\r\n\nGU");
+/// let mut lines = fields.seq_lines();
 /// assert_eq!(lines.next(), Some(b"AC".as_slice()));
 /// assert!(lines.eq([b"".as_slice(), b"GU"]));
 /// ```
@@ -37,10 +37,10 @@ impl<'a> FastaSequence<'a> {
     /// Returns the number of source bytes remaining, including line endings.
     ///
     /// ```
-    /// use biorill_fasta::FastaField;
+    /// use biorill_fasta::FastaFields;
     ///
-    /// let field = FastaField::new("r", "AC\r\nGT");
-    /// let mut lines = field.seq_lines();
+    /// let fields = FastaFields::new("r", "AC\r\nGT");
+    /// let mut lines = fields.seq_lines();
     /// assert_eq!(lines.len(), 6);
     /// assert_eq!(lines.next(), Some(b"AC".as_slice()));
     /// assert_eq!(lines.len(), 2);

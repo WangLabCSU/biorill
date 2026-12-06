@@ -8,7 +8,7 @@ pub enum FastaReadError {
     /// The underlying source failed while reading.
     #[error("An I/O error occurred while reading the FASTA input.\n{0}")]
     Read(#[from] io::Error),
-    /// The input does not begin with a FASTA header.
+    /// The first nonblank line does not start with `>`.
     #[error("{source}")]
     Parse {
         /// The underlying parse error.

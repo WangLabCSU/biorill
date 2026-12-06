@@ -3,22 +3,24 @@
 //! - [`FastaRecord`] keeps the complete record in one buffer, including the
 //!   leading `>`, header spacing, and sequence line endings. Use
 //!   [`seq_lines()`](FastaRecord::seq_lines) to read the sequence a line at a time.
-//! - [`FastaField`] holds an editable header and sequence. Use it to replace
+//! - [`FastaFields`] holds an editable header and sequence. Use it to replace
 //!   the sequence or the whole header. The sequence keeps its original wrapping.
 //! - [`FastaParts`] holds the sequence ID, description, and sequence separately.
 //!   Use it to rename a sequence while keeping its description. On output, a
 //!   nonempty description follows the ID with one space. A header such as
 //!   `b"r "` splits into ID `b"r"` and an empty description and writes back as `b"r"`.
 //!
-//! `FastaField` and `FastaParts` can both hold invalid FASTA data.
-//! To check the current values before writing, call
-//! [`FastaField::check_format`] or [`FastaParts::check_format`].
+//! All three forms support storage implementing [`stringbytes::StringBytes`].
 //!
-//! [`FastaReader::slice_record`] and [`FastaReader::slice_field`] borrow from
+//! `FastaFields` and `FastaParts` can both hold invalid FASTA data.
+//! To check the current values before writing, call
+//! [`FastaFields::check_format`] or [`FastaParts::check_format`].
+//!
+//! [`FastaReader::slice_record`] and [`FastaReader::slice_fields`] borrow from
 //! the reader. To keep the result after the next read, use [`FastaReader::vec_record`]
-//! or [`FastaReader::vec_field`]. Use [`FastaRecord::parts`] or [`FastaField::parts`]
+//! or [`FastaReader::vec_fields`]. Use [`FastaRecord::parts`] or [`FastaFields::parts`]
 //! to edit the sequence ID or description separately.
-//! [`write()`](FastaField::write) and the encoding methods on all three forms
+//! [`write()`](FastaFields::write) and the encoding methods on all three forms
 //! end the header and each sequence line with LF, preserving empty lines and
 //! wrapping. When formatting text fields or parts with `Display`, the sequence
 //! is printed as supplied and followed by a newline.
@@ -70,32 +72,36 @@
 //! ends with `b"AC\r"`, the `\r` belongs to the sequence. Call
 //! [`FastaRecord::check_format`] if you need to reject it.
 //!
-//! [`FastaRecord::try_from_field`] and [`FastaRecord::try_from_parts`] check
+//! [`FastaRecord::try_from_fields`] and [`FastaRecord::try_from_parts`] check
 //! the supplied values before encoding them. On success, the record passes
 //! [`FastaRecord::check_format`].
 //!
 //! ```
-//! use biorill_fasta::{FastaField, FastaRecord};
+//! use biorill_fasta::{FastaFields, FastaRecord};
 //!
-//! let mut field = FastaField::new("r1", "AC\n>GT");
-//! assert!(field.check_format().is_err()); // A line starting with '>' opens another record.
+//! let mut fields = FastaFields::new("r1", "AC\n>GT");
+//! assert!(fields.check_format().is_err()); // A line starting with '>' opens another record.
 //!
-//! field.seq = "AC\nGT";
-//! let record = FastaRecord::try_from_field(field)?;
+//! fields.seq = "AC\nGT";
+//! let record = FastaRecord::try_from_fields(fields)?;
 //! record.check_format()?;
 //! # Ok::<(), biorill_fasta::error::FastaError>(())
 //! ```
 //!
-//! [`FastaRecord::field`] and [`FastaRecord::parts`] borrow the field bytes
+//! [`FastaRecord::fields`] and [`FastaRecord::parts`] borrow the field bytes
 //! without validating them. Both retain a trailing `\r` in the sequence body,
 //! so either view can fail its own format check before any edits.
 //!
-//! # Storage
+//! # Cargo features
 //!
-//! All three forms support storage implementing [`stringbytes::StringBytes`].
-//! Enable `simdutf8` for SIMD-accelerated UTF-8 checks during text conversions.
-
-//! Enable `nightly` on nightly Rust to use `Read::read_buf` when reading FASTA.
+//! - `bytes` adds `bytes_mut_record()` to [`FastaReader`], supports `Bytes` and `BytesMut`
+//!   storage, and enables encoding into a `BufMut`.
+//! - `simdutf8` enables SIMD-accelerated UTF-8 checks during text conversions.
+//! - `nightly` uses `Read::read_buf` on nightly Rust. Reading owned `BytesMut` records
+//!   can be faster when the input source can fill fresh buffer space directly.
+//!   Borrowed and `Vec` reads normally reuse their buffer, even for large records.
+//!   Start with the default features for those reads and benchmark your own input
+//!   before enabling `nightly` for performance.
 
 #![deny(unnameable_types, unreachable_pub)]
 
@@ -104,5 +110,5 @@ pub mod error;
 mod reader;
 mod utils;
 
-pub use self::domain::{FastaField, FastaParts, FastaRecord, FastaSequence, RecordLayout};
+pub use self::domain::{FastaFields, FastaParts, FastaRecord, FastaSequence, RecordLayout};
 pub use self::reader::FastaReader;

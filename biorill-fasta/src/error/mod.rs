@@ -16,15 +16,15 @@ pub use self::utf8::{FieldFromUtf8Error, FieldUtf8Error};
 ///
 /// ```
 /// use biorill_fasta::error::FastaError;
-/// use biorill_fasta::FastaField;
+/// use biorill_fasta::FastaFields;
 ///
-/// fn validate(field: &FastaField<&str>) -> Result<(), FastaError> {
-///     field.check_format()?;
-///     field.check_sequence()
+/// fn validate(fields: &FastaFields<&str>) -> Result<(), FastaError> {
+///     fields.check_format()?;
+///     fields.check_sequence()
 /// }
 ///
-/// let field = FastaField::new("read", "AC\r\nG*");
-/// assert_eq!(validate(&field), Err(FastaError::Sequence { index: 5, byte: b'*' }));
+/// let fields = FastaFields::new("read", "AC\r\nG*");
+/// assert_eq!(validate(&fields), Err(FastaError::Sequence { index: 5, byte: b'*' }));
 /// ```
 #[derive(Debug, PartialEq, Eq, Error)]
 pub enum FastaError {

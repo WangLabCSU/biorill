@@ -8,13 +8,13 @@ use super::field_name;
 /// A record field could not be borrowed as UTF-8 text.
 ///
 /// ```
-/// use biorill_fasta::FastaField;
+/// use biorill_fasta::FastaFields;
 ///
-/// let fields = FastaField::new(b"A\xff".as_slice(), b"A");
-/// let error = fields.try_str_field().unwrap_err();
-/// assert_eq!(error.field, "header");
+/// let fields = FastaFields::new(b"read".as_slice(), b"A\xff");
+/// let error = fields.try_str_fields().unwrap_err();
+/// assert_eq!(error.field, "seq");
 /// assert_eq!(error.source.valid_up_to(), 1);
-/// assert_eq!(error.to_string(), "The header contains an invalid UTF-8 sequence at byte offset 1.");
+/// assert_eq!(error.to_string(), "The sequence contains an invalid UTF-8 sequence at byte offset 1.");
 /// ```
 #[derive(Debug, Error)]
 pub struct FieldUtf8Error {
@@ -43,10 +43,10 @@ impl fmt::Display for FieldUtf8Error {
 /// A record field could not be converted to an owned string.
 ///
 /// ```
-/// use biorill_fasta::FastaField;
+/// use biorill_fasta::FastaFields;
 ///
-/// let fields = FastaField::new(vec![b'r', 0xe2], vec![]);
-/// let error = fields.try_into_string_field().unwrap_err();
+/// let fields = FastaFields::new(vec![b'r', 0xe2], vec![]);
+/// let error = fields.try_into_string_fields().unwrap_err();
 /// assert_eq!(error.field, "header");
 /// assert_eq!(error.to_string(), "The header ends with an incomplete UTF-8 sequence at byte offset 1.");
 /// assert_eq!(error.source.into_inner(), vec![b'r', 0xe2]);

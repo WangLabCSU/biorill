@@ -14,7 +14,7 @@ use crate::utils::check;
 
 /// An editable FASTA sequence ID, description and sequence.
 /// Writing adds one space before a nonempty description. Use
-/// [`crate::FastaField`] to preserve the full title verbatim.
+/// [`crate::FastaFields`] to preserve the full title verbatim.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FastaParts<T> {
     /// Sequence ID without the leading marker.
@@ -135,7 +135,10 @@ impl<T: StringBytes> FastaParts<T> {
     }
 
     /// Borrows the fields as UTF-8 text, checking UTF-8 where needed without copying.
-    /// Returns the name and byte offset of the first invalid field in record order.
+    ///
+    /// # Errors
+    /// [`FieldUtf8Error`] identifies the first invalid field in record order
+    /// and the byte offset of the invalid UTF-8 within that field.
     pub fn try_str_parts(&self) -> Result<FastaParts<&str>, FieldUtf8Error> {
         self.as_ref().try_map_fields(|field, value| {
             value

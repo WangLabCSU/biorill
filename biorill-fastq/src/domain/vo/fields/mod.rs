@@ -28,18 +28,18 @@ use crate::utils::header;
 /// # Examples
 ///
 /// ```
-/// use biorill_fastq::FastqField;
+/// use biorill_fastq::FastqFields;
 ///
-/// let mut field = FastqField::new("read1", "AC", "", "12");
-/// field.header = "read1 UMI:AC";
-/// field.seq = "C";
-/// field.qual = "2";
-/// field.check_format()?;
-/// assert_eq!(field.to_string(), "@read1 UMI:AC\nC\n+\n2\n");
+/// let mut fields = FastqFields::new("read1", "AC", "", "12");
+/// fields.header = "read1 UMI:AC";
+/// fields.seq = "C";
+/// fields.qual = "2";
+/// fields.check_format()?;
+/// assert_eq!(fields.to_string(), "@read1 UMI:AC\nC\n+\n2\n");
 /// # Ok::<(), biorill_fastq::error::FastqError>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FastqField<T> {
+pub struct FastqFields<T> {
     /// The complete header after the leading `@`.
     pub header: T,
     /// The sequence on the second line.
@@ -50,7 +50,7 @@ pub struct FastqField<T> {
     pub qual: T,
 }
 
-impl<T> FastqField<T> {
+impl<T> FastqFields<T> {
     /// Takes the four fields as supplied. `header` is the text after `@`,
     /// `seq` the sequence, `sep` the separator text after `+`, and `qual` the
     /// quality scores.
@@ -64,23 +64,23 @@ impl<T> FastqField<T> {
         }
     }
 
-    /// Borrows each field, returning `FastqField<&T>`.
+    /// Borrows each field, returning `FastqFields<&T>`.
     ///
     /// ```
-    /// use biorill_fastq::FastqField;
+    /// use biorill_fastq::FastqFields;
     ///
-    /// let field = FastqField::new(
+    /// let fields = FastqFields::new(
     ///     String::from("read1 note"),
     ///     String::from("AC"),
     ///     String::from(""),
     ///     String::from("12"),
     /// );
-    /// let borrowed: FastqField<&String> = field.as_ref();
+    /// let borrowed: FastqFields<&String> = fields.as_ref();
     /// assert_eq!(borrowed.seqid(), b"read1");
     /// ```
     #[inline]
-    pub fn as_ref(&self) -> FastqField<&T> {
-        FastqField {
+    pub fn as_ref(&self) -> FastqFields<&T> {
+        FastqFields {
             header: &self.header,
             seq: &self.seq,
             sep: &self.sep,
@@ -89,8 +89,8 @@ impl<T> FastqField<T> {
     }
 
     #[inline(always)]
-    fn map_fields<U>(self, map: impl Fn(T) -> U) -> FastqField<U> {
-        FastqField {
+    fn map_fields<U>(self, map: impl Fn(T) -> U) -> FastqFields<U> {
+        FastqFields {
             // Allocate the sequence and quality buffers consecutively when copying to Vec.
             seq: map(self.seq),
             qual: map(self.qual),
@@ -100,7 +100,7 @@ impl<T> FastqField<T> {
     }
 }
 
-impl<T: StringBytes> FastqField<T> {
+impl<T: StringBytes> FastqFields<T> {
     /// Splits the header at the first ASCII space and borrows all five fields.
     /// Changing a component of the result leaves the source unchanged.
     #[inline]
@@ -143,12 +143,12 @@ impl<T: StringBytes> FastqField<T> {
     ///
     /// ```
     /// use biorill_fastq::error::FastqError;
-    /// use biorill_fastq::FastqField;
+    /// use biorill_fastq::FastqFields;
     ///
-    /// let field = FastqField::new("r", "AZ", "", "! ");
-    /// assert!(field.check_format().is_ok());
-    /// assert_eq!(field.check_sequence(), Err(FastqError::Sequence { index: 1, byte: b'Z' }));
-    /// assert_eq!(field.check_quality(), Err(FastqError::Quality { index: 1, byte: b' ' }));
+    /// let fields = FastqFields::new("r", "AZ", "", "! ");
+    /// assert!(fields.check_format().is_ok());
+    /// assert_eq!(fields.check_sequence(), Err(FastqError::Sequence { index: 1, byte: b'Z' }));
+    /// assert_eq!(fields.check_quality(), Err(FastqError::Quality { index: 1, byte: b' ' }));
     /// ```
     pub fn check_format(&self) -> Result<(), FastqError> {
         self.check_header()?;
@@ -194,10 +194,10 @@ impl<T: StringBytes> FastqField<T> {
     /// Reports the first invalid byte and its zero-based position in the sequence.
     ///
     /// ```
-    /// use biorill_fastq::FastqField;
+    /// use biorill_fastq::FastqFields;
     ///
-    /// let field = FastqField::new("r1", "AcUn", "", "!I~I");
-    /// field.check_sequence()?;
+    /// let fields = FastqFields::new("r1", "AcUn", "", "!I~I");
+    /// fields.check_sequence()?;
     /// # Ok::<(), biorill_fastq::error::FastqError>(())
     /// ```
     #[inline]
@@ -214,13 +214,13 @@ impl<T: StringBytes> FastqField<T> {
     ///
     /// ```
     /// use biorill_fastq::error::FastqError;
-    /// use biorill_fastq::FastqField;
+    /// use biorill_fastq::FastqFields;
     ///
-    /// let mut field = FastqField::new("r1", "ACU", "", "!I~");
-    /// field.check_quality()?;
+    /// let mut fields = FastqFields::new("r1", "ACU", "", "!I~");
+    /// fields.check_quality()?;
     ///
-    /// field.qual = "! ~";
-    /// let error = field.check_quality().unwrap_err();
+    /// fields.qual = "! ~";
+    /// let error = fields.check_quality().unwrap_err();
     /// assert_eq!(error, FastqError::Quality { index: 1, byte: b' ' });
     /// # Ok::<(), FastqError>(())
     /// ```
@@ -230,19 +230,19 @@ impl<T: StringBytes> FastqField<T> {
     }
 
     /// Borrows each field through [`Deref`].
-    /// For example, `FastqField<Vec<u8>>` becomes `FastqField<&[u8]>`.
+    /// For example, `FastqFields<Vec<u8>>` becomes `FastqFields<&[u8]>`.
     ///
     /// ```
-    /// use biorill_fastq::FastqField;
+    /// use biorill_fastq::FastqFields;
     ///
-    /// let field = FastqField::new(
+    /// let fields = FastqFields::new(
     ///     b"read1".to_vec(), b"AC".to_vec(), Vec::new(), b"12".to_vec(),
     /// );
-    /// let slices: FastqField<&[u8]> = field.as_deref();
+    /// let slices: FastqFields<&[u8]> = fields.as_deref();
     /// assert_eq!(slices.seq, b"AC");
     /// ```
     #[inline]
-    pub fn as_deref(&self) -> FastqField<&T::Target>
+    pub fn as_deref(&self) -> FastqFields<&T::Target>
     where
         T: Deref,
     {
@@ -254,14 +254,14 @@ impl<T: StringBytes> FastqField<T> {
     /// # Examples
     ///
     /// ```
-    /// use biorill_fastq::FastqField;
+    /// use biorill_fastq::FastqFields;
     ///
-    /// let field = FastqField::new("read1", "AC", "", "12");
-    /// let view = field.as_slice_field();
+    /// let fields = FastqFields::new("read1", "AC", "", "12");
+    /// let view = fields.as_slice_fields();
     /// assert_eq!(view.seq, b"AC");
     /// ```
     #[inline]
-    pub fn as_slice_field(&self) -> FastqField<&[u8]> {
+    pub fn as_slice_fields(&self) -> FastqFields<&[u8]> {
         self.as_ref().map_fields(T::as_bytes)
     }
 
@@ -270,14 +270,14 @@ impl<T: StringBytes> FastqField<T> {
     /// See [`StringBytes::into_bytes`] for the costs of each storage type.
     ///
     /// ```
-    /// use biorill_fastq::FastqField;
+    /// use biorill_fastq::FastqFields;
     ///
-    /// let field = FastqField::new("r1", "AC", "", "12");
-    /// let bytes: FastqField<Vec<u8>> = field.into_vec_field();
+    /// let fields = FastqFields::new("r1", "AC", "", "12");
+    /// let bytes: FastqFields<Vec<u8>> = fields.into_vec_fields();
     /// assert_eq!(bytes.seq, b"AC");
     /// ```
     #[inline]
-    pub fn into_vec_field(self) -> FastqField<Vec<u8>> {
+    pub fn into_vec_fields(self) -> FastqFields<Vec<u8>> {
         self.map_fields(StringBytes::into_bytes)
     }
 
@@ -290,32 +290,32 @@ impl<T: StringBytes> FastqField<T> {
     ///
     /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
     /// let record = reader.slice_record()?.unwrap();
-    /// let field = record.field().into_boxed_field();
-    /// assert_eq!(field.seq.as_ref(), b"AC");
+    /// let fields = record.fields().into_boxed_fields();
+    /// assert_eq!(fields.seq.as_ref(), b"AC");
     /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
     /// ```
     #[inline]
-    pub fn into_boxed_field(self) -> FastqField<Box<[u8]>> {
+    pub fn into_boxed_fields(self) -> FastqFields<Box<[u8]>> {
         self.map_fields(|value| value.into_bytes().into_boxed_slice())
     }
 
     /// Converts all fields to [`Bytes`], consuming `self`.
     /// Reuses storage where possible and copies otherwise.
     /// See [`StringBytes::into_bytes`] for the costs of each storage type.
-    /// Use [`FastqField::freeze`] to convert `BytesMut` fields without copying.
+    /// Use [`FastqFields::freeze`] to convert `BytesMut` fields without copying.
     ///
     /// Available with the `bytes` feature.
     ///
     /// ```
-    /// use biorill_fastq::FastqField;
+    /// use biorill_fastq::FastqFields;
     ///
-    /// let field = FastqField::new("r", "AC", "", "12");
-    /// let field = field.into_bytes_field();
-    /// assert_eq!(field.seq.as_ref(), b"AC");
+    /// let fields = FastqFields::new("r", "AC", "", "12");
+    /// let fields = fields.into_bytes_fields();
+    /// assert_eq!(fields.seq.as_ref(), b"AC");
     /// ```
     #[inline]
     #[cfg(feature = "bytes")]
-    pub fn into_bytes_field(self) -> FastqField<Bytes> {
+    pub fn into_bytes_fields(self) -> FastqFields<Bytes> {
         self.map_fields(|value| Bytes::from(value.into_bytes()))
     }
 
@@ -330,13 +330,13 @@ impl<T: StringBytes> FastqField<T> {
     ///
     /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
     /// let record = reader.slice_record()?.unwrap();
-    /// let field = record.field().into_bytes_mut_field();
-    /// assert_eq!(field.seq.as_ref(), b"AC");
+    /// let fields = record.fields().into_bytes_mut_fields();
+    /// assert_eq!(fields.seq.as_ref(), b"AC");
     /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
     /// ```
     #[inline]
     #[cfg(feature = "bytes")]
-    pub fn into_bytes_mut_field(self) -> FastqField<BytesMut> {
+    pub fn into_bytes_mut_fields(self) -> FastqFields<BytesMut> {
         // Bytes takes ownership of the vector; converting that unique Bytes
         // into BytesMut transfers the allocation without copying its data.
         self.map_fields(|value| BytesMut::from(Bytes::from(value.into_bytes())))
@@ -346,20 +346,21 @@ impl<T: StringBytes> FastqField<T> {
     /// Scans fields for UTF-8 validity where needed, without allocating or copying.
     ///
     /// # Errors
-    /// Returns [`FieldUtf8Error`] for the first invalid field.
+    /// [`FieldUtf8Error`] identifies the first invalid field in record order
+    /// and the byte offset of the invalid UTF-8 within that field.
     ///
     /// ```
-    /// use biorill_fastq::FastqField;
+    /// use biorill_fastq::FastqFields;
     ///
-    /// let field = FastqField::new(
+    /// let fields = FastqFields::new(
     ///     b"r1".to_vec(), b"AC".to_vec(), Vec::new(), b"12".to_vec(),
     /// );
-    /// let text = field.try_str_field()?;
+    /// let text = fields.try_str_fields()?;
     /// assert_eq!(text.seq, "AC");
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     #[inline]
-    pub fn try_str_field(&self) -> Result<FastqField<&str>, FieldUtf8Error> {
+    pub fn try_str_fields(&self) -> Result<FastqFields<&str>, FieldUtf8Error> {
         fn try_borrow_str<'a, T: StringBytes>(
             field: &'static str,
             value: &'a T,
@@ -368,7 +369,7 @@ impl<T: StringBytes> FastqField<T> {
                 .try_borrow_str()
                 .map_err(|source| FieldUtf8Error { field, source })
         }
-        Ok(FastqField {
+        Ok(FastqFields {
             header: try_borrow_str("header", &self.header)?,
             seq: try_borrow_str("seq", &self.seq)?,
             sep: try_borrow_str("sep", &self.sep)?,
@@ -387,23 +388,23 @@ impl<T: StringBytes> FastqField<T> {
     /// are dropped.
     ///
     /// ```
-    /// use biorill_fastq::FastqField;
+    /// use biorill_fastq::FastqFields;
     ///
-    /// let field = FastqField::new(
+    /// let fields = FastqFields::new(
     ///     b"r1".as_slice(), b"AC", b"", b"12",
     /// );
-    /// let text: FastqField<String> = field.try_into_string_field()?;
+    /// let text: FastqFields<String> = fields.try_into_string_fields()?;
     /// assert_eq!(text.seq, "AC");
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     #[inline]
-    pub fn try_into_string_field(self) -> Result<FastqField<String>, FieldFromUtf8Error<T>> {
+    pub fn try_into_string_fields(self) -> Result<FastqFields<String>, FieldFromUtf8Error<T>> {
         let try_into_string = |field, value: T| {
             value
                 .try_into_string()
                 .map_err(|source| FieldFromUtf8Error { field, source })
         };
-        Ok(FastqField {
+        Ok(FastqFields {
             header: try_into_string("header", self.header)?,
             seq: try_into_string("seq", self.seq)?,
             sep: try_into_string("sep", self.sep)?,
@@ -470,56 +471,56 @@ impl<T: StringBytes> FastqField<T> {
     }
 }
 
-impl<'a, T: StringBytes> From<&'a FastqField<T>> for FastqField<&'a [u8]> {
+impl<'a, T: StringBytes> From<&'a FastqFields<T>> for FastqFields<&'a [u8]> {
     /// Borrows the fields as byte slices without allocating or copying.
     /// Replacing fields in the result does not change `field`.
     ///
     /// ```
-    /// use biorill_fastq::FastqField;
+    /// use biorill_fastq::FastqFields;
     ///
-    /// let field = FastqField::new("r", "AC", "", "12");
-    /// let view: FastqField<&[u8]> = (&field).into();
+    /// let fields = FastqFields::new("r", "AC", "", "12");
+    /// let view: FastqFields<&[u8]> = (&fields).into();
     /// assert_eq!(view.seq, b"AC");
-    /// assert_eq!(view.seq.as_ptr(), field.seq.as_ptr());
+    /// assert_eq!(view.seq.as_ptr(), fields.seq.as_ptr());
     /// ```
-    fn from(field: &'a FastqField<T>) -> Self {
-        field.as_slice_field()
+    fn from(fields: &'a FastqFields<T>) -> Self {
+        fields.as_slice_fields()
     }
 }
 
 #[cfg(feature = "bytes")]
-impl FastqField<BytesMut> {
+impl FastqFields<BytesMut> {
     /// Converts each field to [`Bytes`], consuming `self` without copying field
     /// bytes or revalidating them.
     ///
     /// Available with the `bytes` feature.
     ///
     /// ```
-    /// use biorill_fastq::{FastqField, FastqReader};
+    /// use biorill_fastq::{FastqFields, FastqReader};
     /// use bytes::BytesMut;
     ///
     /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
-    /// let field: FastqField<BytesMut> = reader.bytes_mut_record()?.unwrap().into();
-    /// let field = field.freeze();
-    /// assert_eq!(field.seq.as_ref(), b"AC");
+    /// let fields: FastqFields<BytesMut> = reader.bytes_mut_record()?.unwrap().into();
+    /// let fields = fields.freeze();
+    /// assert_eq!(fields.seq.as_ref(), b"AC");
     /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
     /// ```
     #[inline]
-    pub fn freeze(self) -> FastqField<Bytes> {
+    pub fn freeze(self) -> FastqFields<Bytes> {
         self.map_fields(BytesMut::freeze)
     }
 }
 
 #[cfg(feature = "bytes")]
-impl From<FastqField<BytesMut>> for FastqField<Bytes> {
+impl From<FastqFields<BytesMut>> for FastqFields<Bytes> {
     /// Converts each field to `Bytes` without copying its bytes.
-    /// Equivalent to [`FastqField::freeze`].
-    fn from(field: FastqField<BytesMut>) -> Self {
-        field.freeze()
+    /// Equivalent to [`FastqFields::freeze`].
+    fn from(fields: FastqFields<BytesMut>) -> Self {
+        fields.freeze()
     }
 }
 
-impl<T: StringBytes + fmt::Display> fmt::Display for FastqField<T> {
+impl<T: StringBytes + fmt::Display> fmt::Display for FastqFields<T> {
     /// Formats the supplied fields with FASTQ markers and LF endings.
     /// Keeps the full header verbatim.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -528,7 +529,7 @@ impl<T: StringBytes + fmt::Display> fmt::Display for FastqField<T> {
     }
 }
 
-impl<'a> FastqField<&'a [u8]> {
+impl<'a> FastqFields<&'a [u8]> {
     /// Splits the header without copying. The parts borrow the original slices.
     #[inline]
     pub fn into_parts(self) -> FastqParts<&'a [u8]> {
@@ -537,7 +538,7 @@ impl<'a> FastqField<&'a [u8]> {
     }
 }
 
-impl FastqField<Vec<u8>> {
+impl FastqFields<Vec<u8>> {
     /// With an empty description, the sequence ID becomes the header through
     /// [`StringBytes::into_bytes`]. Otherwise, copies the ID and description
     /// into a new header with a space between them. The other fields also use
@@ -560,7 +561,7 @@ impl FastqField<Vec<u8>> {
     }
 }
 
-impl<T: StringBytes> TryFrom<FastqParts<T>> for FastqField<Vec<u8>> {
+impl<T: StringBytes> TryFrom<FastqParts<T>> for FastqFields<Vec<u8>> {
     type Error = FastqError;
 
     /// Checks the parts, then joins them as in [`Self::from_parts`].
@@ -571,7 +572,7 @@ impl<T: StringBytes> TryFrom<FastqParts<T>> for FastqField<Vec<u8>> {
 }
 
 #[cfg(feature = "bytes")]
-impl FastqField<BytesMut> {
+impl FastqFields<BytesMut> {
     /// Splits the header at the first ASCII space without copying field bytes.
     pub fn into_parts(self) -> FastqParts<BytesMut> {
         let mut seqid = self.header;
@@ -588,7 +589,7 @@ impl FastqField<BytesMut> {
 }
 
 #[cfg(feature = "bytes")]
-impl FastqField<Bytes> {
+impl FastqFields<Bytes> {
     /// Splits the header at the first ASCII space without copying field bytes.
     pub fn into_parts(self) -> FastqParts<Bytes> {
         let mut seqid = self.header;
@@ -616,65 +617,65 @@ mod tests {
     use bytes::{BufMut, Bytes, BytesMut};
     use stringbytes::{StringBytes, Utf8Error};
 
-    use super::{FastqError, FastqField, FieldFromUtf8Error};
+    use super::{FastqError, FastqFields, FieldFromUtf8Error};
     use crate::error::FormatError;
     use crate::FastqReader;
 
     #[test]
     fn into_parts_reuses_the_sequence_id_and_body_allocations() {
-        let field = FastqField::new(
+        let fields = FastqFields::new(
             b"old  note".to_vec(),
             b"AC".to_vec(),
             b"+id".to_vec(),
             b"!!".to_vec(),
         );
-        let seqid_pointer = field.header.as_ptr();
-        let sequence_pointer = field.seq.as_ptr();
-        let mut parts = field.into_parts();
+        let seqid_pointer = fields.header.as_ptr();
+        let sequence_pointer = fields.seq.as_ptr();
+        let mut parts = fields.into_parts();
         assert_eq!(parts.seqid, b"old");
         assert_eq!(parts.description, b" note");
         assert_eq!(parts.seqid.as_ptr(), seqid_pointer);
         parts.description = b"new".to_vec();
-        let joined = FastqField::from_parts(parts);
+        let joined = FastqFields::from_parts(parts);
         assert_eq!(joined.header, b"old new");
         assert_eq!(joined.seq.as_ptr(), sequence_pointer);
     }
 
     #[test]
-    fn into_boxed_field_reuses_exact_capacity_vectors() {
-        let field = vectors(0);
-        let pointers = field_pointers(&field);
-        let boxed = field.into_boxed_field();
+    fn into_boxed_fields_reuses_exact_capacity_vectors() {
+        let fields = vectors(0);
+        let pointers = field_pointers(&fields);
+        let boxed = fields.into_boxed_fields();
         assert_eq!(field_pointers(&boxed), pointers);
-        assert_eq!(boxed.as_slice_field(), sample_field());
+        assert_eq!(boxed.as_slice_fields(), sample_fields());
     }
 
     #[cfg(feature = "bytes")]
     #[test]
-    fn into_bytes_field_reuses_vectors_with_or_without_spare_capacity() {
+    fn into_bytes_fields_reuses_vectors_with_or_without_spare_capacity() {
         for spare in [0, 32] {
-            let field = vectors(spare);
-            let pointers = field_pointers(&field);
-            let shared = field.into_bytes_field();
+            let fields = vectors(spare);
+            let pointers = field_pointers(&fields);
+            let shared = fields.into_bytes_fields();
             assert_eq!(field_pointers(&shared), pointers);
             assert_eq!(
-                shared.as_slice_field(),
-                FastqField::new(b"read1 note".as_slice(), b"A\xff", b"read1", b"12")
+                shared.as_slice_fields(),
+                FastqFields::new(b"read1 note".as_slice(), b"A\xff", b"read1", b"12")
             );
         }
     }
 
     #[cfg(feature = "bytes")]
     #[test]
-    fn into_bytes_mut_field_reuses_vectors_with_or_without_spare_capacity() {
+    fn into_bytes_mut_fields_reuses_vectors_with_or_without_spare_capacity() {
         for spare in [0, 32] {
-            let field = vectors(spare);
-            let pointers = field_pointers(&field);
-            let capacity = field.seq.capacity();
-            let mutable = field.into_bytes_mut_field();
+            let fields = vectors(spare);
+            let pointers = field_pointers(&fields);
+            let capacity = fields.seq.capacity();
+            let mutable = fields.into_bytes_mut_fields();
             assert_eq!(field_pointers(&mutable), pointers);
             assert_eq!(mutable.seq.capacity(), capacity);
-            assert_eq!(mutable.as_slice_field(), sample_field());
+            assert_eq!(mutable.as_slice_fields(), sample_fields());
         }
     }
 
@@ -684,21 +685,21 @@ mod tests {
         let input = b"@read1 note\r\nA\xff\r\n+read1\r\n12";
         let mut reader = crate::FastqReader::new(input.as_slice());
         let record = reader.bytes_mut_record().unwrap().unwrap();
-        let field: FastqField<BytesMut> = record.into();
-        let pointers = field_pointers(&field);
-        let frozen: FastqField<Bytes> = field.into();
+        let fields: FastqFields<BytesMut> = record.into();
+        let pointers = field_pointers(&fields);
+        let frozen: FastqFields<Bytes> = fields.into();
         drop(reader);
         assert_eq!(field_pointers(&frozen), pointers);
         assert_eq!(
-            frozen.as_slice_field(),
-            FastqField::new(b"read1 note".as_slice(), b"A\xff", b"read1", b"12")
+            frozen.as_slice_fields(),
+            FastqFields::new(b"read1 note".as_slice(), b"A\xff", b"read1", b"12")
         );
     }
 
     #[test]
     fn check_sequence_reports_the_first_invalid_base_without_checking_quality() {
-        let field = FastqField::new([255u8].as_slice(), b"AU?X", &[255], b"! I~");
-        let error = field.check_sequence().unwrap_err();
+        let fields = FastqFields::new([255u8].as_slice(), b"AU?X", &[255], b"! I~");
+        let error = fields.check_sequence().unwrap_err();
         assert_eq!(
             error,
             FastqError::Sequence {
@@ -714,13 +715,13 @@ mod tests {
 
     #[test]
     fn check_quality_reports_the_first_invalid_score_without_checking_sequence() {
-        let field = FastqField::new(
+        let fields = FastqFields::new(
             [255u8].as_slice(),
             b"AU?X",
             &[255],
             &[b'!', b' ', 127, b'~'],
         );
-        let error = field.check_quality().unwrap_err();
+        let error = fields.check_quality().unwrap_err();
         assert_eq!(
             error,
             FastqError::Quality {
@@ -736,15 +737,15 @@ mod tests {
 
     #[test]
     fn quality_checks_distinguish_a_trailing_cr_from_an_invalid_score() {
-        let field = FastqField::new("r", "AC", "", "I\r");
+        let fields = FastqFields::new("r", "AC", "", "I\r");
         assert!(matches!(
-            field.check_qual(),
+            fields.check_qual(),
             Err(FastqError::Format(FormatError::TrailingCarriageReturn {
                 field: "qual",
                 index: 1
             }))
         ));
-        let error = field.check_quality().unwrap_err();
+        let error = fields.check_quality().unwrap_err();
         assert_eq!(
             error,
             FastqError::Quality {
@@ -756,29 +757,29 @@ mod tests {
 
     #[test]
     fn as_ref_borrows_each_component_without_copying() {
-        let field = FastqField::new(
+        let fields = FastqFields::new(
             String::from("read1 note"),
             String::from("AC"),
             String::new(),
             String::from("12"),
         );
-        let borrowed: FastqField<&String> = field.as_ref();
-        assert!(std::ptr::eq(borrowed.seqid(), field.seqid()));
-        assert!(std::ptr::eq(borrowed.desc(), field.desc()));
-        assert!(std::ptr::eq(borrowed.seq, &field.seq));
-        assert!(std::ptr::eq(borrowed.sep, &field.sep));
-        assert!(std::ptr::eq(borrowed.qual, &field.qual));
+        let borrowed: FastqFields<&String> = fields.as_ref();
+        assert!(std::ptr::eq(borrowed.seqid(), fields.seqid()));
+        assert!(std::ptr::eq(borrowed.desc(), fields.desc()));
+        assert!(std::ptr::eq(borrowed.seq, &fields.seq));
+        assert!(std::ptr::eq(borrowed.sep, &fields.sep));
+        assert!(std::ptr::eq(borrowed.qual, &fields.qual));
     }
 
     #[test]
     fn as_deref_follows_exactly_one_level() {
         let wrap = |text: &str| Rc::new(String::from(text));
-        let field = FastqField::new(wrap("read1"), wrap("AC"), wrap(""), wrap("12"));
-        let references = field.as_ref();
-        let borrowed: FastqField<&Rc<String>> = references.as_deref();
-        assert!(std::ptr::eq(borrowed.seq, &field.seq));
-        let dereferenced: FastqField<&String> = field.as_deref();
-        assert!(std::ptr::eq(dereferenced.seq, field.seq.as_ref()));
+        let fields = FastqFields::new(wrap("read1"), wrap("AC"), wrap(""), wrap("12"));
+        let references = fields.as_ref();
+        let borrowed: FastqFields<&Rc<String>> = references.as_deref();
+        assert!(std::ptr::eq(borrowed.seq, &fields.seq));
+        let dereferenced: FastqFields<&String> = fields.as_deref();
+        assert!(std::ptr::eq(dereferenced.seq, fields.seq.as_ref()));
         assert_eq!(dereferenced.seqid(), b"read1");
         assert!(dereferenced.desc().is_empty());
         assert_eq!(dereferenced.seq, "AC");
@@ -787,20 +788,20 @@ mod tests {
     }
 
     #[test]
-    fn as_slice_field_borrows_binary_fields_through_nested_storage() {
+    fn as_slice_fields_borrows_binary_fields_through_nested_storage() {
         let wrap = |bytes: &'static [u8]| Rc::new(Arc::new(Box::<[u8]>::from(bytes)));
         for header in [b"read1".as_slice(), b"read1 \xff".as_slice()] {
-            let expected = FastqField {
+            let expected = FastqFields {
                 header,
-                ..sample_field()
+                ..sample_fields()
             };
-            let source = FastqField::new(
+            let source = FastqFields::new(
                 wrap(header),
                 wrap(expected.seq),
                 wrap(expected.sep),
                 wrap(expected.qual),
             );
-            let bytes = source.as_slice_field();
+            let bytes = source.as_slice_fields();
             assert_eq!(bytes, expected);
             for (original, borrowed) in [
                 (source.seqid(), bytes.seqid()),
@@ -815,32 +816,32 @@ mod tests {
     }
 
     #[test]
-    fn into_vec_field_copies_borrowed_storage_and_preserves_descriptions() {
+    fn into_vec_fields_copies_borrowed_storage_and_preserves_descriptions() {
         for header in [b"read1".as_slice(), b"read1 \xff".as_slice()] {
-            let field = {
+            let fields = {
                 let mut source = vectors(0);
                 source.header = header.to_vec();
-                let field = source.as_deref().into_vec_field();
-                assert_eq!(field.as_deref(), source.as_deref());
-                assert_ne!(field.seqid().as_ptr(), source.seqid().as_ptr());
-                field
+                let fields = source.as_deref().into_vec_fields();
+                assert_eq!(fields.as_deref(), source.as_deref());
+                assert_ne!(fields.seqid().as_ptr(), source.seqid().as_ptr());
+                fields
             };
             assert_eq!(
-                field.as_deref(),
-                FastqField {
+                fields.as_deref(),
+                FastqFields {
                     header,
-                    ..sample_field()
+                    ..sample_fields()
                 },
             );
         }
     }
 
     #[test]
-    fn try_into_string_field_retains_the_rejected_buffer() {
-        let field = vectors(32);
-        let pointer = field.seq.as_ptr();
-        let capacity = field.seq.capacity();
-        let error = field.try_into_string_field().unwrap_err();
+    fn try_into_string_fields_retains_the_rejected_buffer() {
+        let fields = vectors(32);
+        let pointer = fields.seq.as_ptr();
+        let capacity = fields.seq.capacity();
+        let error = fields.try_into_string_fields().unwrap_err();
         let FieldFromUtf8Error { field, source } = error;
         assert_eq!(field, "seq");
         let bytes: Vec<u8> = source.into_inner();
@@ -850,9 +851,12 @@ mod tests {
     }
 
     #[test]
-    fn try_into_string_field_retains_a_borrowed_slice_on_utf8_error() {
-        let field = vectors(0);
-        let error = field.as_slice_field().try_into_string_field().unwrap_err();
+    fn try_into_string_fields_retains_a_borrowed_slice_on_utf8_error() {
+        let fields = vectors(0);
+        let error = fields
+            .as_slice_fields()
+            .try_into_string_fields()
+            .unwrap_err();
         let details = error.source().unwrap().downcast_ref::<Utf8Error>().unwrap();
         assert_eq!(details.valid_up_to(), 1);
         assert_eq!(details.error_len(), Some(1));
@@ -862,15 +866,15 @@ mod tests {
         } = error;
         assert_eq!(name, "seq");
         let bytes: &[u8] = source.into_inner();
-        assert!(std::ptr::eq(bytes, field.seq.as_slice()));
+        assert!(std::ptr::eq(bytes, fields.seq.as_slice()));
     }
 
     #[test]
-    fn try_into_string_field_retains_shared_nested_storage_on_utf8_error() {
+    fn try_into_string_fields_retains_shared_nested_storage_on_utf8_error() {
         let wrap = |bytes: &[u8]| Rc::new(Arc::new(bytes.to_vec()));
         let original = wrap(&[255]);
-        let field = FastqField::new(original.clone(), wrap(b"AC"), wrap(b""), wrap(b"12"));
-        let error = field.try_into_string_field().unwrap_err();
+        let fields = FastqFields::new(original.clone(), wrap(b"AC"), wrap(b""), wrap(b"12"));
+        let error = fields.try_into_string_fields().unwrap_err();
         let FieldFromUtf8Error {
             field: name,
             source,
@@ -882,21 +886,21 @@ mod tests {
     }
 
     #[test]
-    fn try_str_field_borrows_byte_storage_and_preserves_field_contents() {
+    fn try_str_fields_borrows_byte_storage_and_preserves_field_contents() {
         let wrap = |text: &str| text.as_bytes().to_vec();
         for header in ["读1", "读1 说明"] {
             for (seq, qual) in [("AC", "12"), ("", "")] {
-                let bytes = FastqField {
+                let bytes = FastqFields {
                     header: wrap(header),
                     seq: wrap(seq),
                     sep: wrap("read1"),
                     qual: wrap(qual),
                 };
-                let borrowed = bytes.try_str_field().unwrap();
-                let slices = bytes.as_slice_field();
-                let from_slices = slices.try_str_field().unwrap();
+                let borrowed = bytes.try_str_fields().unwrap();
+                let slices = bytes.as_slice_fields();
+                let from_slices = slices.try_str_fields().unwrap();
                 assert_eq!(borrowed, from_slices);
-                assert_eq!(borrowed.as_slice_field(), slices.clone());
+                assert_eq!(borrowed.as_slice_fields(), slices.clone());
                 for text in [&borrowed, &from_slices] {
                     for (text, data) in [
                         (text.seqid(), bytes.seqid()),
@@ -913,10 +917,10 @@ mod tests {
     }
 
     #[test]
-    fn try_into_string_field_copies_nonstatic_slices_and_outlives_the_source() {
+    fn try_into_string_fields_copies_nonstatic_slices_and_outlives_the_source() {
         for header in ["读1", "读1 说明"] {
             for (seq, qual) in [("AC", "12"), ("", ""), ("é", "12")] {
-                let expected = FastqField {
+                let expected = FastqFields {
                     header: String::from(header),
                     seq: String::from(seq),
                     sep: String::from("read1"),
@@ -924,9 +928,9 @@ mod tests {
                 };
                 let owned = {
                     let source = expected.clone();
-                    let slices = source.as_slice_field();
-                    let owned = slices.try_into_string_field().unwrap();
-                    assert_eq!(owned.as_slice_field(), source.as_slice_field());
+                    let slices = source.as_slice_fields();
+                    let owned = slices.try_into_string_fields().unwrap();
+                    assert_eq!(owned.as_slice_fields(), source.as_slice_fields());
                     for (copied, original) in [
                         (owned.seqid(), source.seqid()),
                         (owned.seq.as_bytes(), source.seq.as_bytes()),
@@ -949,14 +953,14 @@ mod tests {
     }
 
     #[test]
-    fn try_into_string_field_reuses_uniquely_owned_nested_buffers() {
+    fn try_into_string_fields_reuses_uniquely_owned_nested_buffers() {
         let wrap = |text: &str| Rc::new(Arc::new(text.as_bytes().to_vec()));
-        let field = FastqField::new(wrap("read1 note"), wrap("AC"), wrap("read1"), wrap("12"));
-        let original = field_pointers(&field);
-        let strings = field.try_into_string_field().unwrap();
+        let fields = FastqFields::new(wrap("read1 note"), wrap("AC"), wrap("read1"), wrap("12"));
+        let original = field_pointers(&fields);
+        let strings = fields.try_into_string_fields().unwrap();
         assert_eq!(
             strings.as_deref(),
-            FastqField::new("read1 note", "AC", "read1", "12")
+            FastqFields::new("read1 note", "AC", "read1", "12")
         );
         assert_eq!(field_pointers(&strings), original);
     }
@@ -969,20 +973,20 @@ mod tests {
             ("sep", b"\xff", 0),
             ("qual", b"1\xff", 1),
         ] {
-            let mut parts = valid_field();
+            let mut fields = valid_fields();
             match name {
-                "header" => parts.header = invalid,
-                "seq" => parts.seq = invalid,
-                "sep" => parts.sep = invalid,
-                "qual" => parts.qual = invalid,
+                "header" => fields.header = invalid,
+                "seq" => fields.seq = invalid,
+                "sep" => fields.sep = invalid,
+                "qual" => fields.qual = invalid,
                 _ => unreachable!(),
             }
-            let field = parts.into_vec_field();
-            let borrowed = field.try_str_field().unwrap_err();
+            let fields = fields.into_vec_fields();
+            let borrowed = fields.try_str_fields().unwrap_err();
             assert_eq!(borrowed.field, name);
             assert_eq!(borrowed.source.valid_up_to(), offset);
 
-            let owned = field.try_into_string_field().unwrap_err();
+            let owned = fields.try_into_string_fields().unwrap_err();
             assert_eq!(owned.field, name);
             assert_eq!(owned.source.utf8_error().valid_up_to(), offset);
             assert_eq!(owned.source.into_inner(), invalid);
@@ -991,41 +995,41 @@ mod tests {
 
     #[test]
     fn to_parts_borrows_the_header_components_and_sequence() {
-        let field = FastqField::new(
+        let fields = FastqFields::new(
             "read1 note".to_owned(),
             "AC".to_owned(),
             String::new(),
             "12".to_owned(),
         );
-        let parts = field.parts();
-        assert_eq!(parts.seqid.as_ptr(), field.header.as_ptr());
+        let parts = fields.parts();
+        assert_eq!(parts.seqid.as_ptr(), fields.header.as_ptr());
         assert_eq!(
             parts.description.as_ptr(),
-            field.header.as_bytes()[6..].as_ptr()
+            fields.header.as_bytes()[6..].as_ptr()
         );
-        assert_eq!(parts.seq.as_ptr(), field.seq.as_ptr());
+        assert_eq!(parts.seq.as_ptr(), fields.seq.as_ptr());
     }
 
     #[test]
     fn encode_into_vec_reads_shared_str_storage() {
         let wrap = Rc::<str>::from;
-        let field = FastqField::new(wrap("read1 note"), wrap("AC"), wrap(""), wrap("12"));
+        let fields = FastqFields::new(wrap("read1 note"), wrap("AC"), wrap(""), wrap("12"));
         let mut encoded = Vec::new();
-        field.encode_into_vec(&mut encoded);
+        fields.encode_into_vec(&mut encoded);
         assert_eq!(encoded, b"@read1 note\nAC\n+\n12\n");
     }
 
     #[test]
     fn check_header_accepts_a_title_even_when_the_sequence_spans_two_lines() {
-        let field = FastqField::new("r note", "A\nC", "", "!!");
-        field.check_header().unwrap();
+        let fields = FastqFields::new("r note", "A\nC", "", "!!");
+        fields.check_header().unwrap();
     }
 
     #[test]
     fn check_format_reports_a_newline_in_the_header() {
-        let field = FastqField::new("r\nnote", "A", "", "!");
+        let fields = FastqFields::new("r\nnote", "A", "", "!");
         assert!(matches!(
-            field.check_format(),
+            fields.check_format(),
             Err(FastqError::Format(FormatError::UnexpectedLineFeed {
                 field: "header",
                 index: 1
@@ -1035,7 +1039,7 @@ mod tests {
 
     #[test]
     fn check_format_rejects_line_feeds_in_sequence_separator_and_quality() {
-        let seq = FastqField::new("r", "AC\n", "", "12");
+        let seq = FastqFields::new("r", "AC\n", "", "12");
         assert!(matches!(
             seq.check_format(),
             Err(FastqError::Format(FormatError::UnexpectedLineFeed {
@@ -1043,7 +1047,7 @@ mod tests {
                 index: 2
             }))
         ));
-        let sep = FastqField::new("r", "AC", "+\n", "12");
+        let sep = FastqFields::new("r", "AC", "+\n", "12");
         assert!(matches!(
             sep.check_format(),
             Err(FastqError::Format(FormatError::UnexpectedLineFeed {
@@ -1051,7 +1055,7 @@ mod tests {
                 index: 1
             }))
         ));
-        let qual = FastqField::new("r", "AC", "", "1\n");
+        let qual = FastqFields::new("r", "AC", "", "1\n");
         assert!(matches!(
             qual.check_format(),
             Err(FastqError::Format(FormatError::UnexpectedLineFeed {
@@ -1063,7 +1067,7 @@ mod tests {
 
     #[test]
     fn check_format_reports_a_trailing_carriage_return_in_each_line() {
-        let header = FastqField::new("id\r", "A", "", "!");
+        let header = FastqFields::new("id\r", "A", "", "!");
         assert!(matches!(
             header.check_format(),
             Err(FastqError::Format(FormatError::TrailingCarriageReturn {
@@ -1071,7 +1075,7 @@ mod tests {
                 index: 2
             }))
         ));
-        let seq = FastqField::new("id", "A\r", "", "!!");
+        let seq = FastqFields::new("id", "A\r", "", "!!");
         assert!(matches!(
             seq.check_format(),
             Err(FastqError::Format(FormatError::TrailingCarriageReturn {
@@ -1079,7 +1083,7 @@ mod tests {
                 index: 1
             }))
         ));
-        let sep = FastqField::new("id", "A", "\r", "!");
+        let sep = FastqFields::new("id", "A", "\r", "!");
         assert!(matches!(
             sep.check_format(),
             Err(FastqError::Format(FormatError::TrailingCarriageReturn {
@@ -1087,7 +1091,7 @@ mod tests {
                 index: 0
             }))
         ));
-        let qual = FastqField::new("id", "A", "", "\r");
+        let qual = FastqFields::new("id", "A", "", "\r");
         assert!(matches!(
             qual.check_format(),
             Err(FastqError::Format(FormatError::TrailingCarriageReturn {
@@ -1099,13 +1103,13 @@ mod tests {
 
     #[test]
     fn check_format_accepts_interior_carriage_returns() {
-        let field = FastqField::new("a\rb", "A\rC", "x\ry", "!\r!");
-        field.check_format().unwrap();
+        let fields = FastqFields::new("a\rb", "A\rC", "x\ry", "!\r!");
+        fields.check_format().unwrap();
     }
 
     #[test]
     fn check_format_rejects_unequal_sequence_and_quality_lengths() {
-        let mut input = valid_field();
+        let mut input = valid_fields();
         input.qual = b"1";
         assert!(matches!(
             input.check_format(),
@@ -1118,38 +1122,38 @@ mod tests {
 
     #[test]
     fn whole_and_split_header_replacements_work_with_fixed_size_storage() {
-        let mut field = FastqField::new(*b"read", *b"ACGT", *b"read", *b"1234");
-        field.header = *b"r\t x";
-        let mut parts = field.parts();
+        let mut fields = FastqFields::new(*b"read", *b"ACGT", *b"read", *b"1234");
+        fields.header = *b"r\t x";
+        let mut parts = fields.parts();
         parts.seqid = b"next";
         assert_eq!(parts.description, b"x");
-        assert_eq!(field.header, *b"r\t x");
+        assert_eq!(fields.header, *b"r\t x");
     }
 
     #[test]
-    fn encoding_a_field_after_replacing_its_seqid_keeps_the_original_description() {
+    fn encoding_parts_after_replacing_the_seqid_keeps_the_original_description() {
         let mut reader = FastqReader::new(b"@old  original\nAC\n+\n!!\n".as_slice());
-        let mut field = reader.vec_field().unwrap().unwrap().into_parts();
-        field.seqid = b"new".to_vec();
+        let mut parts = reader.vec_fields().unwrap().unwrap().into_parts();
+        parts.seqid = b"new".to_vec();
         let expected = b"@new  original\nAC\n+\n!!\n";
         let mut encoded = Vec::new();
-        field.encode_into_vec(&mut encoded);
+        parts.encode_into_vec(&mut encoded);
         assert_eq!(encoded, expected);
         encoded.clear();
-        field.write(&mut encoded).unwrap();
+        parts.write(&mut encoded).unwrap();
         assert_eq!(encoded, expected);
         #[cfg(feature = "bytes")]
         {
             encoded.clear();
-            field.encode_into_buf(&mut encoded);
+            parts.encode_into_buf(&mut encoded);
             assert_eq!(encoded, expected);
         }
     }
 
     #[test]
     fn full_header_validation_keeps_the_original_utf8_error_storage() {
-        let field = FastqField::new(b"r\t\xff".to_vec(), vec![b'A'], vec![], vec![b'!']);
-        let err = field.try_into_string_field().unwrap_err();
+        let fields = FastqFields::new(b"r\t\xff".to_vec(), vec![b'A'], vec![], vec![b'!']);
+        let err = fields.try_into_string_fields().unwrap_err();
         let FieldFromUtf8Error { field, source } = err;
         assert_eq!(field, "header");
         assert_eq!(source.into_inner(), b"r\t\xff");
@@ -1157,9 +1161,9 @@ mod tests {
 
     #[test]
     fn lengths_can_be_checked_after_editing_the_fields_independently() {
-        let mut field = valid_field();
-        field.seq = b"A";
-        let mismatch = field.check_equal_seq_and_qual().unwrap_err();
+        let mut fields = valid_fields();
+        fields.seq = b"A";
+        let mismatch = fields.check_equal_seq_and_qual().unwrap_err();
         assert_eq!(
             mismatch,
             FastqError::Format(FormatError::LengthMismatch {
@@ -1167,75 +1171,75 @@ mod tests {
                 quality_len: 2
             })
         );
-        field.qual = b"!";
-        assert!(field.check_format().is_ok());
+        fields.qual = b"!";
+        assert!(fields.check_format().is_ok());
     }
 
     #[test]
     fn writing_edited_fields_preserves_embedded_line_feeds() {
-        let mut field = valid_field();
-        field.seq = b"A\nC";
-        field.qual = b"!\n!";
-        field.sep = b"r\nnote";
+        let mut fields = valid_fields();
+        fields.seq = b"A\nC";
+        fields.qual = b"!\n!";
+        fields.sep = b"r\nnote";
         assert!(matches!(
-            field.check_seq(),
+            fields.check_seq(),
             Err(FastqError::Format(FormatError::UnexpectedLineFeed {
                 field: "seq",
                 index: 1
             }))
         ));
         assert!(matches!(
-            field.check_sep(),
+            fields.check_sep(),
             Err(FastqError::Format(FormatError::UnexpectedLineFeed {
                 field: "sep",
                 index: 1
             }))
         ));
         assert!(matches!(
-            field.check_qual(),
+            fields.check_qual(),
             Err(FastqError::Format(FormatError::UnexpectedLineFeed {
                 field: "qual",
                 index: 1
             }))
         ));
         let mut output = Vec::new();
-        field.write(&mut output).unwrap();
+        fields.write(&mut output).unwrap();
         assert_eq!(output, b"@read1 description\nA\nC\n+r\nnote\n!\n!\n");
     }
 
     #[test]
     fn separator_content_is_retained_without_trimming_or_inserting_a_marker() {
         for sep in [b"".as_slice(), b"read1", b"+read1", b"++", b" \tread1 \t"] {
-            let input = FastqField::new(b"read1".as_slice(), b"AC", sep, b"12");
+            let input = FastqFields::new(b"read1".as_slice(), b"AC", sep, b"12");
             assert_eq!(input.sep, sep);
-            let field = input.clone();
-            assert_eq!(field.sep, sep);
-            assert_eq!(field.sep.as_ptr(), sep.as_ptr());
-            assert_eq!(field, input);
+            let fields = input.clone();
+            assert_eq!(fields.sep, sep);
+            assert_eq!(fields.sep.as_ptr(), sep.as_ptr());
+            assert_eq!(fields, input);
 
-            let mut field = valid_field();
-            field.sep = sep;
-            assert_eq!(field.sep, sep);
-            assert_eq!(field.sep.as_ptr(), sep.as_ptr());
+            let mut fields = valid_fields();
+            fields.sep = sep;
+            assert_eq!(fields.sep, sep);
+            assert_eq!(fields.sep.as_ptr(), sep.as_ptr());
         }
     }
 
     #[test]
     fn display_formats_descriptions_and_empty_fields() {
         for (input, expected) in [
-            (FastqField::new("r", "AC", "", "12"), "@r\nAC\n+\n12\n"),
-            (FastqField::new("r  ", "AC", "", "12"), "@r  \nAC\n+\n12\n"),
+            (FastqFields::new("r", "AC", "", "12"), "@r\nAC\n+\n12\n"),
+            (FastqFields::new("r  ", "AC", "", "12"), "@r  \nAC\n+\n12\n"),
             (
-                FastqField::new("r 说明", "AC", "r", "12"),
+                FastqFields::new("r 说明", "AC", "r", "12"),
                 "@r 说明\nAC\n+r\n12\n",
             ),
-            (FastqField::new("", "", "", ""), "@\n\n+\n\n"),
-            (FastqField::new("  ", "", "", ""), "@  \n\n+\n\n"),
+            (FastqFields::new("", "", "", ""), "@\n\n+\n\n"),
+            (FastqFields::new("  ", "", "", ""), "@  \n\n+\n\n"),
         ] {
-            let field = input;
-            assert_eq!(field.to_string(), expected);
-            assert_eq!(format!("{field:#}"), expected);
-            let owned = field.try_into_string_field().unwrap();
+            let fields = input;
+            assert_eq!(fields.to_string(), expected);
+            assert_eq!(format!("{fields:#}"), expected);
+            let owned = fields.try_into_string_fields().unwrap();
             assert_eq!(owned.to_string(), expected);
             assert_eq!(format!("{owned:#}"), expected);
         }
@@ -1264,14 +1268,14 @@ mod tests {
             }
         }
 
-        let field = FastqField {
+        let fields = FastqFields {
             header: "read1 说明",
             seq: "AC",
             sep: "read1",
             qual: "12",
         };
-        let owned = field.clone().try_into_string_field().unwrap();
-        for value in [&field as &dyn fmt::Display, &owned] {
+        let owned = fields.clone().try_into_string_fields().unwrap();
+        for value in [&fields as &dyn fmt::Display, &owned] {
             let expected = value.to_string();
             for remaining in 0..=expected.len() {
                 let mut writer = LimitedWriter {
@@ -1285,7 +1289,7 @@ mod tests {
                 assert_eq!(writer.calls_after_failure, 0);
             }
         }
-        assert_eq!(field.to_string(), "@read1 说明\nAC\n+read1\n12\n");
+        assert_eq!(fields.to_string(), "@read1 说明\nAC\n+read1\n12\n");
     }
 
     #[test]
@@ -1301,21 +1305,21 @@ mod tests {
                 b"@read1 note\nA\xff\n++read1\n12\n",
             ),
         ] {
-            let field = FastqField::new(header, b"A\xff", b"+read1", b"12");
+            let fields = FastqFields::new(header, b"A\xff", b"+read1", b"12");
             let mut encoded = Vec::new();
-            field.encode_into_vec(&mut encoded);
+            fields.encode_into_vec(&mut encoded);
             assert_eq!(encoded, expected);
         }
     }
 
     #[test]
     fn encode_into_vec_appends_without_reallocating_when_capacity_is_available() {
-        let field = FastqField::new("r", "AC", "", "12");
+        let fields = FastqFields::new("r", "AC", "", "12");
         let mut encoded = Vec::with_capacity(64);
         encoded.extend_from_slice(b"prefix");
         let pointer = encoded.as_ptr();
-        field.encode_into_vec(&mut encoded);
-        field.encode_into_vec(&mut encoded);
+        fields.encode_into_vec(&mut encoded);
+        fields.encode_into_vec(&mut encoded);
         assert_eq!(encoded, b"prefix@r\nAC\n+\n12\n@r\nAC\n+\n12\n");
         assert_eq!(encoded.as_ptr(), pointer);
     }
@@ -1333,10 +1337,10 @@ mod tests {
                 b"@read1 note\nA\xff\n++read1\n12\n",
             ),
         ] {
-            let field = FastqField::new(header, b"A\xff", b"+read1", b"12");
+            let fields = FastqFields::new(header, b"A\xff", b"+read1", b"12");
             let mut output = b"prefix".to_vec();
             let writer: &mut dyn io::Write = &mut output;
-            field.write(writer).unwrap();
+            fields.write(writer).unwrap();
             assert_eq!(output, [b"prefix".as_slice(), expected].concat());
         }
     }
@@ -1355,12 +1359,12 @@ mod tests {
                 b"@read1 note\nA\xff\n++read1\n12\n",
             ),
         ] {
-            let field = FastqField::new(header, b"A\xff", b"+read1", b"12");
+            let fields = FastqFields::new(header, b"A\xff", b"+read1", b"12");
             let mut vector = b"prefix".to_vec();
-            field.encode_into_buf(&mut vector);
+            fields.encode_into_buf(&mut vector);
             assert_eq!(vector, [b"prefix".as_slice(), expected].concat());
             let mut bytes = BytesMut::from(b"prefix".as_slice());
-            field.encode_into_buf(&mut bytes);
+            fields.encode_into_buf(&mut bytes);
             assert_eq!(bytes.as_ref(), [b"prefix".as_slice(), expected].concat());
         }
     }
@@ -1368,18 +1372,18 @@ mod tests {
     #[cfg(feature = "bytes")]
     #[test]
     fn encode_into_buf_fills_fixed_and_chained_buffers() {
-        let field = FastqField::new("r", "AC", "", "12");
+        let fields = FastqFields::new("r", "AC", "", "12");
         let expected = b"@r\nAC\n+\n12\n";
         let mut storage = [0; 11];
         let mut target = storage.as_mut_slice();
-        field.encode_into_buf(&mut target);
+        fields.encode_into_buf(&mut target);
         assert!(target.is_empty());
         assert_eq!(&storage, expected);
         for split in 0..=expected.len() {
             let (first, second) = storage.split_at_mut(split);
             first.fill(0);
             second.fill(0);
-            field.encode_into_buf(&mut first.chain_mut(second));
+            fields.encode_into_buf(&mut first.chain_mut(second));
             assert_eq!(&storage, expected);
         }
     }
@@ -1387,13 +1391,13 @@ mod tests {
     #[cfg(feature = "bytes")]
     #[test]
     fn encode_into_buf_panics_when_a_fixed_buffer_is_too_small() {
-        let field = FastqField::new("r", "AC", "", "12");
+        let fields = FastqFields::new("r", "AC", "", "12");
         let expected = b"@r\nAC\n+\n12\n";
         for capacity in 0..expected.len() {
             let mut storage = vec![0; capacity];
             let mut target = storage.as_mut_slice();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                field.encode_into_buf(&mut target);
+                fields.encode_into_buf(&mut target);
             }));
             assert!(result.is_err());
             let written = capacity - target.len();
@@ -1421,24 +1425,24 @@ mod tests {
                 Ok(())
             }
         }
-        let field = FastqField::new("r", "AC", "", "12");
+        let fields = FastqFields::new("r", "AC", "", "12");
         let mut writer = ShortWriter {
             output: Vec::new(),
             interrupted: false,
         };
-        field.write(&mut writer).unwrap();
+        fields.write(&mut writer).unwrap();
         assert_eq!(writer.output, b"@r\nAC\n+\n12\n");
         assert!(writer.interrupted);
     }
 
     #[test]
     fn write_reports_a_full_output_buffer_and_keeps_the_written_prefix() {
-        let field = FastqField::new("r", "AC", "", "12");
+        let fields = FastqFields::new("r", "AC", "", "12");
         let expected = b"@r\nAC\n+\n12\n";
         for capacity in 0..expected.len() {
             let mut storage = vec![0; capacity];
             let mut writer = storage.as_mut_slice();
-            let error = field.write(&mut writer).unwrap_err();
+            let error = fields.write(&mut writer).unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::WriteZero);
             assert_eq!(storage, expected[..capacity]);
         }
@@ -1477,7 +1481,7 @@ mod tests {
             }
         }
 
-        let field = FastqField::new("r note", "AC", "r", "12");
+        let fields = FastqFields::new("r note", "AC", "r", "12");
         let expected = b"@r note\nAC\n+r\n12\n";
         for limit in 0..expected.len() {
             let mut writer = LimitedWriter {
@@ -1487,7 +1491,7 @@ mod tests {
                 failed: false,
                 calls_after_failure: 0,
             };
-            let result = field.write(&mut writer);
+            let result = fields.write(&mut writer);
             assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Other);
             assert_eq!(writer.output, expected[..limit]);
             assert!(writer.failed);
@@ -1497,7 +1501,7 @@ mod tests {
 
     #[test]
     fn write_leaves_flushing_to_the_caller() {
-        let field = FastqField::new("r", "AC", "", "12");
+        let fields = FastqFields::new("r", "AC", "", "12");
         let expected = b"@r\nAC\n+\n12\n";
         #[derive(Default)]
         struct FailsFlush(Vec<u8>);
@@ -1514,41 +1518,41 @@ mod tests {
         }
 
         let mut writer = io::BufWriter::new(FailsFlush::default());
-        field.write(&mut writer).unwrap();
+        fields.write(&mut writer).unwrap();
         assert!(writer.get_ref().0.is_empty());
         assert_eq!(writer.flush().unwrap_err().kind(), io::ErrorKind::Other);
         assert_eq!(&writer.get_ref().0, expected);
     }
 
     #[test]
-    fn into_vec_field_reuses_uniquely_owned_nested_buffers() {
+    fn into_vec_fields_reuses_uniquely_owned_nested_buffers() {
         let wrap = |bytes: &[u8]| Rc::new(Arc::new(bytes.to_vec()));
-        let field = FastqField::new(
+        let fields = FastqFields::new(
             wrap(b"read1 note"),
             wrap(b"A\xff"),
             wrap(b"read1"),
             wrap(b"12"),
         );
-        let pointers = field_pointers(&field);
-        let owned = field.into_vec_field();
+        let pointers = field_pointers(&fields);
+        let owned = fields.into_vec_fields();
         assert_eq!(field_pointers(&owned), pointers);
         assert_eq!(
-            owned.as_slice_field(),
-            FastqField::new(b"read1 note".as_slice(), b"A\xff", b"read1", b"12",)
+            owned.as_slice_fields(),
+            FastqFields::new(b"read1 note".as_slice(), b"A\xff", b"read1", b"12",)
         );
     }
 
-    fn field_pointers<T: StringBytes>(field: &FastqField<T>) -> FastqField<*const u8> {
-        FastqField {
-            header: field.header.as_bytes().as_ptr(),
-            seq: field.seq.as_bytes().as_ptr(),
-            sep: field.sep.as_bytes().as_ptr(),
-            qual: field.qual.as_bytes().as_ptr(),
+    fn field_pointers<T: StringBytes>(fields: &FastqFields<T>) -> FastqFields<*const u8> {
+        FastqFields {
+            header: fields.header.as_bytes().as_ptr(),
+            seq: fields.seq.as_bytes().as_ptr(),
+            sep: fields.sep.as_bytes().as_ptr(),
+            qual: fields.qual.as_bytes().as_ptr(),
         }
     }
 
-    fn valid_field() -> FastqField<&'static [u8]> {
-        FastqField {
+    fn valid_fields() -> FastqFields<&'static [u8]> {
+        FastqFields {
             header: b"read1 description".as_slice(),
             seq: b"AC",
             sep: b"read1",
@@ -1556,13 +1560,13 @@ mod tests {
         }
     }
 
-    fn vectors(spare: usize) -> FastqField<Vec<u8>> {
+    fn vectors(spare: usize) -> FastqFields<Vec<u8>> {
         let allocate = |bytes: &[u8]| {
             let mut data = Vec::with_capacity(bytes.len() + spare);
             data.extend_from_slice(bytes);
             data
         };
-        FastqField {
+        FastqFields {
             header: allocate(b"read1 note"),
             seq: allocate(b"A\xff"),
             sep: allocate(b"read1"),
@@ -1570,8 +1574,8 @@ mod tests {
         }
     }
 
-    fn sample_field() -> FastqField<&'static [u8]> {
-        FastqField {
+    fn sample_fields() -> FastqFields<&'static [u8]> {
+        FastqFields {
             header: b"read1 note".as_slice(),
             seq: b"A\xff",
             sep: b"read1",

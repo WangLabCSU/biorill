@@ -13,17 +13,17 @@ use crate::error::{FastqError, FieldFromUtf8Error, FieldUtf8Error};
 use crate::utils::check;
 
 /// FASTQ fields with a separate sequence ID and description.
-/// Use [`crate::FastqField::parts`] to split a complete header without copying.
+/// Use [`crate::FastqFields::parts`] to split a complete header without copying.
 /// A title of `"read "` has an empty description and is written as `"read"`.
-/// Keep the full field when the original spacing matters. Use
+/// Keep the full header when the original spacing matters. Use
 /// [`Self::as_slice_parts`] or [`Self::try_str_parts`] to borrow all five fields.
-/// [`crate::FastqField::from_parts`] joins the ID and description back into a header.
+/// [`crate::FastqFields::from_parts`] joins the ID and description back into a header.
 ///
 /// ```
-/// use biorill_fastq::FastqField;
+/// use biorill_fastq::FastqFields;
 ///
-/// let field = FastqField::new("old  note", "AC", "", "!!");
-/// let mut parts = field.parts();
+/// let fields = FastqFields::new("old  note", "AC", "", "!!");
+/// let mut parts = fields.parts();
 /// parts.seqid = b"new";
 /// assert_eq!(parts.description, b" note");
 /// let mut output = Vec::new();
@@ -185,7 +185,10 @@ impl<T: StringBytes> FastqParts<T> {
     }
 
     /// Borrows the fields as UTF-8 text, checking UTF-8 where needed without copying.
-    /// Returns the name and byte offset of the first invalid field in record order.
+    ///
+    /// # Errors
+    /// [`FieldUtf8Error`] identifies the first invalid field in record order
+    /// and the byte offset of the invalid UTF-8 within that field.
     pub fn try_str_parts(&self) -> Result<FastqParts<&str>, FieldUtf8Error> {
         self.as_ref().try_map_fields(|field, value| {
             value

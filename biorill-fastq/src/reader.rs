@@ -8,7 +8,7 @@ use stringbytes::StringBytes;
 
 use super::domain::parser::{FastqParser, ParsedRecord, ParsingStep, ReadingState};
 use crate::error::FastqReadError;
-use crate::{FastqField, FastqRecord};
+use crate::{FastqFields, FastqRecord};
 
 /// A buffered reader for four-line FASTQ records.
 ///
@@ -23,8 +23,8 @@ use crate::{FastqField, FastqRecord};
 /// them into owned storage that can outlive the reader.
 /// With the `bytes` feature, `bytes_mut_record` returns an owned `BytesMut` record
 /// without copying the completed record's bytes.
-/// Use [`Self::slice_field`] to borrow fields directly, or [`Self::vec_field`]
-/// to copy them into independent byte vectors. [`FastqRecord::field`] borrows
+/// Use [`Self::slice_fields`] to borrow fields directly, or [`Self::vec_fields`]
+/// to copy them into independent byte vectors. [`FastqRecord::fields`] borrows
 /// fields from a record.
 /// Reading again after a parse error retries the same input. Input may resume
 /// with a new record after EOF; the byte offset continues.
@@ -139,14 +139,14 @@ impl<R: Read> FastqReader<R> {
     /// use biorill_fastq::FastqReader;
     ///
     /// let mut reader = FastqReader::new(b"@r note\nAC\n+r\n12\n".as_slice());
-    /// let field = reader.slice_field()?.unwrap();
-    /// assert_eq!(field.header_components(), (b"r".as_slice(), b"note".as_slice()));
-    /// assert_eq!(field.sep, b"r");
+    /// let fields = reader.slice_fields()?.unwrap();
+    /// assert_eq!(fields.header_components(), (b"r".as_slice(), b"note".as_slice()));
+    /// assert_eq!(fields.sep, b"r");
     /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
     /// ```
     #[inline]
-    pub fn slice_field(&mut self) -> Result<Option<FastqField<&[u8]>>, FastqReadError> {
-        Ok(self.slice_record()?.map(FastqField::from))
+    pub fn slice_fields(&mut self) -> Result<Option<FastqFields<&[u8]>>, FastqReadError> {
+        Ok(self.slice_record()?.map(FastqFields::from))
     }
 
     /// Reads the next record into separate vectors for the full header, sequence, separator, and quality.
@@ -159,17 +159,17 @@ impl<R: Read> FastqReader<R> {
     /// ```
     /// use biorill_fastq::FastqReader;
     ///
-    /// let field = {
+    /// let fields = {
     ///     let mut reader = FastqReader::new(b"@r note\nAC\n+r\n12\n".as_slice());
-    ///     reader.vec_field()?.unwrap()
+    ///     reader.vec_fields()?.unwrap()
     /// };
-    /// assert_eq!(field.seqid(), b"r");
-    /// assert_eq!(field.seq, b"AC");
+    /// assert_eq!(fields.seqid(), b"r");
+    /// assert_eq!(fields.seq, b"AC");
     /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
     /// ```
     #[inline]
-    pub fn vec_field(&mut self) -> Result<Option<FastqField<Vec<u8>>>, FastqReadError> {
-        Ok(self.slice_field()?.map(FastqField::into_vec_field))
+    pub fn vec_fields(&mut self) -> Result<Option<FastqFields<Vec<u8>>>, FastqReadError> {
+        Ok(self.slice_fields()?.map(FastqFields::into_vec_fields))
     }
 
     // Retain incomplete input, refill on request, and consume skipped lines.
@@ -226,17 +226,17 @@ mod tests {
     use crate::FastqParts;
 
     #[test]
-    fn vec_field_keeps_copied_fields_after_refills_and_reader_drop() {
+    fn vec_fields_keeps_copied_fields_after_refills_and_reader_drop() {
         let input = b"@r note\r\nAC\r\n+r\r\n12\r\n@next\nG\n+\n3";
         let mut reader = FastqReader::with_capacity(5, input.as_slice());
-        let field = reader.vec_field().unwrap().unwrap();
+        let fields = reader.vec_fields().unwrap().unwrap();
         let next = reader.slice_record().unwrap().unwrap();
         assert_eq!(next.header(), b"next");
         assert_eq!(next.seq(), b"G");
-        assert!(reader.vec_field().unwrap().is_none());
+        assert!(reader.vec_fields().unwrap().is_none());
         drop(reader);
         assert_eq!(
-            field.into_parts(),
+            fields.into_parts(),
             FastqParts::new(
                 b"r".to_vec(),
                 b"note".to_vec(),
@@ -248,23 +248,23 @@ mod tests {
     }
 
     #[test]
-    fn slice_field_borrows_the_buffer_and_advances_to_the_next_record() {
+    fn slice_fields_borrows_the_buffer_and_advances_to_the_next_record() {
         let input = b"@r note\r\nAC\r\n+r\r\n12\r\n@next\nG\n+\n3";
         let mut reader = FastqReader::with_capacity(input.len(), input.as_slice());
         reader.reader.read_more().unwrap();
         let pointer = reader.reader.buffer().as_ptr();
-        let field = reader.slice_field().unwrap().unwrap();
-        assert_eq!(field.seqid().as_ptr(), pointer.wrapping_add(1));
-        assert_eq!(field.seq.as_ptr(), pointer.wrapping_add(9));
+        let fields = reader.slice_fields().unwrap().unwrap();
+        assert_eq!(fields.seqid().as_ptr(), pointer.wrapping_add(1));
+        assert_eq!(fields.seq.as_ptr(), pointer.wrapping_add(9));
         assert_eq!(
-            field.into_parts(),
+            fields.into_parts(),
             FastqParts::new(b"r".as_slice(), b"note".as_slice(), b"AC", b"r", b"12")
         );
         assert_eq!(reader.offset(), 21);
         let record = reader.slice_record().unwrap().unwrap();
         assert_eq!(record.into_parts().0, b"@next\nG\n+\n3");
         assert_eq!(reader.offset(), input.len() as u64);
-        assert!(reader.slice_field().unwrap().is_none());
+        assert!(reader.slice_fields().unwrap().is_none());
     }
 
     #[test]
@@ -654,9 +654,9 @@ mod tests {
         for capacity in 0..=input.len() + 1 {
             let mut reader = FastqReader::with_capacity(capacity, input.as_slice());
             let record = reader.slice_record().unwrap().unwrap();
-            let field = record.field();
+            let fields = record.fields();
             assert_eq!(
-                field.into_parts(),
+                fields.into_parts(),
                 FastqParts::new(
                     b"first\tnote".as_slice(),
                     b"".as_slice(),
@@ -668,7 +668,7 @@ mod tests {
 
             let owned = reader.vec_record().unwrap().unwrap();
             let record = reader.slice_record().unwrap().unwrap();
-            let empty = record.field();
+            let empty = record.fields();
             assert_eq!(
                 empty.into_parts(),
                 FastqParts::new(b"third".as_slice(), b"".as_slice(), b"", b"third", b""),
