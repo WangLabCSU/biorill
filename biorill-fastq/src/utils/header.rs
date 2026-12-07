@@ -1,5 +1,4 @@
 use memchr::memchr;
-use stringbytes::StringBytes;
 
 #[inline(always)]
 pub(crate) fn components(header: &[u8]) -> (&[u8], &[u8]) {
@@ -10,32 +9,9 @@ pub(crate) fn components(header: &[u8]) -> (&[u8], &[u8]) {
     }
 }
 
-#[inline(always)]
-pub(crate) fn into_components(mut header: Vec<u8>) -> (Vec<u8>, Vec<u8>) {
-    let Some(space) = memchr(b' ', &header) else {
-        return (header, Vec::new());
-    };
-    let description = header.split_off(space + 1);
-    header.truncate(space);
-    (header, description)
-}
-
-#[inline(always)]
-pub(crate) fn join_vec(seqid: impl StringBytes, description: &[u8]) -> Vec<u8> {
-    if description.is_empty() {
-        return seqid.into_bytes();
-    }
-    let seqid = seqid.as_bytes();
-    let mut header = Vec::with_capacity(seqid.len() + 1 + description.len());
-    header.extend_from_slice(seqid);
-    header.push(b' ');
-    header.extend_from_slice(description);
-    header
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{components, join_vec};
+    use super::components;
 
     #[test]
     fn only_the_first_ascii_space_separates_the_sequence_id_and_description() {
@@ -51,14 +27,5 @@ mod tests {
                 (seqid.as_bytes(), description.as_bytes())
             );
         }
-    }
-
-    #[test]
-    fn join_vec_keeps_the_owned_id_buffer_when_the_description_is_empty() {
-        let seqid = b"read1".to_vec();
-        let ptr = seqid.as_ptr();
-        let header = join_vec(seqid, b"");
-        assert_eq!(header, b"read1");
-        assert_eq!(header.as_ptr(), ptr);
     }
 }

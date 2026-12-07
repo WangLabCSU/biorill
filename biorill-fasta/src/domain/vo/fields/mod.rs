@@ -270,14 +270,35 @@ impl FastaFields<Vec<u8>> {
     /// header components are copied. Sequence storage reuse follows [`StringBytes::into_bytes`].
     pub fn from_parts<T: StringBytes>(parts: FastaParts<T>) -> Self {
         Self::new(
-            header::join_vec(parts.seqid, parts.description.as_bytes()),
+            Self::join_header(parts.seqid, parts.description.as_bytes()),
             parts.seq.into_bytes(),
         )
     }
 
+    #[inline(always)]
+    fn join_header(seqid: impl StringBytes, description: &[u8]) -> Vec<u8> {
+        if description.is_empty() {
+            return seqid.into_bytes();
+        }
+        let seqid = seqid.as_bytes();
+        let mut header = Vec::with_capacity(seqid.len() + 1 + description.len());
+        header.extend_from_slice(seqid);
+        header.push(b' ');
+        header.extend_from_slice(description);
+        header
+    }
+
     /// Splits the header into owned fields. Only the description needs its own allocation.
     pub fn into_parts(self) -> FastaParts<Vec<u8>> {
-        let (seqid, description) = header::into_components(self.header);
+        let mut seqid = self.header;
+        let description = match memchr::memchr(b' ', &seqid) {
+            Some(space) => {
+                let description = seqid.split_off(space + 1);
+                seqid.truncate(space);
+                description
+            }
+            None => Vec::new(),
+        };
         FastaParts::new(seqid, description, self.seq)
     }
 }
@@ -330,7 +351,17 @@ impl FastaFields<Bytes> {
 mod tests {
     use super::FastaFields;
     use crate::error::{FastaError, FormatError};
-    use crate::FastaReader;
+    use crate::{FastaParts, FastaReader};
+
+    #[test]
+    fn from_parts_reuses_the_sequence_id_buffer_for_an_empty_description() {
+        let seqid = b"read1".to_vec();
+        let ptr = seqid.as_ptr();
+        let parts = FastaParts::new(seqid, Vec::new(), Vec::new());
+        let fields = FastaFields::from_parts(parts);
+        assert_eq!(fields.header, b"read1");
+        assert_eq!(fields.header.as_ptr(), ptr);
+    }
 
     #[test]
     fn display_appends_a_newline_after_each_supplied_field() {

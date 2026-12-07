@@ -545,18 +545,39 @@ impl FastqFields<Vec<u8>> {
     /// [`StringBytes::into_bytes`].
     pub fn from_parts<T: StringBytes>(parts: FastqParts<T>) -> Self {
         Self::new(
-            header::join_vec(parts.seqid, parts.description.as_bytes()),
+            Self::join_header(parts.seqid, parts.description.as_bytes()),
             parts.seq.into_bytes(),
             parts.sep.into_bytes(),
             parts.qual.into_bytes(),
         )
     }
 
+    #[inline(always)]
+    fn join_header(seqid: impl StringBytes, description: &[u8]) -> Vec<u8> {
+        if description.is_empty() {
+            return seqid.into_bytes();
+        }
+        let seqid = seqid.as_bytes();
+        let mut header = Vec::with_capacity(seqid.len() + 1 + description.len());
+        header.extend_from_slice(seqid);
+        header.push(b' ');
+        header.extend_from_slice(description);
+        header
+    }
+
     /// Splits the header into owned fields. The sequence ID keeps the original
     /// vector, and a nonempty description is copied into a new vector. Other fields
     /// keep their allocations.
     pub fn into_parts(self) -> FastqParts<Vec<u8>> {
-        let (seqid, description) = header::into_components(self.header);
+        let mut seqid = self.header;
+        let description = match memchr::memchr(b' ', &seqid) {
+            Some(space) => {
+                let description = seqid.split_off(space + 1);
+                seqid.truncate(space);
+                description
+            }
+            None => Vec::new(),
+        };
         FastqParts::new(seqid, description, self.seq, self.sep, self.qual)
     }
 }
@@ -619,7 +640,17 @@ mod tests {
 
     use super::{FastqError, FastqFields, FieldFromUtf8Error};
     use crate::error::FormatError;
-    use crate::FastqReader;
+    use crate::{FastqParts, FastqReader};
+
+    #[test]
+    fn from_parts_reuses_the_sequence_id_buffer_for_an_empty_description() {
+        let seqid = b"read1".to_vec();
+        let ptr = seqid.as_ptr();
+        let parts = FastqParts::new(seqid, Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let fields = FastqFields::from_parts(parts);
+        assert_eq!(fields.header, b"read1");
+        assert_eq!(fields.header.as_ptr(), ptr);
+    }
 
     #[test]
     fn into_parts_reuses_the_sequence_id_and_body_allocations() {
