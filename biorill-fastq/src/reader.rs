@@ -8,23 +8,22 @@ use stringbytes::StringBytes;
 
 use super::domain::parser::{FastqParser, ParsedRecord, ParsingStep, ReadingState};
 use crate::error::FastqReadError;
-use crate::{FastqFields, FastqRecord};
+use crate::{FastqEntry, FastqFields};
 
 /// A buffered reader for four-line FASTQ records.
 ///
 /// Handles LF and CRLF and skips whitespace-only lines between records.
-/// The sequence and quality must each occupy one line and have the same byte
-/// length. A nonempty final quality line may omit its newline. An empty quality
-/// line needs a line ending of its own. Records preserve the original bytes.
-/// See the [format checks](crate#format-checks) for optional checks on
-/// field contents.
+/// The sequence and quality each occupy one line. A nonempty final quality
+/// line may omit its newline. An empty quality line needs a line ending of its
+/// own. Entries preserve the original bytes.
+/// See [Validation](crate#validation) for the checks available after reading.
 ///
-/// Use [`Self::borrowed_record`] to borrow records, or [`Self::owned_record`] to copy
+/// Use [`Self::borrowed_entry`] to borrow records, or [`Self::owned_entry`] to copy
 /// them into owned storage that can outlive the reader.
-/// With the `bytes` feature, `bytes_mut_record` returns an owned `BytesMut` record
+/// With the `bytes` feature, `bytes_mut_entry` returns an owned `BytesMut` record
 /// without copying the completed record's bytes.
 /// Use [`Self::borrowed_fields`] to borrow fields directly, or [`Self::owned_fields`]
-/// to copy them into independent byte vectors. [`FastqRecord::fields`] borrows
+/// to copy them into independent byte vectors. [`FastqEntry::fields`] borrows
 /// fields from a record.
 /// Reading again after a parse error retries the same input. Input may resume
 /// with a new record after EOF; the byte offset continues.
@@ -34,11 +33,11 @@ use crate::{FastqFields, FastqRecord};
 ///
 /// let input = b"@r note\r\nAC\r\n+r\r\n12\r\n";
 /// let mut reader = FastqReader::new(input.as_slice());
-/// let record = reader.borrowed_record()?.unwrap();
+/// let record = reader.borrowed_entry()?.unwrap();
 /// assert_eq!(record.seqid(), b"r");
 /// assert_eq!(record.seq(), b"AC");
 /// assert_eq!(record.into_parts().0, input);
-/// assert!(reader.borrowed_record()?.is_none());
+/// assert!(reader.borrowed_entry()?.is_none());
 /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
 /// ```
 pub struct FastqReader<R: Read> {
@@ -86,7 +85,7 @@ impl<R: Read> FastqReader<R> {
     /// for retry without skipping the record. Returns [`FastqReadError::OffsetOverflow`]
     /// if an input position would exceed `u64::MAX`.
     #[inline]
-    pub fn borrowed_record(&mut self) -> Result<Option<FastqRecord<&[u8]>>, FastqReadError> {
+    pub fn borrowed_entry(&mut self) -> Result<Option<FastqEntry<&[u8]>>, FastqReadError> {
         self.read_with(|reader, consumed| reader.take_view(..consumed, None))
     }
 
@@ -94,9 +93,9 @@ impl<R: Read> FastqReader<R> {
     /// The record can outlive the reader. Returns `None` at EOF.
     ///
     /// # Errors
-    /// Returns the same errors as [`Self::borrowed_record`].
+    /// Returns the same errors as [`Self::borrowed_entry`].
     #[inline]
-    pub fn owned_record(&mut self) -> Result<Option<FastqRecord<Vec<u8>>>, FastqReadError> {
+    pub fn owned_entry(&mut self) -> Result<Option<FastqEntry<Vec<u8>>>, FastqReadError> {
         self.read_with(|reader, consumed| reader.take_view(..consumed, None).to_vec())
     }
 
@@ -109,20 +108,20 @@ impl<R: Read> FastqReader<R> {
     /// Available with the `bytes` feature.
     ///
     /// # Errors
-    /// Returns the same errors as [`Self::borrowed_record`].
+    /// Returns the same errors as [`Self::borrowed_entry`].
     ///
     /// ```
     /// use biorill_fastq::FastqReader;
     ///
     /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
-    /// let record = reader.bytes_mut_record()?.unwrap();
+    /// let record = reader.bytes_mut_entry()?.unwrap();
     /// drop(reader);
     /// assert_eq!(record.seq(), b"AC");
     /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
     /// ```
     #[cfg(feature = "bytes")]
     #[inline]
-    pub fn bytes_mut_record(&mut self) -> Result<Option<FastqRecord<BytesMut>>, FastqReadError> {
+    pub fn bytes_mut_entry(&mut self) -> Result<Option<FastqEntry<BytesMut>>, FastqReadError> {
         self.read_with(|reader, consumed| reader.take_bytes(..consumed, None))
     }
 
@@ -133,7 +132,7 @@ impl<R: Read> FastqReader<R> {
     /// Reading may allocate and copy data; borrowing the completed fields does not.
     ///
     /// # Errors
-    /// Returns the same errors as [`Self::borrowed_record`].
+    /// Returns the same errors as [`Self::borrowed_entry`].
     ///
     /// ```
     /// use biorill_fastq::FastqReader;
@@ -146,7 +145,7 @@ impl<R: Read> FastqReader<R> {
     /// ```
     #[inline]
     pub fn borrowed_fields(&mut self) -> Result<Option<FastqFields<&[u8]>>, FastqReadError> {
-        Ok(self.borrowed_record()?.map(FastqFields::from))
+        Ok(self.borrowed_entry()?.map(FastqFields::from))
     }
 
     /// Reads the next record into separate vectors for the full header, sequence, separator, and quality.
@@ -154,7 +153,7 @@ impl<R: Read> FastqReader<R> {
     /// The fields can outlive the reader.
     ///
     /// # Errors
-    /// Returns the same errors as [`Self::borrowed_record`].
+    /// Returns the same errors as [`Self::borrowed_entry`].
     ///
     /// ```
     /// use biorill_fastq::FastqReader;
@@ -175,18 +174,18 @@ impl<R: Read> FastqReader<R> {
     }
 
     // Retain incomplete input, refill on request, and consume skipped lines.
-    // The parser chooses its path and owns record validation and construction.
+    // The parser locates the four lines and constructs the entry.
     // Each caller selects how to take exactly the completed record's bytes.
     #[inline(always)]
     fn read_with<'a, T: StringBytes>(
         &'a mut self,
         take: impl FnOnce(&'a mut BytesReader<R, DefaultPolicy>, usize) -> T,
-    ) -> Result<Option<FastqRecord<T>>, FastqReadError> {
+    ) -> Result<Option<FastqEntry<T>>, FastqReadError> {
         let finish = |reader: &'a mut BytesReader<R, DefaultPolicy>, record: ParsedRecord| {
             let buf = take(reader, record.len());
             // SAFETY: each caller extracts exactly this many bytes from the same
             // buffer passed to the parser, preserving their contents and order.
-            unsafe { record.into_record(buf) }
+            unsafe { record.into_entry(buf) }
         };
         let state = &mut self.state;
         loop {
@@ -225,23 +224,22 @@ mod tests {
 
     use super::FastqReader;
     use crate::error::{FastqParseErrorKind, FastqReadError};
-    use crate::FastqParts;
+    use crate::{FastqFields, FastqParts};
 
     #[test]
     fn owned_fields_keeps_copied_fields_after_refills_and_reader_drop() {
         let input = b"@r note\r\nAC\r\n+r\r\n12\r\n@next\nG\n+\n3";
         let mut reader = FastqReader::with_capacity(5, input.as_slice());
         let fields = reader.owned_fields().unwrap().unwrap();
-        let next = reader.borrowed_record().unwrap().unwrap();
+        let next = reader.borrowed_entry().unwrap().unwrap();
         assert_eq!(next.header(), b"next");
         assert_eq!(next.seq(), b"G");
         assert!(reader.owned_fields().unwrap().is_none());
         drop(reader);
         assert_eq!(
-            fields.into_parts(),
-            FastqParts::new(
-                b"r".to_vec(),
-                b"note".to_vec(),
+            fields,
+            FastqFields::new(
+                b"r note".to_vec(),
                 b"AC".to_vec(),
                 b"r".to_vec(),
                 b"12".to_vec()
@@ -259,11 +257,11 @@ mod tests {
         assert_eq!(fields.seqid().as_ptr(), pointer.wrapping_add(1));
         assert_eq!(fields.seq.as_ptr(), pointer.wrapping_add(9));
         assert_eq!(
-            fields.into_parts(),
-            FastqParts::new(b"r".as_slice(), b"note".as_slice(), b"AC", b"r", b"12")
+            fields,
+            FastqFields::new(b"r note".as_slice(), b"AC", b"r", b"12")
         );
         assert_eq!(reader.offset(), 21);
-        let record = reader.borrowed_record().unwrap().unwrap();
+        let record = reader.borrowed_entry().unwrap().unwrap();
         assert_eq!(record.into_parts().0, b"@next\nG\n+\n3");
         assert_eq!(reader.offset(), input.len() as u64);
         assert!(reader.borrowed_fields().unwrap().is_none());
@@ -272,7 +270,7 @@ mod tests {
     #[test]
     fn empty_input_returns_no_record() {
         let mut reader = FastqReader::new(b"".as_slice());
-        assert!(reader.owned_record().unwrap().is_none());
+        assert!(reader.owned_entry().unwrap().is_none());
         assert_eq!(reader.offset(), 0);
     }
 
@@ -282,7 +280,7 @@ mod tests {
         for capacity in 1..=input.len() + 1 {
             let mut reader = FastqReader::with_capacity(capacity, input.as_slice());
             for _ in 0..2 {
-                assert!(reader.borrowed_record().unwrap().is_none());
+                assert!(reader.borrowed_entry().unwrap().is_none());
                 assert_eq!(reader.offset(), 0);
             }
             assert_eq!(reader.reader.buffer(), input);
@@ -294,11 +292,11 @@ mod tests {
         for capacity in [1, 7, 64] {
             let source = Cursor::new(b" \t".to_vec());
             let mut reader = FastqReader::with_capacity(capacity, source);
-            assert!(reader.owned_record().unwrap().is_none());
+            assert!(reader.owned_entry().unwrap().is_none());
             assert_eq!(reader.offset(), 0);
 
             reader.reader.get_mut().get_mut().extend_from_slice(b" \r");
-            assert!(reader.owned_record().unwrap().is_none());
+            assert!(reader.owned_entry().unwrap().is_none());
             assert_eq!(reader.offset(), 0);
 
             reader
@@ -306,10 +304,10 @@ mod tests {
                 .get_mut()
                 .get_mut()
                 .extend_from_slice(b"\n@r\nA\n+\n1");
-            let record = reader.borrowed_record().unwrap().unwrap();
+            let record = reader.borrowed_entry().unwrap().unwrap();
             assert_eq!(record.into_parts().0, b"@r\nA\n+\n1");
             assert_eq!(reader.offset(), 13);
-            assert!(reader.owned_record().unwrap().is_none());
+            assert!(reader.owned_entry().unwrap().is_none());
             assert_eq!(reader.offset(), 13);
         }
     }
@@ -332,9 +330,9 @@ mod tests {
         ] {
             for capacity in [1, input.len()] {
                 let mut reader = FastqReader::with_capacity(capacity, input);
-                let first = reader.owned_record().unwrap_err();
+                let first = reader.owned_entry().unwrap_err();
                 assert_eq!(reader.offset(), 1);
-                let retry = reader.borrowed_record().unwrap_err();
+                let retry = reader.borrowed_entry().unwrap_err();
                 for error in [first, retry] {
                     let FastqReadError::Parse { source } = error else {
                         panic!("expected a parse error");
@@ -350,10 +348,27 @@ mod tests {
     }
 
     #[test]
+    fn unequal_lengths_preserve_each_field_and_the_next_record_boundary() {
+        let input = b"@short\r\nAC\r\n+\r\n\r\n@long\nA\n+\n!!";
+        for capacity in [1, input.len()] {
+            let mut reader = FastqReader::with_capacity(capacity, input.as_slice());
+            let short = reader.borrowed_entry().unwrap().unwrap();
+            assert_eq!(short.seq(), b"AC");
+            assert_eq!(short.qual(), b"");
+            let long = reader.owned_entry().unwrap().unwrap();
+            assert_eq!(long.header(), b"long");
+            assert_eq!(long.seq(), b"A");
+            assert_eq!(long.qual(), b"!!");
+            assert_eq!(reader.offset(), input.len() as u64);
+            assert!(reader.borrowed_entry().unwrap().is_none());
+        }
+    }
+
+    #[test]
     fn empty_quality_line_completes_an_empty_sequence() {
         for input in [b"@r\n\n+\n\n".as_slice(), b"@r\r\n\r\n+\r\n\r\n"] {
             let mut reader = FastqReader::with_capacity(1, input);
-            let record = reader.owned_record().unwrap().unwrap();
+            let record = reader.owned_entry().unwrap().unwrap();
             assert!(record.seq().is_empty());
             assert!(record.qual().is_empty());
             assert_eq!(reader.offset(), input.len() as u64);
@@ -370,7 +385,7 @@ mod tests {
         let input = [prefix.as_slice(), first, between, second, suffix].concat();
         for capacity in 0..=input.len() + 1 {
             let mut reader = FastqReader::with_capacity(capacity, input.as_slice());
-            let record = reader.owned_record().unwrap().unwrap();
+            let record = reader.owned_entry().unwrap().unwrap();
             assert_eq!(
                 (record.seqid(), record.desc()),
                 (b"first".as_slice(), b"note \t".as_slice())
@@ -380,11 +395,11 @@ mod tests {
             assert_eq!(record.qual(), b" \x0c");
             assert_eq!(record.into_parts().0, first.as_slice());
             assert_eq!(reader.offset(), (prefix.len() + first.len()) as u64);
-            let record = reader.owned_record().unwrap().unwrap();
+            let record = reader.owned_entry().unwrap().unwrap();
             assert_eq!(record.into_parts().0, second.as_slice());
             assert_eq!(reader.offset(), (input.len() - suffix.len()) as u64);
             for _ in 0..2 {
-                assert!(reader.owned_record().unwrap().is_none());
+                assert!(reader.owned_entry().unwrap().is_none());
                 assert_eq!(reader.offset(), (input.len() - 3) as u64);
             }
         }
@@ -396,14 +411,14 @@ mod tests {
         let second = b"@r\nAC\n+\n12\n";
         let input = [first.as_slice(), second].concat();
         let mut reader = FastqReader::with_capacity(first.len() - 1, input.as_slice());
-        let record = reader.borrowed_record().unwrap().unwrap();
+        let record = reader.borrowed_entry().unwrap().unwrap();
         assert_eq!(record.into_parts().0, first);
         let buffered_pointer = reader.reader.buffer().as_ptr();
-        let record = reader.borrowed_record().unwrap().unwrap();
+        let record = reader.borrowed_entry().unwrap().unwrap();
         let (raw, _) = record.into_parts();
         assert_eq!(raw, second);
         assert_eq!(raw.as_ptr(), buffered_pointer);
-        assert!(reader.borrowed_record().unwrap().is_none());
+        assert!(reader.borrowed_entry().unwrap().is_none());
     }
 
     #[test]
@@ -438,11 +453,11 @@ mod tests {
                 reads: Rc::clone(&reads),
             },
         );
-        let record1 = reader.borrowed_record().unwrap().unwrap();
+        let record1 = reader.borrowed_entry().unwrap().unwrap();
         let (raw1, _) = record1.into_parts();
         assert_eq!(raw1.as_ptr() as usize, destination.get() + prefix.len());
         assert_eq!(raw1, first.as_slice());
-        let record2 = reader.borrowed_record().unwrap().unwrap();
+        let record2 = reader.borrowed_entry().unwrap().unwrap();
         let (raw2, _) = record2.into_parts();
         assert_eq!(
             raw2.as_ptr() as usize,
@@ -451,7 +466,7 @@ mod tests {
         assert_eq!(raw2, second.as_slice());
         assert_eq!(reads.get(), 1);
         for _ in 0..3 {
-            assert!(reader.borrowed_record().unwrap().is_none());
+            assert!(reader.borrowed_entry().unwrap().is_none());
         }
     }
 
@@ -472,10 +487,10 @@ mod tests {
         let input = [first.as_slice(), &middle, last].concat();
         for capacity in [1, 7, 128] {
             let mut reader = FastqReader::with_capacity(capacity, input.as_slice());
-            let record1 = reader.owned_record().unwrap().unwrap();
-            let record2 = reader.owned_record().unwrap().unwrap();
-            let record3 = reader.owned_record().unwrap().unwrap();
-            assert!(reader.owned_record().unwrap().is_none());
+            let record1 = reader.owned_entry().unwrap().unwrap();
+            let record2 = reader.owned_entry().unwrap().unwrap();
+            let record3 = reader.owned_entry().unwrap().unwrap();
+            assert!(reader.owned_entry().unwrap().is_none());
             assert_eq!(record2.seq(), seq);
             assert_eq!(record2.qual(), qual);
             assert_eq!(record1.into_parts().0, first.as_slice());
@@ -504,7 +519,7 @@ mod tests {
         ] {
             for capacity in [1, input.len()] {
                 let mut reader = FastqReader::with_capacity(capacity, FailsNext(input));
-                let FastqReadError::Parse { source } = reader.borrowed_record().unwrap_err() else {
+                let FastqReadError::Parse { source } = reader.borrowed_entry().unwrap_err() else {
                     panic!("expected the invalid line to be rejected before another read");
                 };
                 assert_eq!(source.kind(), &kind);
@@ -543,14 +558,14 @@ mod tests {
                     },
                 );
                 if borrowed {
-                    let record = reader.borrowed_record().unwrap().unwrap();
+                    let record = reader.borrowed_entry().unwrap().unwrap();
                     assert_eq!(record.into_parts().0, input);
                 } else {
-                    let record = reader.owned_record().unwrap().unwrap();
+                    let record = reader.owned_entry().unwrap().unwrap();
                     assert_eq!(record.into_parts().0, input);
                 }
                 assert_eq!(reader.offset(), input.len() as u64);
-                let FastqReadError::Read { source } = reader.owned_record().unwrap_err() else {
+                let FastqReadError::Read { source } = reader.owned_entry().unwrap_err() else {
                     panic!("the read after EOF must be left to the next call");
                 };
                 assert_eq!(source.kind(), io::ErrorKind::Other);
@@ -562,7 +577,7 @@ mod tests {
     fn parse_error_preserves_multibyte_record_text_across_refills() {
         let input = "@réad 描述\r\nAC\r\n错误\r\n";
         let mut reader = FastqReader::with_capacity(1, input.as_bytes());
-        let FastqReadError::Parse { source } = reader.borrowed_record().unwrap_err() else {
+        let FastqReadError::Parse { source } = reader.borrowed_entry().unwrap_err() else {
             panic!("expected a parse error");
         };
         assert_eq!(source.record(), "@réad 描述\nAC\n错误");
@@ -586,7 +601,7 @@ mod tests {
         let input = b"@read1 description\nAC\n+read1\n12\n";
         for split in 0..input.len() {
             let mut reader = FastqReader::with_capacity(3, FailsAfter(&input[..split]));
-            let error = reader.owned_record().unwrap_err();
+            let error = reader.owned_entry().unwrap_err();
             let FastqReadError::Read { source } = error else {
                 panic!("I/O failures must not become EOF or parse failures: {error}");
             };
@@ -629,25 +644,25 @@ mod tests {
                     interrupted: false,
                 },
             );
-            let owned = reader.owned_record().unwrap().unwrap();
+            let owned = reader.owned_entry().unwrap().unwrap();
             assert_eq!(reader.offset(), first.len() as u64);
-            let Err(FastqReadError::Read { source }) = reader.borrowed_record() else {
+            let Err(FastqReadError::Read { source }) = reader.borrowed_entry() else {
                 panic!("the interruption must reach the caller");
             };
             assert_eq!(source.kind(), io::ErrorKind::Interrupted);
             assert_eq!(reader.offset(), first.len() as u64);
             assert_eq!(
-                reader.borrowed_record().unwrap().unwrap().into_parts().0,
+                reader.borrowed_entry().unwrap().unwrap().into_parts().0,
                 second
             );
             assert_eq!(reader.offset(), (first.len() + second.len()) as u64);
-            assert!(reader.owned_record().unwrap().is_none());
+            assert!(reader.owned_entry().unwrap().is_none());
             assert_eq!(owned.into_parts().0, first);
         }
     }
 
     #[test]
-    fn reading_modes_can_alternate_and_owned_records_survive_later_reads() {
+    fn reading_modes_can_alternate_and_owned_entries_survive_later_reads() {
         let first = b"@first\tnote\r\nA\xff\r\n++first\r\n12\r\n";
         let second = b"@second\nTG\n+\n34\n";
         let third = b"@third\n\n+third\n\n";
@@ -655,32 +670,26 @@ mod tests {
         let input = [b" \t\n".as_slice(), first, second, third, last].concat();
         for capacity in 0..=input.len() + 1 {
             let mut reader = FastqReader::with_capacity(capacity, input.as_slice());
-            let record = reader.borrowed_record().unwrap().unwrap();
+            let record = reader.borrowed_entry().unwrap().unwrap();
             let fields = record.fields();
             assert_eq!(
-                fields.into_parts(),
-                FastqParts::new(
-                    b"first\tnote".as_slice(),
-                    b"".as_slice(),
-                    b"A\xff",
-                    b"+first",
-                    b"12",
-                ),
+                fields,
+                FastqFields::new(b"first\tnote".as_slice(), b"A\xff", b"+first", b"12",),
             );
 
-            let owned = reader.owned_record().unwrap().unwrap();
-            let record = reader.borrowed_record().unwrap().unwrap();
+            let owned = reader.owned_entry().unwrap().unwrap();
+            let record = reader.borrowed_entry().unwrap().unwrap();
             let empty = record.fields();
             assert_eq!(
-                empty.into_parts(),
-                FastqParts::new(b"third".as_slice(), b"".as_slice(), b"", b"third", b""),
+                empty,
+                FastqFields::new(b"third".as_slice(), b"", b"third", b""),
             );
             assert_eq!(
-                reader.borrowed_record().unwrap().unwrap().into_parts().0,
+                reader.borrowed_entry().unwrap().unwrap().into_parts().0,
                 last
             );
-            assert!(reader.borrowed_record().unwrap().is_none());
-            assert!(reader.owned_record().unwrap().is_none());
+            assert!(reader.borrowed_entry().unwrap().is_none());
+            assert!(reader.owned_entry().unwrap().is_none());
             assert_eq!(reader.offset(), input.len() as u64);
             drop(reader);
             assert_eq!(owned.into_parts().0, second.as_slice());
@@ -699,10 +708,10 @@ mod tests {
 
         for capacity in [1, 17, 4096] {
             let mut reader = FastqReader::with_capacity(capacity, input.as_slice());
-            let first_record = reader.bytes_mut_record().unwrap().unwrap();
-            let large_record = reader.bytes_mut_record().unwrap().unwrap();
-            let last_record = reader.bytes_mut_record().unwrap().unwrap();
-            assert!(reader.borrowed_record().unwrap().is_none());
+            let first_record = reader.bytes_mut_entry().unwrap().unwrap();
+            let large_record = reader.bytes_mut_entry().unwrap().unwrap();
+            let last_record = reader.bytes_mut_entry().unwrap().unwrap();
+            assert!(reader.borrowed_entry().unwrap().is_none());
             assert_eq!(reader.offset(), input.len() as u64);
             drop(reader);
 
@@ -750,15 +759,15 @@ mod tests {
                 Some(b"ond\nTG\n+\n23\n"),
             ]));
             let mut reader = FastqReader::with_capacity(capacity, source);
-            let first = reader.owned_record().unwrap().unwrap();
-            assert!(reader.owned_record().unwrap().is_none());
+            let first = reader.owned_entry().unwrap().unwrap();
+            assert!(reader.owned_entry().unwrap().is_none());
             assert_eq!(reader.offset(), 12);
-            let second = reader.borrowed_record().unwrap().unwrap();
+            let second = reader.borrowed_entry().unwrap().unwrap();
             assert_eq!(second.seqid(), b"second");
             assert_eq!(second.seq(), b"TG");
             assert_eq!(second.qual(), b"23");
             assert_eq!(reader.offset(), 28);
-            assert!(reader.owned_record().unwrap().is_none());
+            assert!(reader.owned_entry().unwrap().is_none());
             assert_eq!(first.into_parts().0, b"@first\nA\n+\n1".as_slice());
         }
     }
@@ -768,10 +777,10 @@ mod tests {
         let input = b" \t\r\n@r1\tMIRE{UMI:AC}\r\nA\xff\r\n+r1\r\n!~\r\n\n@r2\nTG\n+\n12";
         for capacity in 0..=input.len() + 1 {
             let mut reader = FastqReader::with_capacity(capacity, input.as_slice());
-            let first = reader.owned_record().unwrap().unwrap();
-            let second = reader.owned_record().unwrap().unwrap();
+            let first = reader.owned_entry().unwrap().unwrap();
+            let second = reader.owned_entry().unwrap().unwrap();
             for _ in 0..3 {
-                assert!(reader.owned_record().unwrap().is_none());
+                assert!(reader.owned_entry().unwrap().is_none());
                 assert_eq!(reader.offset(), input.len() as u64);
             }
             assert_eq!(

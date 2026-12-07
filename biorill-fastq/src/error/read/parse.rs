@@ -65,7 +65,7 @@ impl FastqParseError {
     /// use biorill_fastq::FastqReader;
     ///
     /// let mut reader = FastqReader::new(b"@r\nAC\n-\n".as_slice());
-    /// let Err(FastqReadError::Parse { source }) = reader.borrowed_record() else {
+    /// let Err(FastqReadError::Parse { source }) = reader.borrowed_entry() else {
     ///     panic!("expected an invalid separator");
     /// };
     /// assert_eq!(source.kind(), &FastqParseErrorKind::InvalidSeparator);

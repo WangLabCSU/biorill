@@ -3,11 +3,10 @@ use std::ops::Range;
 use memchr::memchr;
 use stringbytes::StringBytes;
 
-use super::vo::{FastqRecord, RecordLayout};
+use super::vo::{FastqEntry, RecordLayout};
 use crate::error::{FastqParseError, FastqParseErrorKind, FastqReadError};
-use crate::utils::check::check_equal_seq_and_qual;
 
-/// Locate and validate FASTQ records in buffered input.
+/// Locate four-line FASTQ records in buffered input.
 // The parser owns no input or progress. The reader supplies ReadingState and
 // keeps the bytes referred to by its ranges. Parsing only inspects those bytes;
 // ParsingStep tells the reader what it can consume or must retain next.
@@ -69,7 +68,7 @@ impl ReadingState {
 // Empty       Header          Starts with '@', unless the whole line is blank
 // Header      Sequence        No character check; remember its byte range
 // Sequence    Separator       Starts with '+'
-// Separator   Quality         Same byte length as the saved sequence
+// Separator   Quality         Remember its byte range and finish the record
 //
 // Quality completes the record immediately, so there is no Quality variant.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -241,27 +240,6 @@ impl FastqParser {
             self.save_chunk(state, RecordState::Separator, scanned, chunk.len());
             return Ok(ParsingStep::NeedMore);
         };
-        // Both ranges are ordered and exclude CRLF or LF. Their lengths are
-        // byte lengths regardless of the line ending used by each field.
-        let sequence_len = seq_range.end - seq_range.start;
-        let quality_len = qual_range.end - qual_range.start;
-        if let Err(error) = check_equal_seq_and_qual(sequence_len, quality_len) {
-            return Err(FastqParseError::new(
-                error.into(),
-                state.offset_at(qual_range.start)?,
-                // SAFETY: sequence and quality ranges came from scan_chunk_line;
-                // the separator was either scanned or matched in this same chunk.
-                unsafe {
-                    display_quality(
-                        header,
-                        chunk.get_unchecked(seq_range),
-                        chunk.get_unchecked(sep_range),
-                        chunk.get_unchecked(qual_range),
-                    )
-                },
-            )
-            .into());
-        }
 
         let sep = sep_range.start + 1..sep_range.end;
         // All four lines are accepted together. No partial ranges were saved,
@@ -404,23 +382,6 @@ impl FastqParser {
                 }
                 RecordState::Separator => {
                     let RecordRanges { header, seq, sep } = &ranges;
-                    if let Err(error) = check_equal_seq_and_qual(seq.len(), range.len()) {
-                        return Err(FastqParseError::new(
-                            error.into(),
-                            state.offset_at(line_start)?,
-                            // SAFETY: the saved ranges describe completed lines
-                            // before this quality line in the same input.
-                            unsafe {
-                                display_quality(
-                                    input.get_unchecked(header.clone()),
-                                    input.get_unchecked(seq.clone()),
-                                    input.get_unchecked(sep.clone()),
-                                    line,
-                                )
-                            },
-                        )
-                        .into());
-                    }
                     let record = ParsedRecord {
                         layout: RecordLayout {
                             header: header.start + 1..header.end,
@@ -528,25 +489,7 @@ impl FastqParser {
                     }
                     .into());
                 }
-                if let Err(error) = check_equal_seq_and_qual(seq.len(), line.len()) {
-                    return Err(FastqParseError::new(
-                        error.into(),
-                        state.offset_at(range.start)?,
-                        // SAFETY: these ordered ranges were saved when their
-                        // lines completed. NeedMore retained all their bytes,
-                        // and EOF supplies them together in input.
-                        unsafe {
-                            display_quality(
-                                input.get_unchecked(header.clone()),
-                                input.get_unchecked(seq.clone()),
-                                input.get_unchecked(sep.clone()),
-                                line,
-                            )
-                        },
-                    )
-                    .into());
-                }
-                // A valid final quality line completes the record without LF.
+                // A nonempty final quality line completes the record without LF.
                 state.offset = state.offset_at(input.len())?;
                 let record = ParsedRecord {
                     layout: RecordLayout {
@@ -580,11 +523,10 @@ impl ParsedRecord {
     /// `buf` must contain exactly the first `self.len()` bytes of the input
     /// that produced this result, in the same order.
     #[inline]
-    pub(crate) unsafe fn into_record<T: StringBytes>(self, buf: T) -> FastqRecord<T> {
-        // SAFETY: this result is created only after checking all record lines
-        // and their lengths. Its ranges exclude framing and line endings. The
-        // caller supplies exactly the same bytes in the chosen storage.
-        unsafe { FastqRecord::from_parsed(buf, self.layout) }
+    pub(crate) unsafe fn into_entry<T: StringBytes>(self, buf: T) -> FastqEntry<T> {
+        // SAFETY: the parser located each field within this record and excluded
+        // markers and line endings. The caller supplies exactly those record bytes.
+        unsafe { FastqEntry::from_parsed(buf, self.layout) }
     }
 }
 
@@ -641,37 +583,17 @@ fn display_separator(header: &[u8], seq: &[u8], sep: &[u8]) -> String {
     )
 }
 
-#[cold]
-fn display_quality(header: &[u8], seq: &[u8], sep: &[u8], qual: &[u8]) -> String {
-    format!(
-        "{}\n{}\n{}\n{}",
-        String::from_utf8_lossy(header),
-        String::from_utf8_lossy(seq),
-        String::from_utf8_lossy(sep),
-        String::from_utf8_lossy(qual),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
         FastqParseErrorKind, FastqParser, ParsedRecord, ParsingStep, ReadingState, RecordState,
     };
-    use crate::error::{FastqReadError, FormatError};
+    use crate::error::FastqReadError;
     use crate::RecordLayout;
 
     #[test]
-    fn rejected_lines_report_their_start_with_or_without_lf() {
-        let mismatch = FastqParseErrorKind::Format(FormatError::LengthMismatch {
-            sequence_len: 2,
-            quality_len: 1,
-        });
-        for (input, kind, offset) in [
-            (b"read\n".as_slice(), &FastqParseErrorKind::InvalidHeader, 0),
-            (b"read", &FastqParseErrorKind::InvalidHeader, 0),
-            (b"@r\nAC\n+\n1\n", &mismatch, 8),
-            (b"@r\nAC\n+\n1", &mismatch, 8),
-        ] {
+    fn invalid_header_reports_its_start_with_or_without_lf() {
+        for input in [b"read\n".as_slice(), b"read"] {
             let parser = FastqParser::new();
             let mut state = ReadingState::new();
             let result = match parser.parse(input, &mut state) {
@@ -681,8 +603,8 @@ mod tests {
             let Err(FastqReadError::Parse { source }) = result else {
                 panic!("expected a parse error");
             };
-            assert_eq!(source.kind(), kind);
-            assert_eq!(source.offset(), offset);
+            assert_eq!(source.kind(), &FastqParseErrorKind::InvalidHeader);
+            assert_eq!(source.offset(), 0);
             assert_eq!(state.offset(), 0);
         }
     }
@@ -774,7 +696,7 @@ mod tests {
         assert_eq!(state.offset, first.len() as u64);
         assert_eq!(state.state, RecordState::Empty);
         // SAFETY: this slice contains exactly the bytes accepted above.
-        let record = unsafe { record.into_record(&input[..consumed]) };
+        let record = unsafe { record.into_entry(&input[..consumed]) };
         assert_eq!(record.seq(), b"A\xff");
         let (buf, parts) = record.into_parts();
         assert_eq!(buf, first);
@@ -1016,16 +938,6 @@ mod tests {
                 6,
                 FastqParseErrorKind::InvalidSeparator,
                 "@r\nAC\n",
-            ),
-            (
-                b"@r\r\nA\r\n+\r\n12\r\n",
-                10,
-                FormatError::LengthMismatch {
-                    sequence_len: 1,
-                    quality_len: 2,
-                }
-                .into(),
-                "@r\nA\n+\n12",
             ),
         ] {
             for split in 0..=input.len() {

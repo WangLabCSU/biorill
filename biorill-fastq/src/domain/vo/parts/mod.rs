@@ -6,24 +6,26 @@ use std::ops::Deref;
 use bytes::{BufMut, Bytes, BytesMut};
 use stringbytes::StringBytes;
 
-mod from_record;
+mod from_entry;
+mod from_fields;
 
 use super::encode;
 use crate::error::{FastqError, FieldFromUtf8Error, FieldUtf8Error};
 use crate::utils::check;
 
 /// FASTQ fields with a separate sequence ID and description.
-/// Use [`crate::FastqFields::parts`] to split a complete header without copying.
+/// Use [`Self::from_fields`] to split a complete
+/// header, or borrow the components with `FastqParts::from(&fields)`.
 /// A title of `"read "` has an empty description and is written as `"read"`.
 /// Keep the full header when the original spacing matters. Use
 /// [`Self::as_byte_slice_parts`] or [`Self::try_str_parts`] to borrow all five fields.
-/// [`crate::FastqFields::from_parts`] joins the ID and description back into a header.
+/// Writing places a space before a nonempty description.
 ///
 /// ```
-/// use biorill_fastq::FastqFields;
+/// use biorill_fastq::{FastqFields, FastqParts};
 ///
 /// let fields = FastqFields::new("old  note", "AC", "", "!!");
-/// let mut parts = fields.parts();
+/// let mut parts = FastqParts::from(&fields);
 /// parts.seqid = b"new";
 /// assert_eq!(parts.description, b" note");
 /// let mut output = Vec::new();
@@ -91,6 +93,14 @@ impl<T> FastqParts<T> {
 }
 
 impl<T: StringBytes> FastqParts<T> {
+    /// Checks the format, IUPAC nucleotides, and Phred+33 quality scores, in that
+    /// order. Returns the first error.
+    pub fn check(&self) -> Result<(), FastqError> {
+        self.check_format()?;
+        self.check_sequence()?;
+        self.check_quality()
+    }
+
     /// Checks that the sequence ID contains no spaces and no field contains `\n`.
     /// The header, sequence, separator, and quality must each end without `\r`,
     /// and sequence and quality must have equal byte lengths.
@@ -301,6 +311,39 @@ impl<T: StringBytes + fmt::Display> fmt::Display for FastqParts<T> {
 mod tests {
     use super::FastqParts;
     use crate::error::{FastqError, FormatError};
+
+    #[test]
+    fn encoding_parts_after_replacing_the_seqid_keeps_the_original_description() {
+        let fields =
+            crate::FastqFields::new("old  original", "AC", "", "!!").into_byte_vec_fields();
+        let mut parts = FastqParts::from_fields(fields);
+        parts.seqid = b"new".to_vec();
+        let expected = b"@new  original\nAC\n+\n!!\n";
+        let mut encoded = Vec::new();
+        parts.encode_into_vec(&mut encoded);
+        assert_eq!(encoded, expected);
+        encoded.clear();
+        parts.write(&mut encoded).unwrap();
+        assert_eq!(encoded, expected);
+        #[cfg(feature = "bytes")]
+        {
+            encoded.clear();
+            parts.encode_into_buf(&mut encoded);
+            assert_eq!(encoded, expected);
+        }
+    }
+
+    #[test]
+    fn check_reports_an_invalid_id_before_invalid_sequence() {
+        let parts = FastqParts::new("read 1", "", "X", "", "!");
+        assert_eq!(
+            parts.check(),
+            Err(FastqError::Format(FormatError::UnexpectedSpace {
+                field: "seqid",
+                index: 4,
+            }))
+        );
+    }
 
     #[test]
     fn check_format_identifies_the_invalid_header_component() {

@@ -23,7 +23,7 @@ pub use biorill_fasta as fasta;
 /// use biorill::fastq::FastqReader;
 ///
 /// let mut reader = FastqReader::new(b"@read1\nAC\n+\n12\n".as_slice());
-/// let record = reader.borrowed_record()?.unwrap();
+/// let record = reader.borrowed_entry()?.unwrap();
 /// assert_eq!(record.seq(), b"AC");
 /// # Ok::<(), biorill::fastq::error::FastqReadError>(())
 /// ```
