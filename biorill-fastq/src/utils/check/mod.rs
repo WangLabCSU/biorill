@@ -6,6 +6,7 @@ use memchr::{memchr, memchr2};
 mod quality;
 
 use crate::error::{FastqError, FormatError};
+use crate::QualityEncoding;
 
 const IUPAC_NUCLEOBASES: &[u8] = b"ACGTURYSWKMBDHVN";
 
@@ -65,8 +66,8 @@ pub(crate) fn check_fastq_sequence(sequence: &[u8]) -> Result<(), FastqError> {
 }
 
 #[inline(always)]
-pub(crate) fn check_quality(quality: &[u8]) -> Result<(), FastqError> {
-    if let Some(index) = quality::check_quality(quality) {
+pub(crate) fn check_quality(quality: &[u8], encoding: &QualityEncoding) -> Result<(), FastqError> {
+    if let Some(index) = quality::check_quality(quality, encoding.zero()) {
         // SAFETY: the scan returned the index of a byte in this slice.
         let byte = unsafe { *quality.get_unchecked(index) };
         return Err(FastqError::Quality { index, byte });

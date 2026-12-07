@@ -51,23 +51,29 @@
 //! # Validation
 //!
 //! The reader recognizes four lines and the `@` and `+` markers. It skips
-//! whitespace-only lines between entries. All three types provide the same
-//! checks. Call [`check()`](FastqEntry::check) to run all three, or choose the
-//! checks you need. [`check_format()`](FastqEntry::check_format) checks field
+//! whitespace-only lines between entries. Entries, fields, and parts provide
+//! the same checks. Pass the file's [`QualityEncoding`] to [`FastqEntry::check`]
+//! to validate the format, sequence, and quality in order.
+//! [`check_format()`](FastqEntry::check_format) checks field
 //! formatting and requires one quality byte per sequence byte.
 //! [`check_sequence()`](FastqEntry::check_sequence) checks for IUPAC nucleotides.
-//! [`check_quality()`](FastqEntry::check_quality) checks for printable Phred+33
-//! scores (`!` through `~`).
+//! For quality alone, pass the encoding to [`FastqEntry::check_quality`], or call
+//! [`check_quality_phred33()`](FastqEntry::check_quality_phred33) (`!` through `~`)
+//! or [`check_quality_phred64()`](FastqEntry::check_quality_phred64) (`@` through `~`).
+//! To read numeric scores, pass the encoding to [`FastqEntry::quality`]. It checks
+//! the complete field once. [`Quality::scores`] then yields a `u8` for each base.
 //!
 //! ```
-//! use biorill_fastq::FastqFields;
+//! use biorill_fastq::{FastqFields, QualityEncoding};
 //!
+//! let encoding = QualityEncoding::Phred33;
 //! let mut fields = FastqFields::new("r1", "ACGT", "", "1234");
 //! fields.seq = "AC";
-//! assert!(fields.check_format().is_err());
+//! assert!(fields.check(encoding).is_err());
 //!
 //! fields.qual = "12";
-//! fields.check()?;
+//! fields.check(encoding)?;
+//! assert!(fields.check(QualityEncoding::Phred64).is_err());
 //! # Ok::<(), biorill_fastq::error::FastqError>(())
 //! ```
 //!
@@ -101,5 +107,7 @@ pub mod error;
 mod reader;
 mod utils;
 
-pub use self::domain::{FastqEntry, FastqFields, FastqParts, RecordLayout};
+pub use self::domain::{
+    FastqEntry, FastqFields, FastqParts, Quality, QualityEncoding, RecordLayout,
+};
 pub use self::reader::FastqReader;

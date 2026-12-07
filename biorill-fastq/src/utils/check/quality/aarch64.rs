@@ -15,18 +15,18 @@ use std::arch::aarch64::*;
 /// The CPU and operating system must support NEON.
 #[inline]
 #[target_feature(enable = "neon")]
-pub(super) unsafe fn neon(quality: &[u8]) -> Option<usize> {
+pub(super) unsafe fn neon(quality: &[u8], zero: u8) -> Option<usize> {
     let len = quality.len();
     if len < 4 {
-        return super::check_quality_fallback(quality);
+        return super::check_quality_fallback(quality, zero);
     }
 
     let ptr = quality.as_ptr();
     // vdupq_n_u8 repeats one scalar byte in all sixteen lanes:
-    // lower = [33, 33, ...], max = [93, 93, ...]. The classifier
+    // for Phred+33, lower = [33, 33, ...] and max = [93, 93, ...]. The classifier
     // subtracts the lower bound before comparing against max.
-    let lower = vdupq_n_u8(b'!');
-    let max = vdupq_n_u8(b'~' - b'!');
+    let lower = vdupq_n_u8(zero);
+    let max = vdupq_n_u8(b'~' - zero);
 
     if len < 8 {
         let last = len - 4;
@@ -113,8 +113,8 @@ pub(super) unsafe fn neon(quality: &[u8]) -> Option<usize> {
 #[inline]
 #[target_feature(enable = "neon")]
 fn classify(bytes: uint8x16_t, lower: uint8x16_t, max: uint8x16_t) -> Option<usize> {
-    // vsubq_u8 subtracts b'!' from each byte independently, wrapping at
-    // 256 without borrowing from adjacent lanes. The ranges become:
+    // vsubq_u8 subtracts the encoding's lower bound from each byte, wrapping
+    // at 256 without borrowing from adjacent lanes. For Phred+33:
     //
     // Input                  | After subtracting b'!' (33)
     // -----------------------+---------------------------
@@ -122,9 +122,9 @@ fn classify(bytes: uint8x16_t, lower: uint8x16_t, max: uint8x16_t) -> Option<usi
     // 33..=126 ('!'..='~')    | 0..=93
     // 127..=255 (above '~')   | 94..=222
     //
-    // vcgtq_u8 compares these UNSIGNED values against max = 93. Each
+    // vcgtq_u8 compares these UNSIGNED values against max (93 or 62). Each
     // invalid lane becomes byte 255 (all bits set), each valid lane 0.
-    // For [b'!', b' ', b'~', 127, ...], invalid is [0, 255, 0, 255, ...].
+    // With Phred+33 and [b'!', b' ', b'~', 127, ...], invalid is [0, 255, 0, 255, ...].
     let invalid = vcgtq_u8(vsubq_u8(bytes, lower), max);
     // vmaxvq_u8 reduces all sixteen lanes to their largest value.
     // Flags are only 0 or 255: the maximum is 0 exactly when all pass.
@@ -165,17 +165,17 @@ mod tests {
         }
         for length in 0..=150 {
             for offset in [0, 1, 15, 31, 63] {
-                for fill in *b"!~" {
+                for (zero, fill) in [(b'!', b'!'), (b'!', b'~'), (b'@', b'@'), (b'@', b'~')] {
                     let mut storage = vec![fill; length + offset];
                     let bytes = &mut storage[offset..];
                     // SAFETY: the CPU feature check above establishes NEON support.
-                    assert_eq!(unsafe { super::neon(bytes) }, None, "{bytes:?}");
+                    assert_eq!(unsafe { super::neon(bytes, zero) }, None, "{bytes:?}");
                     for index in 0..length {
                         for byte in 0..=u8::MAX {
                             bytes[index] = byte;
-                            let expected = (!(b'!'..=b'~').contains(&byte)).then_some(index);
+                            let expected = (!(zero..=b'~').contains(&byte)).then_some(index);
                             // SAFETY: the CPU feature check above establishes NEON support.
-                            assert_eq!(unsafe { super::neon(bytes) }, expected, "{bytes:?}");
+                            assert_eq!(unsafe { super::neon(bytes, zero) }, expected, "{bytes:?}");
                         }
                         bytes[index] = fill;
                     }
@@ -196,15 +196,15 @@ mod tests {
                     .iter()
                     .filter(|&&index| first < index && index < length)
                 {
-                    for a in [0, b' ', 127, 128, 255] {
-                        for b in [0, b' ', 127, 128, 255] {
+                    for a in [0, b'?', 127, 128, 255] {
+                        for b in [0, b'?', 127, 128, 255] {
                             let mut storage = [b'I'; 129];
                             storage[first] = a;
                             storage[second] = b;
                             let bytes = &storage[..length];
                             let expected = Some(first);
                             // SAFETY: the CPU feature check above establishes NEON support.
-                            assert_eq!(unsafe { super::neon(bytes) }, expected, "{bytes:?}");
+                            assert_eq!(unsafe { super::neon(bytes, b'@') }, expected, "{bytes:?}");
                         }
                     }
                 }

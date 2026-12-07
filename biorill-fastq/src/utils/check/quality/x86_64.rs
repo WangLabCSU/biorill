@@ -15,12 +15,12 @@ use std::arch::x86_64::*;
 /// The CPU and operating system must support AVX-512BW.
 #[inline]
 #[target_feature(enable = "avx512bw")]
-pub(super) unsafe fn avx512(quality: &[u8]) -> Option<usize> {
+pub(super) unsafe fn avx512(quality: &[u8], zero: u8) -> Option<usize> {
     let ptr = quality.as_ptr();
     let len = quality.len();
     // Repeat the unsigned-range offset and maximum across all 64 byte lanes.
-    let lower = _mm512_set1_epi8(b'!' as i8);
-    let max = _mm512_set1_epi8((b'~' - b'!') as i8);
+    let lower = _mm512_set1_epi8(zero as i8);
+    let max = _mm512_set1_epi8((b'~' - zero) as i8);
 
     if len < 64 {
         // Set one bit per input byte: len = 5 gives present = 0b0001_1111.
@@ -37,7 +37,7 @@ pub(super) unsafe fn avx512(quality: &[u8]) -> Option<usize> {
         let bytes = unsafe { _mm512_maskz_loadu_epi8(present, ptr.cast()) };
         // Disabled lanes contain zero, which is invalid quality. Exclude
         // those lanes so padding cannot be reported as an input error.
-        // For [b'!', b' ', b'~'], present is 0b111. The comparison flags
+        // With Phred+33 and [b'!', b' ', b'~'], present is 0b111. The comparison flags
         // byte 1 plus all padding lanes; AND with present leaves only 0b010.
         let mask = classify_avx512(bytes, lower, max) & present;
         // One set bit means one invalid byte; the lowest such bit is first.
@@ -73,8 +73,8 @@ pub(super) unsafe fn avx512(quality: &[u8]) -> Option<usize> {
 #[inline]
 #[target_feature(enable = "avx512bw")]
 fn classify_avx512(bytes: __m512i, lower: __m512i, max: __m512i) -> u64 {
-    // AVX-512BW has an UNSIGNED byte comparison. Subtract b'!' independently
-    // in every byte lane, wrapping at 256 without borrowing between lanes:
+    // AVX-512BW compares unsigned bytes. Subtracting the encoding's lower
+    // bound wraps independently in each byte lane. For example, with Phred+33:
     //
     // Input                  | After subtracting b'!' (33)
     // -----------------------+---------------------------
@@ -82,7 +82,7 @@ fn classify_avx512(bytes: __m512i, lower: __m512i, max: __m512i) -> u64 {
     // 33..=126 ('!'..='~')    | 0..=93
     // 127..=255 (above '~')   | 94..=222
     //
-    // All invalid bytes are now greater than max = b'~' - b'!' = 93.
+    // Invalid bytes exceed max: 93 for Phred+33 or 62 for Phred+64.
     // cmpgt_epu8_mask returns a 64-bit integer directly: bit i is 1 when
     // shifted byte i exceeds max. Unlike SSE2/AVX2, it does not produce
     // byte flags first, so no movemask instruction is needed.
@@ -93,19 +93,19 @@ fn classify_avx512(bytes: __m512i, lower: __m512i, max: __m512i) -> u64 {
 /// The CPU and operating system must support AVX2.
 #[inline]
 #[target_feature(enable = "avx2")]
-pub(super) unsafe fn avx2(quality: &[u8]) -> Option<usize> {
+pub(super) unsafe fn avx2(quality: &[u8], zero: u8) -> Option<usize> {
     let len = quality.len();
     if len < 32 {
         // Use the 16-byte kernel for inputs that cannot fill a 32-byte value.
         // It also handles 4..15 bytes with short loads and 0..3 bytewise.
         // SAFETY: AVX2 implies SSE2, and sse2 handles every slice length.
-        return unsafe { sse2(quality) };
+        return unsafe { sse2(quality, zero) };
     }
 
     let ptr = quality.as_ptr();
     // Repeat the signed-range bias and maximum across all 32 byte lanes.
-    let bias = _mm256_set1_epi8(((1 << 7) - b'!') as i8);
-    let max = _mm256_set1_epi8((b'~' - b'!') as i8 + i8::MIN);
+    let bias = _mm256_set1_epi8(((1 << 7) - zero) as i8);
+    let max = _mm256_set1_epi8((b'~' - zero) as i8 + i8::MIN);
 
     let last = len - 32;
     let mut start = 0;
@@ -137,7 +137,7 @@ pub(super) unsafe fn avx2(quality: &[u8]) -> Option<usize> {
 fn classify_avx2(bytes: __m256i, bias: __m256i, max: __m256i) -> Option<usize> {
     // Apply the same signed-range shift as classify_sse2 to 32 byte lanes.
     // add_epi8 wraps independently in each lane; cmpgt_epi8 produces 255
-    // for a shifted byte above max (-35), and 0 for a valid quality byte.
+    // for a shifted byte above max, and 0 for a valid quality byte.
     let invalid = _mm256_cmpgt_epi8(_mm256_add_epi8(bytes, bias), max);
     // movemask_epi8 collects each byte's highest bit into bit i of the
     // result. All 32 bits are used; the cast to u32 keeps bit 31 as a
@@ -151,18 +151,18 @@ fn classify_avx2(bytes: __m256i, bias: __m256i, max: __m256i) -> Option<usize> {
 /// The CPU and operating system must support SSE2.
 #[inline]
 #[target_feature(enable = "sse2")]
-pub(super) unsafe fn sse2(quality: &[u8]) -> Option<usize> {
+pub(super) unsafe fn sse2(quality: &[u8], zero: u8) -> Option<usize> {
     let len = quality.len();
     if len < 4 {
-        return super::check_quality_fallback(quality);
+        return super::check_quality_fallback(quality, zero);
     }
 
     let ptr = quality.as_ptr();
     // Shift the accepted range into the negative i8 values starting at -128.
     // set1 repeats the bias and maximum in all sixteen byte lanes.
     // classify_sse2 explains the wrapping addition and signed comparison.
-    let bias = _mm_set1_epi8(((1 << 7) - b'!') as i8);
-    let max = _mm_set1_epi8((b'~' - b'!') as i8 + i8::MIN);
+    let bias = _mm_set1_epi8(((1 << 7) - zero) as i8);
+    let max = _mm_set1_epi8((b'~' - zero) as i8 + i8::MIN);
 
     if len < 8 {
         let last = len - 4;
@@ -245,8 +245,8 @@ pub(super) unsafe fn sse2(quality: &[u8]) -> Option<usize> {
 fn classify_sse2(bytes: __m128i, bias: __m128i, max: __m128i) -> Option<usize> {
     // SSE2 has a SIGNED byte comparison. Move the accepted interval to the
     // start of the signed i8 range so one comparison can reject both ends.
-    // bias = 128 - b'!' = 95. add_epi8 adds it to each byte independently,
-    // wrapping at 256; it never carries into a neighboring byte.
+    // bias = 128 - zero. add_epi8 adds it independently in each byte, wrapping
+    // at 256. For Phred+33 the bias is 95, giving these signed values:
     //
     // Input                  | After adding 95, viewed as i8
     // -----------------------+-----------------------------
@@ -254,10 +254,10 @@ fn classify_sse2(bytes: __m128i, bias: __m128i, max: __m128i) -> Option<usize> {
     // 33..=126 ('!'..='~')    | -128..=-35
     // 127..=255 (above '~')   | -34..=94
     //
-    // The valid values now start at i8::MIN and end at
-    // max = (b'~' - b'!') + i8::MIN = -35. Every invalid value is GREATER.
+    // Valid values start at i8::MIN and end at max (-35 for Phred+33
+    // or -66 for Phred+64). Invalid values exceed max.
     // cmpgt_epi8 marks each such lane with byte 255 (all bits set);
-    // valid lanes become 0. For [b'!', b' ', b'~', 127], the flags are
+    // valid lanes become 0. With Phred+33 and [b'!', b' ', b'~', 127], the flags are
     // [0, 255, 0, 255]. This also rejects every non-ASCII input byte.
     let invalid = _mm_cmpgt_epi8(_mm_add_epi8(bytes, bias), max);
     // movemask_epi8 takes each byte's highest bit and places it in bit i
@@ -275,20 +275,21 @@ mod tests {
         let checks = supported_kernels();
         for length in 0..=150 {
             for offset in [0, 1, 15, 31, 63] {
-                for fill in *b"!~" {
+                for (zero, fill) in [(b'!', b'!'), (b'!', b'~'), (b'@', b'@'), (b'@', b'~')] {
                     let mut storage = vec![fill; length + offset];
                     let bytes = &mut storage[offset..];
                     for &(name, check) in &checks {
                         // SAFETY: supported_kernels includes only available CPU features.
-                        assert_eq!(unsafe { check(bytes) }, None, "{name}: {bytes:?}");
+                        assert_eq!(unsafe { check(bytes, zero) }, None, "{name}: {bytes:?}");
                     }
                     for index in 0..length {
                         for byte in 0..=u8::MAX {
                             bytes[index] = byte;
-                            let expected = (!(b'!'..=b'~').contains(&byte)).then_some(index);
+                            let expected = (!(zero..=b'~').contains(&byte)).then_some(index);
                             for &(name, check) in &checks {
                                 // SAFETY: supported_kernels includes only available CPU features.
-                                assert_eq!(unsafe { check(bytes) }, expected, "{name}: {bytes:?}");
+                                let found = unsafe { check(bytes, zero) };
+                                assert_eq!(found, expected, "{name}: {bytes:?}");
                             }
                         }
                         bytes[index] = fill;
@@ -308,8 +309,8 @@ mod tests {
                     .iter()
                     .filter(|&&index| first < index && index < length)
                 {
-                    for a in [0, b' ', 127, 128, 255] {
-                        for b in [0, b' ', 127, 128, 255] {
+                    for a in [0, b'?', 127, 128, 255] {
+                        for b in [0, b'?', 127, 128, 255] {
                             let mut storage = [b'I'; 129];
                             storage[first] = a;
                             storage[second] = b;
@@ -317,7 +318,8 @@ mod tests {
                             let expected = Some(first);
                             for &(name, check) in &checks {
                                 // SAFETY: supported_kernels includes only available CPU features.
-                                assert_eq!(unsafe { check(bytes) }, expected, "{name}: {bytes:?}");
+                                let found = unsafe { check(bytes, b'@') };
+                                assert_eq!(found, expected, "{name}: {bytes:?}");
                             }
                         }
                     }
@@ -326,7 +328,7 @@ mod tests {
         }
     }
 
-    type CheckFn = unsafe fn(&[u8]) -> Option<usize>;
+    type CheckFn = unsafe fn(&[u8], u8) -> Option<usize>;
 
     fn supported_kernels() -> Vec<(&'static str, CheckFn)> {
         let candidates: &[(&str, CheckFn, bool)] = &[

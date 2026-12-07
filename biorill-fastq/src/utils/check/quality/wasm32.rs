@@ -9,17 +9,17 @@ use std::arch::wasm32::*;
 /// The WebAssembly host must support SIMD128.
 #[inline]
 #[target_feature(enable = "simd128")]
-pub(super) unsafe fn simd128(quality: &[u8]) -> Option<usize> {
+pub(super) unsafe fn simd128(quality: &[u8], zero: u8) -> Option<usize> {
     let len = quality.len();
     if len < 4 {
-        return super::check_quality_fallback(quality);
+        return super::check_quality_fallback(quality, zero);
     }
 
     let ptr = quality.as_ptr();
     // splat repeats a scalar in every byte lane, producing sixteen copies of
     // the lower bound or the shifted maximum used by classify.
-    let lower = u8x16_splat(b'!');
-    let max = u8x16_splat(b'~' - b'!');
+    let lower = u8x16_splat(zero);
+    let max = u8x16_splat(b'~' - zero);
 
     if len < 8 {
         let last = len - 4;
@@ -96,12 +96,12 @@ pub(super) unsafe fn simd128(quality: &[u8]) -> Option<usize> {
 #[inline]
 #[target_feature(enable = "simd128")]
 fn classify(bytes: v128, lower: v128, max: v128) -> Option<usize> {
-    // u8x16_sub subtracts b'!' from every byte independently, wrapping
-    // at 256. Valid bytes 33..=126 become 0..=93. Bytes below '!' wrap
+    // u8x16_sub subtracts the encoding's lower bound in each byte, wrapping
+    // at 256. For Phred+33, valid bytes 33..=126 become 0..=93. Bytes below '!' wrap
     // to 223..=255, and bytes above '~' become 94..=222. Thus both
     // invalid ranges are greater than max = b'~' - b'!' = 93.
     // u8x16_gt compares UNSIGNED byte pairs: true becomes byte 255,
-    // false becomes 0. For [b'!', b' ', b'~', 127, ...], the resulting
+    // false becomes 0. With Phred+33 and [b'!', b' ', b'~', 127, ...], the resulting
     // invalid flags are [0, 255, 0, 255, ...].
     let invalid = u8x16_gt(u8x16_sub(bytes, lower), max);
     // i8x16_bitmask takes the highest bit from each byte and places it
@@ -120,17 +120,18 @@ mod tests {
     fn every_byte_is_classified_across_block_boundaries_and_alignments() {
         for length in 0..=150 {
             for offset in [0, 1, 15, 31, 63] {
-                for fill in *b"!~" {
+                for (zero, fill) in [(b'!', b'!'), (b'!', b'~'), (b'@', b'@'), (b'@', b'~')] {
                     let mut storage = vec![fill; length + offset];
                     let bytes = &mut storage[offset..];
                     // SAFETY: this module is compiled only with SIMD128 enabled.
-                    assert_eq!(unsafe { super::simd128(bytes) }, None, "{bytes:?}");
+                    assert_eq!(unsafe { super::simd128(bytes, zero) }, None, "{bytes:?}");
                     for index in 0..length {
                         for byte in 0..=u8::MAX {
                             bytes[index] = byte;
-                            let expected = (!(b'!'..=b'~').contains(&byte)).then_some(index);
+                            let expected = (!(zero..=b'~').contains(&byte)).then_some(index);
                             // SAFETY: this module is compiled only with SIMD128 enabled.
-                            assert_eq!(unsafe { super::simd128(bytes) }, expected, "{bytes:?}");
+                            let found = unsafe { super::simd128(bytes, zero) };
+                            assert_eq!(found, expected, "{bytes:?}");
                         }
                         bytes[index] = fill;
                     }
@@ -148,15 +149,16 @@ mod tests {
                     .iter()
                     .filter(|&&index| first < index && index < length)
                 {
-                    for a in [0, b' ', 127, 128, 255] {
-                        for b in [0, b' ', 127, 128, 255] {
+                    for a in [0, b'?', 127, 128, 255] {
+                        for b in [0, b'?', 127, 128, 255] {
                             let mut storage = [b'I'; 129];
                             storage[first] = a;
                             storage[second] = b;
                             let bytes = &storage[..length];
                             let expected = Some(first);
                             // SAFETY: this module is compiled only with SIMD128 enabled.
-                            assert_eq!(unsafe { super::simd128(bytes) }, expected, "{bytes:?}");
+                            let found = unsafe { super::simd128(bytes, b'@') };
+                            assert_eq!(found, expected, "{bytes:?}");
                         }
                     }
                 }

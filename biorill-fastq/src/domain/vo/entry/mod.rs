@@ -9,6 +9,7 @@ mod from;
 use super::encode;
 use super::fields::FastqFields;
 use super::parts::FastqParts;
+use super::{Quality, QualityEncoding};
 use crate::error::FastqError;
 use crate::utils::check::{
     check_equal_seq_and_qual, check_fastq_sequence, check_quality, check_trailing_cr,
@@ -19,8 +20,8 @@ use crate::utils::header;
 ///
 /// Records read by [`crate::FastqReader`] retain their original `@` and `+`
 /// markers, header whitespace, and line endings. A nonempty final quality line
-/// may omit its newline. Call [`Self::check`] to validate the format, sequence,
-/// and quality scores.
+/// may omit its newline. Pass the file's [`QualityEncoding`] to [`Self::check`]
+/// to validate the format, sequence, and quality scores.
 ///
 /// Storage conversions keep the complete record. Field accessors return byte
 /// slices without the markers or line endings, even with text storage.
@@ -182,7 +183,7 @@ impl<T: StringBytes> FastqEntry<T> {
         unsafe { self.buf.as_bytes().get_unchecked(self.ranges.sep.clone()) }
     }
 
-    /// Returns the quality scores.
+    /// Borrows the encoded quality bytes.
     #[inline]
     pub fn qual(&self) -> &[u8] {
         // SAFETY: Parsing supplies an in-bounds range, and StringBytes keeps
@@ -190,12 +191,19 @@ impl<T: StringBytes> FastqEntry<T> {
         unsafe { self.buf.as_bytes().get_unchecked(self.ranges.qual.clone()) }
     }
 
-    /// Checks the format, IUPAC nucleotides, and Phred+33 quality scores, in that
-    /// order. Returns the first error.
-    pub fn check(&self) -> Result<(), FastqError> {
+    /// Checks the quality bytes against `encoding` and borrows them as [`Quality`].
+    /// Returns the first invalid byte and its offset in the quality field.
+    #[inline]
+    pub fn quality(&self, encoding: QualityEncoding) -> Result<Quality<'_>, FastqError> {
+        Quality::new(self.qual(), encoding)
+    }
+
+    /// Checks the format, IUPAC sequence, and quality field in that order.
+    /// Uses `encoding` for the quality check and returns the first error.
+    pub fn check(&self, encoding: QualityEncoding) -> Result<(), FastqError> {
         self.check_format()?;
         self.check_sequence()?;
-        self.check_quality()
+        self.check_quality(encoding)
     }
 
     /// Checks for trailing carriage returns and equal sequence and quality lengths.
@@ -268,8 +276,22 @@ impl<T: StringBytes> FastqEntry<T> {
     /// Returns [`FastqError::Quality`] with the first invalid byte and
     /// its zero-based position in the quality scores.
     #[inline]
-    pub fn check_quality(&self) -> Result<(), FastqError> {
-        check_quality(self.qual())
+    pub fn check_quality_phred33(&self) -> Result<(), FastqError> {
+        self.check_quality(QualityEncoding::Phred33)
+    }
+
+    /// Checks for Phred+64 quality bytes (`@` through `~`).
+    /// Reports the first invalid byte and its zero-based offset in the quality field.
+    #[inline]
+    pub fn check_quality_phred64(&self) -> Result<(), FastqError> {
+        self.check_quality(QualityEncoding::Phred64)
+    }
+
+    /// Checks the quality field against the selected encoding.
+    /// Reports the first invalid byte and its zero-based offset in the field.
+    #[inline]
+    pub fn check_quality(&self, encoding: QualityEncoding) -> Result<(), FastqError> {
+        check_quality(self.qual(), &encoding)
     }
 
     /// Borrows the whole record as a byte slice, including the `@` and `+`
@@ -518,7 +540,7 @@ mod tests {
     use bytes::{Bytes, BytesMut};
     use stringbytes::{StringBytes, Utf8Error};
 
-    use super::{FastqEntry, RecordLayout};
+    use super::{FastqEntry, QualityEncoding, RecordLayout};
     use crate::error::{FastqError, FormatError};
     use crate::{FastqFields, FastqParts, FastqReader};
 
@@ -640,7 +662,7 @@ mod tests {
     #[test]
     fn check_quality_reports_a_field_relative_position() {
         let record = read_entry(b"@r\nACGT\n+\n!! ~\n");
-        let error = record.check_quality().unwrap_err();
+        let error = record.check_quality_phred33().unwrap_err();
         assert_eq!(
             error,
             FastqError::Quality {
@@ -648,7 +670,7 @@ mod tests {
                 byte: b' '
             }
         );
-        assert_eq!(record.check(), Err(error));
+        assert_eq!(record.check(QualityEncoding::Phred33), Err(error));
     }
 
     #[test]

@@ -8,7 +8,7 @@ use stringbytes::StringBytes;
 mod from;
 mod from_entry;
 
-use super::encode;
+use super::{encode, Quality, QualityEncoding};
 use crate::error::{FastqError, FieldFromUtf8Error, FieldUtf8Error};
 use crate::utils::check::{
     check_equal_seq_and_qual, check_fastq_sequence, check_quality, check_single_line,
@@ -18,8 +18,8 @@ use crate::utils::header;
 /// A FASTQ record with individually editable fields.
 ///
 /// Build the fields with [`Self::new`] and edit them independently.
-/// Call [`Self::check`] to validate the edited fields, or [`Self::check_format`]
-/// when you only need to check line structure and lengths.
+/// Call [`Self::check`] with the file's [`QualityEncoding`] to validate the edited fields,
+/// or [`Self::check_format`] to check line structure and lengths.
 ///
 /// The header includes the sequence ID and description as a single field.
 ///
@@ -44,7 +44,7 @@ pub struct FastqFields<T> {
     pub seq: T,
     /// The separator text after the leading `+`. A bare `+` gives an empty field.
     pub sep: T,
-    /// Quality scores in the order of the sequence.
+    /// Encoded quality bytes in sequence order.
     pub qual: T,
 }
 
@@ -118,12 +118,19 @@ impl<T: StringBytes> FastqFields<T> {
         header::components(self.header.as_bytes())
     }
 
-    /// Checks the format, IUPAC nucleotides, and Phred+33 quality scores, in that
-    /// order. Returns the first error.
-    pub fn check(&self) -> Result<(), FastqError> {
+    /// Checks the quality bytes against `encoding` and borrows them as [`Quality`].
+    /// Returns the first invalid byte and its offset in the quality field.
+    #[inline]
+    pub fn quality(&self, encoding: QualityEncoding) -> Result<Quality<'_>, FastqError> {
+        Quality::new(self.qual.as_bytes(), encoding)
+    }
+
+    /// Checks the format, IUPAC sequence, and quality field in that order.
+    /// Uses `encoding` for the quality check and returns the first error.
+    pub fn check(&self, encoding: QualityEncoding) -> Result<(), FastqError> {
         self.check_format()?;
         self.check_sequence()?;
-        self.check_quality()
+        self.check_quality(encoding)
     }
 
     /// Checks that each field fits on one line and there is one quality byte per
@@ -140,7 +147,7 @@ impl<T: StringBytes> FastqFields<T> {
     /// let fields = FastqFields::new("r", "AZ", "", "! ");
     /// assert!(fields.check_format().is_ok());
     /// assert_eq!(fields.check_sequence(), Err(FastqError::Sequence { index: 1, byte: b'Z' }));
-    /// assert_eq!(fields.check_quality(), Err(FastqError::Quality { index: 1, byte: b' ' }));
+    /// assert_eq!(fields.check_quality_phred33(), Err(FastqError::Quality { index: 1, byte: b' ' }));
     /// ```
     pub fn check_format(&self) -> Result<(), FastqError> {
         self.check_header()?;
@@ -209,16 +216,42 @@ impl<T: StringBytes> FastqFields<T> {
     /// use biorill_fastq::FastqFields;
     ///
     /// let mut fields = FastqFields::new("r1", "ACU", "", "!I~");
-    /// fields.check_quality()?;
+    /// fields.check_quality_phred33()?;
     ///
     /// fields.qual = "! ~";
-    /// let error = fields.check_quality().unwrap_err();
+    /// let error = fields.check_quality_phred33().unwrap_err();
     /// assert_eq!(error, FastqError::Quality { index: 1, byte: b' ' });
     /// # Ok::<(), FastqError>(())
     /// ```
     #[inline]
-    pub fn check_quality(&self) -> Result<(), FastqError> {
-        check_quality(self.qual.as_bytes())
+    pub fn check_quality_phred33(&self) -> Result<(), FastqError> {
+        self.check_quality(QualityEncoding::Phred33)
+    }
+
+    /// Checks for Phred+64 quality bytes (`@` through `~`).
+    /// Reports the first invalid byte and its zero-based offset in the quality field.
+    #[inline]
+    pub fn check_quality_phred64(&self) -> Result<(), FastqError> {
+        self.check_quality(QualityEncoding::Phred64)
+    }
+
+    /// Checks the quality field against the selected encoding.
+    /// Reports the first invalid byte and its zero-based offset in the field.
+    ///
+    /// ```
+    /// use biorill_fastq::{error::FastqError, FastqFields, QualityEncoding};
+    ///
+    /// let fields = FastqFields::new("r", "AC", "", "I?");
+    /// fields.check_quality(QualityEncoding::Phred33)?;
+    /// assert_eq!(
+    ///     fields.check_quality(QualityEncoding::Phred64),
+    ///     Err(FastqError::Quality { index: 1, byte: b'?' }),
+    /// );
+    /// # Ok::<(), FastqError>(())
+    /// ```
+    #[inline]
+    pub fn check_quality(&self, encoding: QualityEncoding) -> Result<(), FastqError> {
+        check_quality(self.qual.as_bytes(), &encoding)
     }
 
     /// Borrows each field through [`Deref`].
@@ -536,7 +569,7 @@ mod tests {
     fn check_reports_invalid_sequence_before_invalid_quality() {
         let fields = FastqFields::new("r", "AX", "", " !");
         assert_eq!(
-            fields.check(),
+            fields.check(crate::QualityEncoding::Phred64),
             Err(FastqError::Sequence {
                 index: 1,
                 byte: b'X'
@@ -569,7 +602,7 @@ mod tests {
             &[255],
             &[b'!', b' ', 127, b'~'],
         );
-        let error = fields.check_quality().unwrap_err();
+        let error = fields.check_quality_phred33().unwrap_err();
         assert_eq!(
             error,
             FastqError::Quality {
@@ -579,7 +612,7 @@ mod tests {
         );
         assert_eq!(
             error.to_string(),
-            "The FASTQ quality field contains an unexpected ' ' at byte offset 1. Quality characters must range from '!' to '~'."
+            "The FASTQ quality field contains an unexpected ' ' at byte offset 1."
         );
     }
 
@@ -593,7 +626,7 @@ mod tests {
                 index: 1
             }))
         ));
-        let error = fields.check_quality().unwrap_err();
+        let error = fields.check_quality_phred33().unwrap_err();
         assert_eq!(
             error,
             FastqError::Quality {

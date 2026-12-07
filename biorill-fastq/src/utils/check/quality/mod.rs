@@ -37,36 +37,36 @@ pub(super) use self::check_quality_swar as check_quality;
     // can disappear while leaving an unused target clone.
     attrs(allow(dead_code))
 )]
-pub(super) fn check_quality(quality: &[u8]) -> Option<usize> {
+pub(super) fn check_quality(quality: &[u8], zero: u8) -> Option<usize> {
     multiversion::target::match_target! {
         "x86_64+avx512bw" | "x86+avx512bw" => {
             // SAFETY: this version enables AVX-512BW, which implies AVX-512F.
             // multiversion selects it only when the compilation target or
             // runtime detection supports its required features.
-            unsafe { x86_64::avx512(quality) }
+            unsafe { x86_64::avx512(quality, zero) }
         },
         "x86_64+avx2" | "x86+avx2" => {
             // SAFETY: multiversion establishes AVX2 support for this version.
-            unsafe { x86_64::avx2(quality) }
+            unsafe { x86_64::avx2(quality, zero) }
         },
         "x86_64+sse2" | "x86+sse2" => {
             // SAFETY: multiversion establishes SSE2 support for this version.
-            unsafe { x86_64::sse2(quality) }
+            unsafe { x86_64::sse2(quality, zero) }
         },
         "aarch64+neon" => {
             // SAFETY: multiversion establishes NEON support for this version.
-            unsafe { aarch64::neon(quality) }
+            unsafe { aarch64::neon(quality, zero) }
         },
         "arm+neon" => {
             // SAFETY: the compilation target enables ARMv7, and multiversion
             // establishes NEON support for this version.
-            unsafe { armv7::neon(quality) }
+            unsafe { armv7::neon(quality, zero) }
         },
         "wasm32+simd128" => {
             // SAFETY: this branch exists only when the target enables SIMD128.
-            unsafe { wasm32::simd128(quality) }
+            unsafe { wasm32::simd128(quality, zero) }
         },
-        _ => check_quality_swar(quality),
+        _ => check_quality_swar(quality, zero),
     }
 }
 
@@ -75,14 +75,14 @@ pub(super) fn check_quality(quality: &[u8]) -> Option<usize> {
     dead_code,
     reason = "the compilation target may make SIMD unconditional"
 )]
-pub(super) fn check_quality_swar(quality: &[u8]) -> Option<usize> {
+pub(super) fn check_quality_swar(quality: &[u8], zero: u8) -> Option<usize> {
     // SWAR checks several bytes with ordinary integer operations: one usize
     // holds 8 bytes on a 64-bit target, or 4 on a 32-bit target.
     const WORD_BYTES: usize = (usize::BITS / 8) as usize;
-    // Repeat each constant in every byte of the word: the lower bound is
-    // '!' (33), the increment is 1, and the high-bit mask is 128
+    // Repeat the encoding's lower bound ('!' or '@') in every byte of the word.
+    // The increment is 1, and the high-bit mask is 128
     // (binary 10000000), selecting each byte's highest bit.
-    const LOWER_BOUND: usize = usize::from_le_bytes([b'!'; WORD_BYTES]);
+    let lower_bound = usize::from_le_bytes([zero; WORD_BYTES]);
     const INCREMENT: usize = usize::from_le_bytes([1; WORD_BYTES]);
     const HIGH_BITS: usize = usize::from_le_bytes([1 << 7; WORD_BYTES]);
 
@@ -92,7 +92,7 @@ pub(super) fn check_quality_swar(quality: &[u8]) -> Option<usize> {
         // integer, even on big-endian targets. This packs the bytes for
         // arithmetic; it does not parse their text as a number.
         let word = usize::from_le_bytes(*chunk);
-        // For a byte b with no incoming borrow/carry, the high bits are:
+        // For Phred+33, a byte b with no incoming borrow/carry has these high bits:
         //
         // Byte value                | b | b - b'!' | b + 1
         // --------------------------+---+----------+------
@@ -101,7 +101,7 @@ pub(super) fn check_quality_swar(quality: &[u8]) -> Option<usize> {
         // 127 (ASCII DEL)            | 0 |    0     |   1
         // 128..=255 (non-ASCII)      | 1 |    *     |   *
         //
-        // Subtraction wraps bytes below b'!' into 223..=255; adding 1
+        // Subtraction wraps bytes below the lower bound into the high half; adding 1
         // turns 127 into 128. Bytes >=128 already have their high bit set.
         // OR combines these three checks; * means that value is irrelevant.
         //
@@ -112,7 +112,7 @@ pub(super) fn check_quality_swar(quality: &[u8]) -> Option<usize> {
         // so the table applies up to and including that first invalid byte.
         // Later valid bytes may also be flagged, but the lowest set bit of
         // the masked result always belongs to the first invalid byte.
-        let invalid = word | word.wrapping_sub(LOWER_BOUND) | word.wrapping_add(INCREMENT);
+        let invalid = word | word.wrapping_sub(lower_bound) | word.wrapping_add(INCREMENT);
         let mask = invalid & HIGH_BITS;
         if mask != 0 {
             // Markers occupy bit 7 of each byte: 7, 15, 23, 31, ... .
@@ -125,19 +125,21 @@ pub(super) fn check_quality_swar(quality: &[u8]) -> Option<usize> {
 
     // Full blocks passed; only the remaining short tail needs byte checks.
     let offset = quality.len() - tail.len();
-    check_quality_fallback(tail).map(|index| offset + index)
+    check_quality_fallback(tail, zero).map(|index| offset + index)
 }
 
 #[inline(always)]
-fn check_quality_fallback(quality: &[u8]) -> Option<usize> {
-    quality.iter().position(|byte| !byte.is_ascii_graphic())
+fn check_quality_fallback(quality: &[u8], zero: u8) -> Option<usize> {
+    quality
+        .iter()
+        .position(|byte| !(zero..=b'~').contains(byte))
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn every_byte_is_classified_across_block_boundaries_and_alignments() {
-        type Check = fn(&[u8]) -> Option<usize>;
+        type Check = fn(&[u8], u8) -> Option<usize>;
         let checks: [(&str, Check); 3] = [
             ("automatic", super::check_quality),
             ("SWAR", super::check_quality_swar),
@@ -145,18 +147,18 @@ mod tests {
         ];
         for length in 0..=150 {
             for offset in [0, 1, 15, 31, 63] {
-                for fill in *b"!~" {
+                for (zero, fill) in [(b'!', b'!'), (b'!', b'~'), (b'@', b'@'), (b'@', b'~')] {
                     let mut storage = vec![fill; length + offset];
                     let bytes = &mut storage[offset..];
                     for &(name, check) in &checks {
-                        assert_eq!(check(bytes), None, "{name}: {bytes:?}");
+                        assert_eq!(check(bytes, zero), None, "{name}: {bytes:?}");
                     }
                     for index in 0..length {
                         for byte in 0..=u8::MAX {
                             bytes[index] = byte;
-                            let expected = (!(b'!'..=b'~').contains(&byte)).then_some(index);
+                            let expected = (!(zero..=b'~').contains(&byte)).then_some(index);
                             for &(name, check) in &checks {
-                                assert_eq!(check(bytes), expected, "{name}: {bytes:?}");
+                                assert_eq!(check(bytes, zero), expected, "{name}: {bytes:?}");
                             }
                         }
                         bytes[index] = fill;
@@ -169,8 +171,8 @@ mod tests {
     #[test]
     fn swar_reports_the_first_error_despite_borrows_and_carries() {
         const LENGTH: usize = 2 * size_of::<usize>() + 1;
-        let invalid = [0, b' ', 127, 128, 255];
-        for fill in *b"!~" {
+        let invalid = [0, b'?', 127, 128, 255];
+        for fill in *b"@~" {
             for first in 0..LENGTH {
                 for second in first + 1..LENGTH {
                     for first_byte in invalid {
@@ -178,7 +180,7 @@ mod tests {
                             let mut quality = [fill; LENGTH];
                             quality[first] = first_byte;
                             quality[second] = second_byte;
-                            assert_eq!(super::check_quality_swar(&quality), Some(first));
+                            assert_eq!(super::check_quality_swar(&quality, b'@'), Some(first));
                         }
                     }
                 }

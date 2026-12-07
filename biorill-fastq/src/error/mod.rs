@@ -26,8 +26,8 @@ pub enum FastqError {
         /// The rejected byte.
         byte: u8,
     },
-    /// The quality check found a byte outside the printable Phred+33 range.
-    #[error("The FASTQ quality field contains an unexpected '{}' at byte offset {index}. Quality characters must range from '!' to '~'.", escape_default(*.byte))]
+    /// A quality byte falls outside the range of the selected encoding.
+    #[error("The FASTQ quality field contains an unexpected '{}' at byte offset {index}.", escape_default(*.byte))]
     Quality {
         /// Zero-based byte offset in the quality scores.
         index: usize,
@@ -71,7 +71,7 @@ mod tests {
         };
         assert_eq!(
             error.to_string(),
-            r"The FASTQ quality field contains an unexpected '\xff' at byte offset 1. Quality characters must range from '!' to '~'."
+            r"The FASTQ quality field contains an unexpected '\xff' at byte offset 1."
         );
     }
 }

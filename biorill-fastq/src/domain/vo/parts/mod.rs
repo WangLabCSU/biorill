@@ -9,7 +9,7 @@ mod from;
 mod from_entry;
 mod from_fields;
 
-use super::encode;
+use super::{encode, Quality, QualityEncoding};
 use crate::error::{FastqError, FieldFromUtf8Error, FieldUtf8Error};
 use crate::utils::check;
 
@@ -42,7 +42,7 @@ pub struct FastqParts<T> {
     pub seq: T,
     /// Content after the separator's leading `+`.
     pub sep: T,
-    /// Quality scores.
+    /// Encoded quality bytes in sequence order.
     pub qual: T,
 }
 
@@ -93,12 +93,19 @@ impl<T> FastqParts<T> {
 }
 
 impl<T: StringBytes> FastqParts<T> {
-    /// Checks the format, IUPAC nucleotides, and Phred+33 quality scores, in that
-    /// order. Returns the first error.
-    pub fn check(&self) -> Result<(), FastqError> {
+    /// Checks the quality bytes against `encoding` and borrows them as [`Quality`].
+    /// Returns the first invalid byte and its offset in the quality field.
+    #[inline]
+    pub fn quality(&self, encoding: QualityEncoding) -> Result<Quality<'_>, FastqError> {
+        Quality::new(self.qual.as_bytes(), encoding)
+    }
+
+    /// Checks the format, IUPAC sequence, and quality field in that order.
+    /// Uses `encoding` for the quality check and returns the first error.
+    pub fn check(&self, encoding: QualityEncoding) -> Result<(), FastqError> {
         self.check_format()?;
         self.check_sequence()?;
-        self.check_quality()
+        self.check_quality(encoding)
     }
 
     /// Checks that the sequence ID contains no spaces and no field contains `\n`.
@@ -155,8 +162,23 @@ impl<T: StringBytes> FastqParts<T> {
     }
 
     /// Checks the quality scores for printable Phred+33 bytes.
-    pub fn check_quality(&self) -> Result<(), FastqError> {
-        check::check_quality(self.qual.as_bytes())
+    #[inline]
+    pub fn check_quality_phred33(&self) -> Result<(), FastqError> {
+        self.check_quality(QualityEncoding::Phred33)
+    }
+
+    /// Checks for Phred+64 quality bytes (`@` through `~`).
+    /// Reports the first invalid byte and its zero-based offset in the quality field.
+    #[inline]
+    pub fn check_quality_phred64(&self) -> Result<(), FastqError> {
+        self.check_quality(QualityEncoding::Phred64)
+    }
+
+    /// Checks the quality field against the selected encoding.
+    /// Reports the first invalid byte and its zero-based offset in the field.
+    #[inline]
+    pub fn check_quality(&self, encoding: QualityEncoding) -> Result<(), FastqError> {
+        check::check_quality(self.qual.as_bytes(), &encoding)
     }
 
     /// Borrows all five fields as byte slices without copying.
@@ -309,7 +331,7 @@ mod tests {
     fn check_reports_an_invalid_id_before_invalid_sequence() {
         let parts = FastqParts::new("read 1", "", "X", "", "!");
         assert_eq!(
-            parts.check(),
+            parts.check(crate::QualityEncoding::Phred64),
             Err(FastqError::Format(FormatError::UnexpectedSpace {
                 field: "seqid",
                 index: 4,
