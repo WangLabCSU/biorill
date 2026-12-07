@@ -2,11 +2,12 @@ use std::fmt;
 use std::io::{self, Write};
 use std::ops::Deref;
 
-#[cfg(feature = "bytes")]
 use bytes::{BufMut, Bytes, BytesMut};
 use stringbytes::StringBytes;
 
-mod from_record;
+mod from;
+mod from_entry;
+mod from_fields;
 
 use super::{encode, FastaSequence};
 use crate::error::{FastaError, FieldFromUtf8Error, FieldUtf8Error};
@@ -68,6 +69,13 @@ impl<T: StringBytes> FastaParts<T> {
         FastaSequence::new(self.seq.as_bytes())
     }
 
+    /// Checks the FASTA format, then checks the sequence for IUPAC nucleotides.
+    /// Use [`Self::check_format`] alone for protein sequences.
+    pub fn check(&self) -> Result<(), FastaError> {
+        self.check_format()?;
+        self.check_sequence()
+    }
+
     /// Checks the ID and description, then the structure and ending of the sequence field.
     pub fn check_format(&self) -> Result<(), FastaError> {
         self.check_seqid()?;
@@ -120,15 +128,13 @@ impl<T: StringBytes> FastaParts<T> {
     }
 
     /// Converts each field to [`Bytes`]. Storage reuse follows [`StringBytes::into_bytes`].
-    /// For [`BytesMut`] fields, [`FastaParts::freeze`] avoids copying.
-    #[cfg(feature = "bytes")]
+    /// Use [`From`] to convert `FastaParts<BytesMut>` without copying.
     #[inline]
     pub fn into_bytes_parts(self) -> FastaParts<Bytes> {
         self.map_fields(|value| Bytes::from(value.into_bytes()))
     }
 
     /// Converts each field to [`BytesMut`]. Storage reuse follows [`StringBytes::into_bytes`].
-    #[cfg(feature = "bytes")]
     #[inline]
     pub fn into_bytes_mut_parts(self) -> FastaParts<BytesMut> {
         self.map_fields(|value| BytesMut::from(Bytes::from(value.into_bytes())))
@@ -200,7 +206,6 @@ impl<T: StringBytes> FastaParts<T> {
     ///
     /// # Panics
     /// Panics if the buffer cannot hold the output. A prefix may already be written.
-    #[cfg(feature = "bytes")]
     #[inline]
     pub fn encode_into_buf<B: BufMut + ?Sized>(&self, buf: &mut B) {
         encode::encode_into_buf(
@@ -209,28 +214,6 @@ impl<T: StringBytes> FastaParts<T> {
             self.seq_lines(),
             buf,
         )
-    }
-}
-
-impl<'a, T: StringBytes> From<&'a FastaParts<T>> for FastaParts<&'a [u8]> {
-    fn from(parts: &'a FastaParts<T>) -> Self {
-        parts.as_byte_slice_parts()
-    }
-}
-
-#[cfg(feature = "bytes")]
-impl FastaParts<BytesMut> {
-    /// Freezes all three buffers without copying their contents.
-    #[inline]
-    pub fn freeze(self) -> FastaParts<Bytes> {
-        self.map_fields(BytesMut::freeze)
-    }
-}
-
-#[cfg(feature = "bytes")]
-impl From<FastaParts<BytesMut>> for FastaParts<Bytes> {
-    fn from(parts: FastaParts<BytesMut>) -> Self {
-        parts.freeze()
     }
 }
 

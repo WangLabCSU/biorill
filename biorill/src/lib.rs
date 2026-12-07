@@ -10,7 +10,7 @@
 /// use biorill::fasta::FastaReader;
 ///
 /// let mut reader = FastaReader::new(b">read1\nAC\nGT\n".as_slice());
-/// let record = reader.borrowed_record()?.unwrap();
+/// let record = reader.borrowed_entry()?.unwrap();
 /// assert_eq!(record.seq_lines().collect::<Vec<_>>(), [b"AC", b"GT"]);
 /// # Ok::<(), biorill::fasta::error::FastaReadError>(())
 /// ```

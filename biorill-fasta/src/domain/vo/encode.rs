@@ -1,6 +1,5 @@
 use std::io::{self, Write};
 
-#[cfg(feature = "bytes")]
 use bytes::BufMut;
 
 use super::FastaSequence;
@@ -68,7 +67,6 @@ pub(super) fn encode_into_vec(
     }
 }
 
-#[cfg(feature = "bytes")]
 #[inline]
 pub(super) fn encode_into_buf<B: BufMut + ?Sized>(
     maybe_seqid: &[u8],
@@ -96,7 +94,7 @@ pub(super) fn encode_into_buf<B: BufMut + ?Sized>(
     }
 }
 
-#[cfg(all(test, feature = "bytes"))]
+#[cfg(test)]
 mod tests {
     use super::{encode_into_buf, FastaSequence};
 

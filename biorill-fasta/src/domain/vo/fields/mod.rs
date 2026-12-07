@@ -2,13 +2,13 @@ use std::fmt;
 use std::io::{self, Write};
 use std::ops::Deref;
 
-#[cfg(feature = "bytes")]
-use bytes::{Buf, BufMut, Bytes, BytesMut};
+use bytes::{BufMut, Bytes, BytesMut};
 use stringbytes::StringBytes;
 
-mod from_record;
+mod from;
+mod from_entry;
 
-use super::{encode, FastaParts, FastaSequence};
+use super::{encode, FastaSequence};
 use crate::error::{FastaError, FieldFromUtf8Error, FieldUtf8Error};
 use crate::utils::{check, header};
 
@@ -49,13 +49,6 @@ impl<T> FastaFields<T> {
 }
 
 impl<T: StringBytes> FastaFields<T> {
-    /// Splits the header at the first ASCII space and borrows the sequence with its original wrapping.
-    #[inline]
-    pub fn parts(&self) -> FastaParts<&[u8]> {
-        let (seqid, description) = self.header_components();
-        FastaParts::new(seqid, description, self.seq.as_bytes())
-    }
-
     /// Borrows the sequence ID up to the first ASCII space.
     #[inline]
     pub fn seqid(&self) -> &[u8] {
@@ -78,6 +71,13 @@ impl<T: StringBytes> FastaFields<T> {
     #[inline]
     pub fn seq_lines(&self) -> FastaSequence<'_> {
         FastaSequence::new(self.seq.as_bytes())
+    }
+
+    /// Checks the FASTA format, then checks the sequence for IUPAC nucleotides.
+    /// Use [`Self::check_format`] alone for protein sequences.
+    pub fn check(&self) -> Result<(), FastaError> {
+        self.check_format()?;
+        self.check_sequence()
     }
 
     /// Checks the header and sequence for embedded record boundaries and trailing carriage returns.
@@ -152,15 +152,13 @@ impl<T: StringBytes> FastaFields<T> {
     }
 
     /// Converts each field to [`Bytes`]. Storage reuse follows [`StringBytes::into_bytes`].
-    /// For [`BytesMut`] fields, [`FastaFields::freeze`] avoids copying.
-    #[cfg(feature = "bytes")]
+    /// Use [`From`] to convert `FastaFields<BytesMut>` without copying.
     #[inline]
     pub fn into_bytes_fields(self) -> FastaFields<Bytes> {
         self.map_fields(|value| Bytes::from(value.into_bytes()))
     }
 
     /// Converts each field to [`BytesMut`]. Storage reuse follows [`StringBytes::into_bytes`].
-    #[cfg(feature = "bytes")]
     #[inline]
     pub fn into_bytes_mut_fields(self) -> FastaFields<BytesMut> {
         self.map_fields(|value| BytesMut::from(Bytes::from(value.into_bytes())))
@@ -219,32 +217,9 @@ impl<T: StringBytes> FastaFields<T> {
     ///
     /// # Panics
     /// Panics if the buffer runs out of space. A prefix may have been written.
-    #[cfg(feature = "bytes")]
     #[inline]
     pub fn encode_into_buf<B: BufMut + ?Sized>(&self, buf: &mut B) {
         encode::encode_into_buf(self.header.as_bytes(), b"", self.seq_lines(), buf)
-    }
-}
-
-impl<'a, T: StringBytes> From<&'a FastaFields<T>> for FastaFields<&'a [u8]> {
-    fn from(fields: &'a FastaFields<T>) -> Self {
-        fields.as_byte_slice_fields()
-    }
-}
-
-#[cfg(feature = "bytes")]
-impl FastaFields<BytesMut> {
-    /// Freezes both buffers without copying their contents.
-    #[inline]
-    pub fn freeze(self) -> FastaFields<Bytes> {
-        self.map_fields(BytesMut::freeze)
-    }
-}
-
-#[cfg(feature = "bytes")]
-impl From<FastaFields<BytesMut>> for FastaFields<Bytes> {
-    fn from(fields: FastaFields<BytesMut>) -> Self {
-        fields.freeze()
     }
 }
 
@@ -255,132 +230,15 @@ impl<T: StringBytes + fmt::Display> fmt::Display for FastaFields<T> {
     }
 }
 
-impl<'a> FastaFields<&'a [u8]> {
-    /// Splits the header without copying. The parts borrow the original slices.
-    #[inline]
-    pub fn into_parts(self) -> FastaParts<&'a [u8]> {
-        let (seqid, description) = header::components(self.header);
-        FastaParts::new(seqid, description, self.seq)
-    }
-}
-
-impl FastaFields<Vec<u8>> {
-    /// Joins the sequence ID and description into a header and takes the sequence.
-    /// An empty description allows the ID to reuse its buffer. Otherwise both
-    /// header components are copied. Sequence storage reuse follows [`StringBytes::into_bytes`].
-    pub fn from_parts<T: StringBytes>(parts: FastaParts<T>) -> Self {
-        Self::new(
-            Self::join_header(parts.seqid, parts.description.as_bytes()),
-            parts.seq.into_bytes(),
-        )
-    }
-
-    #[inline(always)]
-    fn join_header(seqid: impl StringBytes, description: &[u8]) -> Vec<u8> {
-        if description.is_empty() {
-            return seqid.into_bytes();
-        }
-        let seqid = seqid.as_bytes();
-        let mut header = Vec::with_capacity(seqid.len() + 1 + description.len());
-        header.extend_from_slice(seqid);
-        header.push(b' ');
-        header.extend_from_slice(description);
-        header
-    }
-
-    /// Splits the header into owned fields. Only the description needs its own allocation.
-    pub fn into_parts(self) -> FastaParts<Vec<u8>> {
-        let mut seqid = self.header;
-        let description = match memchr::memchr(b' ', &seqid) {
-            Some(space) => {
-                let description = seqid.split_off(space + 1);
-                seqid.truncate(space);
-                description
-            }
-            None => Vec::new(),
-        };
-        FastaParts::new(seqid, description, self.seq)
-    }
-}
-
-impl<T: StringBytes> TryFrom<FastaParts<T>> for FastaFields<Vec<u8>> {
-    type Error = FastaError;
-
-    /// Checks the parts before joining the sequence ID and description into a header.
-    fn try_from(parts: FastaParts<T>) -> Result<Self, Self::Error> {
-        parts.check_format()?;
-        Ok(Self::from_parts(parts))
-    }
-}
-
-#[cfg(feature = "bytes")]
-impl FastaFields<BytesMut> {
-    /// Splits the header at the first ASCII space without copying field bytes.
-    pub fn into_parts(self) -> FastaParts<BytesMut> {
-        let mut seqid = self.header;
-        let description = match memchr::memchr(b' ', &seqid) {
-            Some(space) => {
-                let mut description = seqid.split_off(space);
-                description.advance(1);
-                description
-            }
-            None => BytesMut::new(),
-        };
-        FastaParts::new(seqid, description, self.seq)
-    }
-}
-
-#[cfg(feature = "bytes")]
-impl FastaFields<Bytes> {
-    /// Splits the header at the first ASCII space without copying field bytes.
-    pub fn into_parts(self) -> FastaParts<Bytes> {
-        let mut seqid = self.header;
-        let description = match memchr::memchr(b' ', &seqid) {
-            Some(space) => {
-                let mut description = seqid.split_off(space);
-                description.advance(1);
-                description
-            }
-            None => Bytes::new(),
-        };
-        FastaParts::new(seqid, description, self.seq)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::FastaFields;
     use crate::error::{FastaError, FormatError};
-    use crate::{FastaParts, FastaReader};
-
-    #[test]
-    fn from_parts_reuses_the_sequence_id_buffer_for_an_empty_description() {
-        let seqid = b"read1".to_vec();
-        let ptr = seqid.as_ptr();
-        let parts = FastaParts::new(seqid, Vec::new(), Vec::new());
-        let fields = FastaFields::from_parts(parts);
-        assert_eq!(fields.header, b"read1");
-        assert_eq!(fields.header.as_ptr(), ptr);
-    }
 
     #[test]
     fn display_appends_a_newline_after_each_supplied_field() {
         let fields = FastaFields::new("r\r", "AC\n");
         assert_eq!(fields.to_string(), ">r\r\nAC\n\n");
-    }
-
-    #[test]
-    fn into_parts_reuses_the_header_allocation_for_the_sequence_id() {
-        let fields = FastaReader::new(b">original note\nAC\n".as_slice())
-            .owned_fields()
-            .unwrap()
-            .unwrap();
-        let pointer = fields.seqid().as_ptr();
-        let mut parts = fields.into_parts();
-        parts.description = b"new".to_vec();
-        assert_eq!(parts.seqid, b"original");
-        assert_eq!(parts.seqid.as_ptr(), pointer);
-        assert_eq!(parts.description, b"new");
     }
 
     #[test]
@@ -444,7 +302,6 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "bytes")]
     #[test]
     fn encode_into_buf_appends_wrapped_sequence_lines_with_lf_endings() {
         let fields = FastaFields::new("r", "AC\r\nGT");

@@ -1,8 +1,8 @@
 //! Read, edit, and write FASTA records. Sequences can span several lines.
 //!
-//! - [`FastaRecord`] keeps the complete record in one buffer, including the
+//! - [`FastaEntry`] keeps the complete record in one buffer, including the
 //!   leading `>`, header spacing, and sequence line endings. Use
-//!   [`seq_lines()`](FastaRecord::seq_lines) to read the sequence a line at a time.
+//!   [`seq_lines()`](FastaEntry::seq_lines) to read the sequence a line at a time.
 //! - [`FastaFields`] holds an editable header and sequence. Use it to replace
 //!   the sequence or the whole header. The sequence keeps its original wrapping.
 //! - [`FastaParts`] holds the sequence ID, description, and sequence separately.
@@ -16,10 +16,11 @@
 //! To check the current values before writing, call
 //! [`FastaFields::check_format`] or [`FastaParts::check_format`].
 //!
-//! [`FastaReader::borrowed_record`] and [`FastaReader::borrowed_fields`] borrow from
-//! the reader. To keep the result after the next read, use [`FastaReader::owned_record`]
-//! or [`FastaReader::owned_fields`]. Use [`FastaRecord::parts`] or [`FastaFields::parts`]
-//! to edit the sequence ID or description separately.
+//! [`FastaReader::borrowed_entry`], [`FastaReader::borrowed_fields`], and
+//! [`FastaReader::borrowed_parts`] borrow from the reader. Their `owned_*`
+//! counterparts return vectors that can outlive it. [`FastaReader::bytes_mut_entry`]
+//! takes the completed entry as an owned [`bytes::BytesMut`] without copying its bytes.
+//! Use [`FastaEntry::parts`] or [`FastaParts::from_fields`] to split the header.
 //! [`write()`](FastaFields::write) and the encoding methods on all three forms
 //! end the header and each sequence line with LF, preserving empty lines and
 //! wrapping. When formatting text fields or parts with `Display`, the sequence
@@ -35,7 +36,7 @@
 //! let input = b">r1\nAC\nG\n>r2\nTT\n";
 //! let mut reader = FastaReader::new(input.as_slice());
 //! let mut bases = 0;
-//! while let Some(record) = reader.borrowed_record()? {
+//! while let Some(record) = reader.borrowed_entry()? {
 //!     for line in record.seq_lines() {
 //!         bases += line.len();
 //!     }
@@ -50,8 +51,7 @@
 //! use biorill_fasta::FastaReader;
 //!
 //! let mut reader = FastaReader::new(b">r1 sample\r\nAC\r\nGU\n".as_slice());
-//! let record = reader.borrowed_record()?.unwrap();
-//! let mut parts = record.parts();
+//! let mut parts = reader.borrowed_parts()?.unwrap();
 //! parts.seqid = b"r2";
 //!
 //! let mut output = Vec::new();
@@ -60,42 +60,37 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! # Format checks
+//! # Validation
 //!
-//! FASTA accepts both protein and nucleotide sequences. Call
-//! [`check_sequence()`](FastaRecord::check_sequence) when you require IUPAC nucleotides.
+//! FASTA accepts both protein and nucleotide sequences. Use
+//! [`check_format()`](FastaEntry::check_format) for structural checks or
+//! [`check_sequence()`](FastaEntry::check_sequence) to require IUPAC nucleotides.
+//! [`check()`](FastaEntry::check) runs both, in that order.
 //!
 //! [`FastaReader`] recognizes `>` at the start of a line as a new header and
 //! accepts LF and CRLF line endings. With ordinary FASTA input you can use
 //! the record directly. For performance, the reader skips checking for a stray
 //! `\r` at the end of the header text or the complete sequence body. If a file
 //! ends with `b"AC\r"`, the `\r` belongs to the sequence. Call
-//! [`FastaRecord::check_format`] if you need to reject it.
-//!
-//! [`FastaRecord::try_from_fields`] and [`FastaRecord::try_from_parts`] check
-//! the supplied values before encoding them. On success, the record passes
-//! [`FastaRecord::check_format`].
+//! [`FastaEntry::check_format`] if you need to reject it.
 //!
 //! ```
-//! use biorill_fasta::{FastaFields, FastaRecord};
+//! use biorill_fasta::FastaFields;
 //!
 //! let mut fields = FastaFields::new("r1", "AC\n>GT");
 //! assert!(fields.check_format().is_err()); // A line starting with '>' opens another record.
 //!
 //! fields.seq = "AC\nGT";
-//! let record = FastaRecord::try_from_fields(fields)?;
-//! record.check_format()?;
+//! fields.check()?;
 //! # Ok::<(), biorill_fasta::error::FastaError>(())
 //! ```
 //!
-//! [`FastaRecord::fields`] and [`FastaRecord::parts`] borrow the field bytes
+//! [`FastaEntry::fields`] and [`FastaEntry::parts`] borrow the field bytes
 //! without validating them. Both retain a trailing `\r` in the sequence body,
 //! so either view can fail its own format check before any edits.
 //!
 //! # Cargo features
 //!
-//! - `bytes` adds `bytes_mut_record()` to [`FastaReader`], supports `Bytes` and `BytesMut`
-//!   storage, and enables encoding into a `BufMut`.
 //! - `simdutf8` enables SIMD-accelerated UTF-8 checks during text conversions.
 //! - `nightly` uses `Read::read_buf` on nightly Rust. Reading owned `BytesMut` records
 //!   can be faster when the input source can fill fresh buffer space directly.
@@ -110,5 +105,5 @@ pub mod error;
 mod reader;
 mod utils;
 
-pub use self::domain::{FastaFields, FastaParts, FastaRecord, FastaSequence, RecordLayout};
+pub use self::domain::{FastaEntry, FastaFields, FastaParts, FastaSequence, RecordLayout};
 pub use self::reader::FastaReader;
