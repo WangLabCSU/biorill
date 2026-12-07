@@ -1,7 +1,8 @@
 pub(super) mod parser;
 mod vo;
 
+pub(crate) use self::vo::RecordLayout;
 pub use self::vo::{
-    Ends, KrakenOutputFields, KrakenOutputRecord, Lca, Lcas, Mapping, ReadEvidence, ReadHits,
-    ReadLength, Status,
+    KrakenOutputFields, KrakenOutputRecord, Lca, LcaList, Lcas, Mapping, ReadHits, SequenceEnds,
+    Status,
 };

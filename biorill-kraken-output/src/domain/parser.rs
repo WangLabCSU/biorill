@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use memchr::{memchr, memchr_iter, memmem};
 
-use super::vo::{ReadLength, RecordLayout, Status};
+use super::vo::{RecordLayout, SequenceEnds, Status};
 use crate::error::{KrakenOutputParseError, KrakenOutputReadError};
 
 const TAXID_MARKER: &[u8] = b"(taxid ";
@@ -25,13 +25,14 @@ impl ReadingState {
         self.offset
     }
 
-    fn finish_line(&mut self) {
+    pub(crate) fn finish_line(&mut self) {
         self.offset += 1;
         self.scanned = 0;
     }
 }
 
 pub(crate) enum ParsingStep {
+    // The reader commits a complete line after it accepts the requested representation.
     // consumed includes the line ending when one is present.
     Complete {
         consumed: usize,
@@ -97,7 +98,6 @@ impl KrakenOutputParser {
             line: state.offset + 1,
             source,
         })?;
-        state.finish_line();
         Ok(ParsingStep::Complete { consumed, layout })
     }
 
@@ -136,7 +136,7 @@ impl KrakenOutputParser {
             _ => return Err(KrakenOutputParseError::InvalidStatus),
         };
         let (taxid, term_end) = parse_taxon(&status, taxon)?;
-        let read_length = ReadLength::parse(length)?;
+        let read_length = SequenceEnds::parse(length)?;
         // Each count gives the number of consecutive k-mers with the same mapping.
         // Read the hit list "562:13 561:4 A:31 0:1 562:3" from left to right:
         //
@@ -203,12 +203,12 @@ fn parse_taxon(
 #[cfg(test)]
 mod tests {
     use super::{
-        KrakenOutputParseError, KrakenOutputParser, KrakenOutputReadError, ParsingStep, ReadLength,
-        ReadingState,
+        KrakenOutputParseError, KrakenOutputParser, KrakenOutputReadError, ParsingStep,
+        ReadingState, SequenceEnds,
     };
 
     #[test]
-    fn split_line_counts_once_and_consumes_only_through_its_newline() {
+    fn complete_line_awaits_acceptance_and_ends_at_its_newline() {
         let parser = KrakenOutputParser;
         let mut state = ReadingState::default();
         let buf = b"U\tr\t0\t1\t0:Q\r\nC\t";
@@ -223,7 +223,7 @@ mod tests {
         };
         assert_eq!(consumed, 13);
         assert_eq!(layout.hits, 8..11);
-        assert_eq!(state.offset(), 1);
+        assert_eq!(state.offset(), 0);
     }
 
     #[test]
@@ -278,7 +278,7 @@ mod tests {
             assert_eq!(&line[2..layout.seqid_end], b"r\xff");
             assert_eq!(&line[layout.taxid], b"562");
             assert_eq!(&line[layout.term.unwrap()], b"name (taxid 1)");
-            assert_eq!(layout.read_length, ReadLength::Paired(7, u64::MAX));
+            assert_eq!(layout.read_length, SequenceEnds::Paired(7, u64::MAX));
             assert_eq!(&line[layout.hits], b"0:Q");
         }
     }

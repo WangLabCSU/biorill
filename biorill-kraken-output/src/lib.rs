@@ -1,9 +1,11 @@
 //! Read [standard Kraken output] one read or read pair at a time.
 //!
 //! [`KrakenOutputRecord`] retains the original line. [`KrakenOutputFields`] stores
-//! the parsed classification. Both expose a [`Status`], sequence ID, decimal
-//! taxonomy ID, optional taxon name, [`ReadLength`], and the raw hit list.
-//! Call [`KrakenOutputRecord::parse_hits`] when you need k-mer mappings.
+//! the classification with hits grouped by read. Both expose the classification
+//! status, sequence ID, taxon, and read lengths, including in quick mode.
+//! Use [`KrakenOutputRecord::hitlist`] for the original fifth column or
+//! [`KrakenOutputFields::read_hits`] to borrow each mate's [`LcaList`].
+//! A list exposes its bytes and lets you iterate over mapping runs or reading frames.
 //!
 //! Use [`KrakenOutputReader::borrowed_record`] or [`KrakenOutputReader::borrowed_fields`]
 //! to borrow from the reader. Use [`KrakenOutputReader::owned_record`] or
@@ -36,7 +38,7 @@ pub mod error;
 mod reader;
 
 pub use self::domain::{
-    Ends, KrakenOutputFields, KrakenOutputRecord, Lca, Lcas, Mapping, ReadEvidence, ReadHits,
-    ReadLength, Status,
+    KrakenOutputFields, KrakenOutputRecord, Lca, LcaList, Lcas, Mapping, ReadHits, SequenceEnds,
+    Status,
 };
 pub use self::reader::KrakenOutputReader;

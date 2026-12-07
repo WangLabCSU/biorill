@@ -3,7 +3,8 @@ use std::str;
 
 use stringbytes::{FromUtf8Error, StringBytes, Utf8Error};
 
-use super::{KrakenOutputFields, ReadEvidence, ReadLength, Status};
+use super::read_hits::parse_hits;
+use super::{KrakenOutputFields, ReadHits, SequenceEnds, Status};
 use crate::error::HitListError;
 
 /// A classification for one sequence or read pair in standard Kraken output.
@@ -21,15 +22,16 @@ pub(crate) struct RecordLayout {
     pub status: Status,
     pub seqid_end: usize,
     pub taxid: Range<usize>,
-    pub read_length: ReadLength,
+    pub read_length: SequenceEnds<u64>,
     pub term: Option<Range<usize>>,
     pub hits: Range<usize>,
 }
 
 impl<'a> KrakenOutputRecord<&'a [u8]> {
-    /// Borrows the classification fields for the lifetime of the original input buffer.
+    /// Splits the hit list by mate and borrows the fields from the original input buffer.
+    /// Returns an error if the mate separators disagree with the read lengths.
     #[inline]
-    pub fn into_fields(self) -> KrakenOutputFields<&'a [u8]> {
+    pub fn into_fields(self) -> Result<KrakenOutputFields<&'a [u8]>, HitListError> {
         self.layout.fields(self.line)
     }
 }
@@ -74,9 +76,10 @@ impl<T: StringBytes> KrakenOutputRecord<T> {
         }
     }
 
-    /// Borrows the classification fields from the input line.
+    /// Borrows the fields and splits the hit list by mate. Returns an error if
+    /// the mate separators disagree with the read lengths.
     #[inline]
-    pub fn fields(&self) -> KrakenOutputFields<&[u8]> {
+    pub fn fields(&self) -> Result<KrakenOutputFields<&[u8]>, HitListError> {
         self.layout.fields(self.line.as_bytes())
     }
 
@@ -123,7 +126,7 @@ impl<T: StringBytes> KrakenOutputRecord<T> {
 
     /// Returns the length of the read or the lengths of both mates.
     #[inline]
-    pub fn read_length(&self) -> &ReadLength {
+    pub fn read_length(&self) -> &SequenceEnds<u64> {
         &self.layout.read_length
     }
 
@@ -135,10 +138,11 @@ impl<T: StringBytes> KrakenOutputRecord<T> {
     }
 
     /// Scans the hit list for mate separators and pairs each read length with its hits.
-    /// Invalid mate boundaries return an error. Individual runs are parsed by
-    /// [`ReadHits::lcas`](crate::ReadHits::lcas).
-    pub fn parse_hits(&self) -> Result<ReadEvidence<'_>, HitListError> {
-        ReadEvidence::parse(self.read_length(), self.taxid(), self.hitlist())
+    /// Quick-mode reads retain their lengths and have no hit list. A `0:0` column
+    /// returns each read's length with an empty [`LcaList::lcas`](crate::LcaList::lcas) iterator.
+    /// Invalid mate boundaries return an error.
+    pub fn parse_hits(&self) -> Result<SequenceEnds<ReadHits<&[u8]>>, HitListError> {
+        parse_hits(self.read_length(), self.taxid(), self.hitlist())
     }
 
     /// Borrows the complete line as bytes without copying.
@@ -191,20 +195,25 @@ impl<T: StringBytes> KrakenOutputRecord<T> {
 
 impl RecordLayout {
     #[inline]
-    fn fields<'a>(&self, line: &'a [u8]) -> KrakenOutputFields<&'a [u8]> {
+    fn fields<'a>(&self, line: &'a [u8]) -> Result<KrakenOutputFields<&'a [u8]>, HitListError> {
         // SAFETY: the parser located each range within this line and verified the
-        // one-byte status and first tab before the sequence ID.
+        // one-byte status, first tab, and ASCII taxonomy ID.
         unsafe {
-            KrakenOutputFields::new(
+            let taxid = line.get_unchecked(self.taxid.clone());
+            let read_hits = parse_hits(
+                &self.read_length,
+                str::from_utf8_unchecked(taxid),
+                line.get_unchecked(self.hits.clone()),
+            )?;
+            Ok(KrakenOutputFields::new(
                 self.status.clone(),
                 line.get_unchecked(2..self.seqid_end),
-                line.get_unchecked(self.taxid.clone()),
+                taxid,
                 self.term
                     .as_ref()
                     .map(|range| line.get_unchecked(range.clone())),
-                self.read_length.clone(),
-                line.get_unchecked(self.hits.clone()),
-            )
+                read_hits,
+            ))
         }
     }
 }
@@ -212,7 +221,7 @@ impl RecordLayout {
 #[cfg(test)]
 mod tests {
     use crate::KrakenOutputReader;
-    use crate::{ReadLength, Status};
+    use crate::{SequenceEnds, Status};
 
     #[test]
     fn owned_text_record_reuses_the_buffer_and_preserves_the_original_line() {
@@ -225,7 +234,10 @@ mod tests {
         let record = record.try_into_string_record().unwrap();
         assert_eq!(record.as_deref().into_inner().as_ptr(), ptr);
         assert_eq!(record.try_str_record().unwrap().taxid(), "2");
-        assert_eq!(record.fields().hitlist(), b"2:Q");
+        assert_eq!(
+            record.fields().unwrap().read_length(),
+            SequenceEnds::Paired(1, 2)
+        );
         assert_eq!(record.into_byte_vec_record().into_inner(), input);
     }
 
@@ -238,28 +250,37 @@ mod tests {
         assert_eq!(record.seqid(), b"read\xff");
         assert_eq!(record.term(), Some(b"Group (A)".as_slice()));
         assert_eq!(record.taxid(), "42949672960");
-        assert_eq!(record.read_length(), &ReadLength::Paired(0, 151));
+        assert_eq!(record.read_length(), &SequenceEnds::Paired(0, 151));
         let hits = b"0:0 |:| A:3 -:- 2:8";
         assert_eq!(record.hitlist(), hits);
-        let fields = record.fields();
-        assert_eq!(fields.hitlist(), hits);
+        let fields = record.fields().unwrap();
+        let SequenceEnds::Paired(Some(first), Some(second)) = fields.read_hits() else {
+            panic!("expected a hit list for each mate");
+        };
+        assert_eq!(first.as_bytes(), b"0:0");
+        assert_eq!(second.as_bytes(), b"A:3 -:- 2:8");
+        assert_eq!(first.as_bytes().as_ptr(), record.hitlist().as_ptr());
+        assert_eq!(second.as_bytes().as_ptr(), record.hitlist()[8..].as_ptr());
         assert_eq!(fields.taxid(), record.taxid());
         assert_eq!(fields.term(), record.term());
         assert_eq!(fields.status(), record.status());
-        assert_eq!(fields.read_length(), record.read_length());
+        assert_eq!(fields.read_length(), SequenceEnds::Paired(0, 151));
     }
 
     #[test]
     fn empty_columns_borrow_empty_slices_at_their_delimiters() {
         let mut reader = KrakenOutputReader::new(b"C\t\t(taxid 2)\t0\t\n".as_slice());
         let record = reader.borrowed_record().unwrap().unwrap();
-        let fields = record.fields();
+        let fields = record.fields().unwrap();
         assert_eq!(record.seqid(), b"");
         assert_eq!(fields.seqid(), b"");
         assert_eq!(record.term(), Some(b"".as_slice()));
         assert_eq!(record.taxid(), "2");
         assert_eq!(record.hitlist(), b"");
-        assert_eq!(fields.hitlist(), b"");
+        assert_eq!(
+            fields.read_hits(),
+            SequenceEnds::Single(Some(crate::LcaList::new(b"")))
+        );
     }
 
     #[test]
@@ -269,7 +290,7 @@ mod tests {
         assert!(!record.is_classified());
         assert_eq!(record.taxid(), "0");
         assert_eq!(record.term(), None);
-        assert_eq!(record.read_length(), &ReadLength::Single(72));
+        assert_eq!(record.read_length(), &SequenceEnds::Single(72));
         assert_eq!(record.hitlist(), b"0:Q");
     }
 }

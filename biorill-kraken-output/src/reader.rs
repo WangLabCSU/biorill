@@ -2,10 +2,10 @@ use std::io::{BufRead, Read};
 
 use bytesreader::policy::DefaultPolicy;
 use bytesreader::BytesReader;
-use stringbytes::StringBytes;
 
 use crate::domain::parser::{KrakenOutputParser, ParsingStep, ReadingState};
-use crate::error::KrakenOutputReadError;
+use crate::domain::RecordLayout;
+use crate::error::{HitListError, KrakenOutputReadError};
 use crate::{KrakenOutputFields, KrakenOutputRecord};
 
 /// Reads one classification per read or read pair from standard Kraken output.
@@ -15,7 +15,7 @@ use crate::{KrakenOutputFields, KrakenOutputRecord};
 /// LF, CRLF, and a final record without a newline are accepted.
 ///
 /// ```
-/// use biorill_kraken_output::{Ends, KrakenOutputReader, ReadEvidence, ReadLength};
+/// use biorill_kraken_output::{KrakenOutputReader, SequenceEnds};
 ///
 /// let input = b"C\tr1\tBacteria (taxid 2)\t98|94\t2:64 |:| 0:10\nU\tr2\t0\t50\t0:16\n";
 /// let mut reader = KrakenOutputReader::new(input.as_slice());
@@ -23,18 +23,22 @@ use crate::{KrakenOutputFields, KrakenOutputRecord};
 /// assert_eq!(pair.seqid(), b"r1");
 /// assert_eq!(pair.taxid(), "2");
 /// assert_eq!(pair.term(), Some(b"Bacteria".as_slice()));
-/// assert_eq!(pair.read_length(), &ReadLength::Paired(98, 94));
-/// let ReadEvidence::Hits(Ends::Paired(first, second)) = pair.parse_hits()? else {
+/// assert_eq!(pair.read_length(), &SequenceEnds::Paired(98, 94));
+/// let SequenceEnds::Paired(first, second) = pair.parse_hits()? else {
 ///     panic!("expected hits for both mates");
 /// };
 /// assert_eq!(first.length(), 98);
-/// assert_eq!(second.lcas().next().unwrap()?.kmer_count(), 10);
+/// let hits = second.hitlist().unwrap();
+/// assert_eq!(hits.as_bytes(), b"0:10");
+/// assert_eq!(hits.lcas().next().unwrap()?.kmer_count(), 10);
 /// assert!(!reader.borrowed_record()?.unwrap().is_classified());
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct KrakenOutputReader<R: Read + ?Sized> {
     parser: KrakenOutputParser,
     state: ReadingState,
+    // A returned record may still borrow these bytes until the next read.
+    consumed: usize,
     reader: BytesReader<R, DefaultPolicy>,
 }
 
@@ -50,6 +54,7 @@ impl<R: Read> KrakenOutputReader<R> {
         Self {
             parser: KrakenOutputParser,
             state: ReadingState::default(),
+            consumed: 0,
             reader: BytesReader::with_capacity(capacity.max(1), source),
         }
     }
@@ -74,7 +79,7 @@ impl<R: Read + ?Sized> KrakenOutputReader<R> {
     pub fn borrowed_record(
         &mut self,
     ) -> Result<Option<KrakenOutputRecord<&[u8]>>, KrakenOutputReadError> {
-        self.read_with(|line| line)
+        self.read_with(Ok)
     }
 
     /// Copies the next record into its own vector, or returns `None` at EOF.
@@ -83,20 +88,23 @@ impl<R: Read + ?Sized> KrakenOutputReader<R> {
     pub fn owned_record(
         &mut self,
     ) -> Result<Option<KrakenOutputRecord<Vec<u8>>>, KrakenOutputReadError> {
-        self.read_with(<[u8]>::to_vec)
+        Ok(self
+            .borrowed_record()?
+            .map(KrakenOutputRecord::into_byte_vec_record))
     }
 
     /// Borrows the parsed fields of the next classification, or returns `None` at EOF.
-    /// Returns the same errors as [`Self::borrowed_record`].
+    /// Splits paired hit lists and reports malformed mate separators on this line.
+    /// A failed read leaves the line available for retry.
     #[inline]
     pub fn borrowed_fields(
         &mut self,
     ) -> Result<Option<KrakenOutputFields<&[u8]>>, KrakenOutputReadError> {
-        Ok(self.borrowed_record()?.map(KrakenOutputRecord::into_fields))
+        self.read_with(KrakenOutputRecord::into_fields)
     }
 
     /// Reads the next classification, copying its text fields into owned byte vectors.
-    /// Returns the same errors as [`Self::borrowed_record`].
+    /// Returns the same errors as [`Self::borrowed_fields`].
     #[inline]
     pub fn owned_fields(
         &mut self,
@@ -106,17 +114,29 @@ impl<R: Read + ?Sized> KrakenOutputReader<R> {
             .map(KrakenOutputFields::into_byte_vec_fields))
     }
 
-    fn read_with<'a, T: StringBytes>(
+    fn read_with<'a, T>(
         &'a mut self,
-        take: impl FnOnce(&'a [u8]) -> T,
-    ) -> Result<Option<KrakenOutputRecord<T>>, KrakenOutputReadError> {
-        let finish = |reader: &'a mut BytesReader<R, DefaultPolicy>, consumed, layout| {
-            let buf = take(reader.take_view(..consumed, None));
-            // SAFETY: take borrows or copies the same bytes the parser used for layout.
-            Ok(Some(unsafe {
-                KrakenOutputRecord::from_parsed(buf, layout)
-            }))
+        convert: impl FnOnce(KrakenOutputRecord<&'a [u8]>) -> Result<T, HitListError>,
+    ) -> Result<Option<T>, KrakenOutputReadError> {
+        self.reader.consume(std::mem::take(&mut self.consumed));
+        let Some((consumed, layout)) = self.next_layout()? else {
+            return Ok(None);
         };
+        // SAFETY: the parser obtained the ranges and the line length from this buffer.
+        let record = unsafe {
+            KrakenOutputRecord::from_parsed(self.reader.buffer().get_unchecked(..consumed), layout)
+        };
+        let value = convert(record).map_err(|source| KrakenOutputReadError::Hits {
+            line: self.state.offset() + 1,
+            source,
+        })?;
+        // Commit only after the requested representation accepts the line.
+        self.state.finish_line();
+        self.consumed = consumed;
+        Ok(Some(value))
+    }
+
+    fn next_layout(&mut self) -> Result<Option<(usize, RecordLayout)>, KrakenOutputReadError> {
         loop {
             let line = self.state.offset() + 1;
             let read_error = |source| KrakenOutputReadError::Read { line, source };
@@ -126,7 +146,7 @@ impl<R: Read + ?Sized> KrakenOutputReader<R> {
             }
             match self.parser.parse(buf, &mut self.state)? {
                 ParsingStep::Complete { consumed, layout } => {
-                    return finish(&mut self.reader, consumed, layout);
+                    return Ok(Some((consumed, layout)));
                 }
                 ParsingStep::NeedMore => {
                     if self.reader.read_more().map_err(read_error)? == 0 {
@@ -135,7 +155,7 @@ impl<R: Read + ?Sized> KrakenOutputReader<R> {
                             .parse_eof(self.reader.buffer(), &mut self.state)?
                         {
                             ParsingStep::Complete { consumed, layout } => {
-                                finish(&mut self.reader, consumed, layout)
+                                Ok(Some((consumed, layout)))
                             }
                             ParsingStep::Eof => Ok(None),
                             ParsingStep::NeedMore | ParsingStep::Skip(_) => {
@@ -159,7 +179,7 @@ mod tests {
 
     use super::{KrakenOutputReadError, KrakenOutputReader};
     use crate::error::KrakenOutputParseError;
-    use crate::ReadLength;
+    use crate::SequenceEnds;
 
     #[test]
     fn buffer_boundaries_preserve_records_and_an_unterminated_final_line() {
@@ -197,7 +217,7 @@ mod tests {
     #[test]
     fn optional_hit_errors_leave_following_records_readable() {
         use crate::error::HitListError;
-        use crate::{Ends, Mapping, ReadEvidence};
+        use crate::Mapping;
 
         let input =
             b"C\ta\t2\t12\t2:1 |:| 0:1\nC\tb\t2\t12|10\t2:3 2:x |:| A:4\nU\tc\t0\t12\t0:Q\n";
@@ -211,13 +231,11 @@ mod tests {
             );
             let second = reader.owned_fields().unwrap().unwrap();
             let last = reader.borrowed_fields().unwrap().unwrap();
-            assert_eq!(last.parse_hits(), Ok(ReadEvidence::Quick(Ends::Single(12))));
-            let ReadEvidence::Hits(Ends::Paired(first, second)) = second.parse_hits().unwrap()
-            else {
+            assert_eq!(last.read_hits(), SequenceEnds::Single(None));
+            assert_eq!(second.read_length(), SequenceEnds::Paired(12, 10));
+            let SequenceEnds::Paired(Some(first), Some(second)) = second.read_hits() else {
                 panic!("expected per-mate hits");
             };
-            assert_eq!(first.length(), 12);
-            assert_eq!(second.length(), 10);
             let mut mappings = first.lcas();
             assert_eq!(mappings.next().unwrap().unwrap().kmer_count(), 3);
             assert_eq!(
@@ -228,6 +246,34 @@ mod tests {
                 second.lcas().next().unwrap().unwrap().mapping(),
                 &Mapping::Ambiguous
             );
+        }
+    }
+
+    #[test]
+    fn invalid_mate_boundaries_leave_the_raw_record_available() {
+        use crate::error::HitListError;
+
+        for ending in [b"\r\n".as_slice(), b""] {
+            let input = [b"\nC\tpair\t2\t98|94\t2:64".as_slice(), ending].concat();
+            for capacity in [1, input.len()] {
+                let mut reader = KrakenOutputReader::with_capacity(capacity, input.as_slice());
+                let first = reader.borrowed_fields().unwrap_err();
+                let retry = reader.owned_fields().unwrap_err();
+                for error in [first, retry] {
+                    assert!(matches!(
+                        error,
+                        KrakenOutputReadError::Hits {
+                            line: 2,
+                            source: HitListError::MissingMateSeparator,
+                        }
+                    ));
+                }
+                assert_eq!(reader.offset(), 1);
+                let record = reader.borrowed_record().unwrap().unwrap();
+                assert_eq!(record.hitlist(), b"2:64");
+                assert_eq!(reader.offset(), 2);
+                assert!(reader.borrowed_fields().unwrap().is_none());
+            }
         }
     }
 
@@ -319,8 +365,8 @@ mod tests {
         assert_eq!(second.seqid(), b"second");
         drop(reader);
         assert_eq!(first.seqid(), b"first");
-        assert_eq!(first.read_length(), &ReadLength::Paired(75, 72));
-        assert_eq!(first.hitlist(), b"2:Q");
+        assert_eq!(first.read_length(), SequenceEnds::Paired(75, 72));
+        assert_eq!(first.read_hits(), SequenceEnds::Paired(None, None));
     }
 
     #[test]

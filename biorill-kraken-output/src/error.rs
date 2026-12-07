@@ -17,6 +17,14 @@ pub enum KrakenOutputReadError {
         /// The underlying I/O error.
         source: io::Error,
     },
+    /// The read lengths and mate separators disagree.
+    #[error("Invalid Kraken hit list on line {line}. {source}")]
+    Hits {
+        /// One-based line number.
+        line: usize,
+        /// The reason the hit list could not be split by mate.
+        source: HitListError,
+    },
     /// A complete line could not be parsed.
     #[error("Invalid Kraken output on line {line}. {source}")]
     Parse {
