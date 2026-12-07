@@ -8,7 +8,7 @@ jobs:
     env:
       FEATURES: >-
         biorill/fasta biorill/fastq biorill/kraken-report biorill/kraken-output biorill/simdutf8
-        biorill-fasta/bytes biorill-fastq/bytes
+        biorill-fasta/bytes
     steps:
       - uses: actions/checkout@v4
         with:

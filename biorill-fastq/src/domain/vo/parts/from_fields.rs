@@ -1,5 +1,5 @@
-#[cfg(feature = "bytes")]
 use bytes::{Buf, Bytes, BytesMut};
+use memchr::memchr;
 use stringbytes::StringBytes;
 
 use super::FastqParts;
@@ -86,7 +86,7 @@ impl From<FastqFields<Vec<u8>>> for FastqParts<Vec<u8>> {
     /// keep their allocations.
     fn from(fields: FastqFields<Vec<u8>>) -> Self {
         let mut seqid = fields.header;
-        let description = match memchr::memchr(b' ', &seqid) {
+        let description = match memchr(b' ', &seqid) {
             Some(space) => {
                 let description = seqid.split_off(space + 1);
                 seqid.truncate(space);
@@ -103,7 +103,7 @@ impl From<FastqFields<String>> for FastqParts<String> {
     /// description into its own string. The other fields keep their allocations.
     fn from(fields: FastqFields<String>) -> Self {
         let mut seqid = fields.header;
-        let description = match seqid.find(' ') {
+        let description = match memchr(b' ', seqid.as_bytes()) {
             Some(space) => {
                 let description = seqid.split_off(space + 1);
                 seqid.truncate(space);
@@ -115,12 +115,11 @@ impl From<FastqFields<String>> for FastqParts<String> {
     }
 }
 
-#[cfg(feature = "bytes")]
 impl From<FastqFields<BytesMut>> for FastqParts<BytesMut> {
     /// Splits the header at the first ASCII space without copying field bytes.
     fn from(fields: FastqFields<BytesMut>) -> Self {
         let mut seqid = fields.header;
-        let description = match memchr::memchr(b' ', &seqid) {
+        let description = match memchr(b' ', &seqid) {
             Some(space) => {
                 let mut description = seqid.split_off(space);
                 description.advance(1);
@@ -132,12 +131,11 @@ impl From<FastqFields<BytesMut>> for FastqParts<BytesMut> {
     }
 }
 
-#[cfg(feature = "bytes")]
 impl From<FastqFields<Bytes>> for FastqParts<Bytes> {
     /// Splits the header at the first ASCII space without copying field bytes.
     fn from(fields: FastqFields<Bytes>) -> Self {
         let mut seqid = fields.header;
-        let description = match memchr::memchr(b' ', &seqid) {
+        let description = match memchr(b' ', &seqid) {
             Some(space) => {
                 let mut description = seqid.split_off(space);
                 description.advance(1);

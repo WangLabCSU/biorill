@@ -10,9 +10,11 @@
 //! [`FastqParts::new`] for a separate ID and description. Both accept the values
 //! as supplied. Entries, fields, and parts can all write FASTQ with LF endings.
 //!
-//! [`FastqReader::borrowed_entry`] and [`FastqReader::borrowed_fields`] borrow
-//! from the reader. To keep a read after advancing, use [`FastqReader::owned_entry`]
-//! or [`FastqReader::owned_fields`].
+//! [`FastqReader::borrowed_entry`], [`FastqReader::borrowed_fields`], and
+//! [`FastqReader::borrowed_parts`] borrow from the reader. To keep a read after
+//! advancing, use [`FastqReader::owned_entry`], [`FastqReader::owned_fields`],
+//! or [`FastqReader::owned_parts`]. [`FastqReader::bytes_mut_entry`] takes the
+//! completed entry as an owned [`bytes::BytesMut`] without copying its bytes.
 //!
 //! # Examples
 //!
@@ -37,8 +39,7 @@
 //! use biorill_fastq::FastqReader;
 //!
 //! let mut reader = FastqReader::new(b"@r1 sample\nAC\n+\n12\n".as_slice());
-//! let entry = reader.borrowed_entry()?.unwrap();
-//! let mut parts = entry.parts();
+//! let mut parts = reader.borrowed_parts()?.unwrap();
 //! parts.seqid = b"r2";
 //!
 //! let mut output = Vec::new();
@@ -77,8 +78,6 @@
 //!
 //! # Cargo features
 //!
-//! - `bytes` adds `bytes_mut_entry()` to [`FastqReader`], supports `Bytes` and `BytesMut`
-//!   storage, and enables encoding into a `BufMut`.
 //! - `simdutf8` enables SIMD-accelerated UTF-8 checks during text conversions.
 //! - `nightly` uses `Read::read_buf` on nightly Rust. Reading owned `BytesMut` records
 //!   can be faster when the input source can fill fresh buffer space directly.

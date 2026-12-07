@@ -2,10 +2,10 @@ use std::fmt;
 use std::io::{self, Write};
 use std::ops::Deref;
 
-#[cfg(feature = "bytes")]
 use bytes::{BufMut, Bytes, BytesMut};
 use stringbytes::StringBytes;
 
+mod from;
 mod from_entry;
 mod from_fields;
 
@@ -180,15 +180,13 @@ impl<T: StringBytes> FastqParts<T> {
     }
 
     /// Converts each field to [`Bytes`]. Storage reuse follows [`StringBytes::into_bytes`].
-    /// For [`BytesMut`] fields, [`FastqParts::freeze`] avoids copying.
-    #[cfg(feature = "bytes")]
+    /// Use [`From`] to convert `FastqParts<BytesMut>` without copying.
     #[inline]
     pub fn into_bytes_parts(self) -> FastqParts<Bytes> {
         self.map_fields(|value| Bytes::from(value.into_bytes()))
     }
 
     /// Converts each field to [`BytesMut`]. Storage reuse follows [`StringBytes::into_bytes`].
-    #[cfg(feature = "bytes")]
     #[inline]
     pub fn into_bytes_mut_parts(self) -> FastqParts<BytesMut> {
         self.map_fields(|value| BytesMut::from(Bytes::from(value.into_bytes())))
@@ -261,7 +259,6 @@ impl<T: StringBytes> FastqParts<T> {
     ///
     /// # Panics
     /// Panics if the buffer cannot hold the record.
-    #[cfg(feature = "bytes")]
     pub fn encode_into_buf<B: BufMut + ?Sized>(&self, buf: &mut B) {
         encode::encode_into_buf(
             self.seqid.as_bytes(),
@@ -271,28 +268,6 @@ impl<T: StringBytes> FastqParts<T> {
             self.qual.as_bytes(),
             buf,
         )
-    }
-}
-
-impl<'a, T: StringBytes> From<&'a FastqParts<T>> for FastqParts<&'a [u8]> {
-    fn from(parts: &'a FastqParts<T>) -> Self {
-        parts.as_byte_slice_parts()
-    }
-}
-
-#[cfg(feature = "bytes")]
-impl FastqParts<BytesMut> {
-    /// Freezes all five buffers without copying their contents.
-    #[inline]
-    pub fn freeze(self) -> FastqParts<Bytes> {
-        self.map_fields(BytesMut::freeze)
-    }
-}
-
-#[cfg(feature = "bytes")]
-impl From<FastqParts<BytesMut>> for FastqParts<Bytes> {
-    fn from(parts: FastqParts<BytesMut>) -> Self {
-        parts.freeze()
     }
 }
 
@@ -325,12 +300,9 @@ mod tests {
         encoded.clear();
         parts.write(&mut encoded).unwrap();
         assert_eq!(encoded, expected);
-        #[cfg(feature = "bytes")]
-        {
-            encoded.clear();
-            parts.encode_into_buf(&mut encoded);
-            assert_eq!(encoded, expected);
-        }
+        encoded.clear();
+        parts.encode_into_buf(&mut encoded);
+        assert_eq!(encoded, expected);
     }
 
     #[test]

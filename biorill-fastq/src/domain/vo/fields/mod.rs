@@ -2,10 +2,10 @@ use std::fmt;
 use std::io::{self, Write};
 use std::ops::Deref;
 
-#[cfg(feature = "bytes")]
 use bytes::{BufMut, Bytes, BytesMut};
 use stringbytes::StringBytes;
 
+mod from;
 mod from_entry;
 
 use super::encode;
@@ -294,9 +294,7 @@ impl<T: StringBytes> FastqFields<T> {
     /// Converts all fields to [`Bytes`], consuming `self`.
     /// Reuses storage where possible and copies otherwise.
     /// See [`StringBytes::into_bytes`] for the costs of each storage type.
-    /// Use [`FastqFields::freeze`] to convert `BytesMut` fields without copying.
-    ///
-    /// Available with the `bytes` feature.
+    /// Use [`From`] to convert `FastqFields<BytesMut>` without copying.
     ///
     /// ```
     /// use biorill_fastq::FastqFields;
@@ -306,7 +304,6 @@ impl<T: StringBytes> FastqFields<T> {
     /// assert_eq!(fields.seq.as_ref(), b"AC");
     /// ```
     #[inline]
-    #[cfg(feature = "bytes")]
     pub fn into_bytes_fields(self) -> FastqFields<Bytes> {
         self.map_fields(|value| Bytes::from(value.into_bytes()))
     }
@@ -314,8 +311,6 @@ impl<T: StringBytes> FastqFields<T> {
     /// Converts the fields to owned mutable byte buffers, consuming `self`.
     /// Reuses storage where possible and copies otherwise.
     /// See [`StringBytes::into_bytes`] for the costs of each storage type.
-    ///
-    /// Available with the `bytes` feature.
     ///
     /// ```
     /// use biorill_fastq::FastqReader;
@@ -327,7 +322,6 @@ impl<T: StringBytes> FastqFields<T> {
     /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
     /// ```
     #[inline]
-    #[cfg(feature = "bytes")]
     pub fn into_bytes_mut_fields(self) -> FastqFields<BytesMut> {
         // Bytes takes ownership of the vector; converting that unique Bytes
         // into BytesMut transfers the allocation without copying its data.
@@ -445,12 +439,9 @@ impl<T: StringBytes> FastqFields<T> {
     /// Appends the record to `buf` in the same FASTQ format as [`Self::write`].
     /// Copies the field contents into the buffer.
     ///
-    /// Available with the `bytes` feature.
-    ///
     /// # Panics
     /// Panics if `buf` cannot accept the fields. A prefix may already have been appended.
     #[inline]
-    #[cfg(feature = "bytes")]
     pub fn encode_into_buf<B: BufMut + ?Sized>(&self, buf: &mut B) {
         encode::encode_into_buf(
             self.header.as_bytes(),
@@ -463,61 +454,15 @@ impl<T: StringBytes> FastqFields<T> {
     }
 }
 
-impl<'a, T: StringBytes> From<&'a FastqFields<T>> for FastqFields<&'a [u8]> {
-    /// Borrows the fields as byte slices without allocating or copying.
-    /// Replacing fields in the result does not change `field`.
-    ///
-    /// ```
-    /// use biorill_fastq::FastqFields;
-    ///
-    /// let fields = FastqFields::new("r", "AC", "", "12");
-    /// let view: FastqFields<&[u8]> = (&fields).into();
-    /// assert_eq!(view.seq, b"AC");
-    /// assert_eq!(view.seq.as_ptr(), fields.seq.as_ptr());
-    /// ```
-    fn from(fields: &'a FastqFields<T>) -> Self {
-        fields.as_byte_slice_fields()
-    }
-}
-
-#[cfg(feature = "bytes")]
-impl FastqFields<BytesMut> {
-    /// Converts each field to [`Bytes`], consuming `self` without copying field
-    /// bytes or revalidating them.
-    ///
-    /// Available with the `bytes` feature.
-    ///
-    /// ```
-    /// use biorill_fastq::{FastqFields, FastqReader};
-    /// use bytes::BytesMut;
-    ///
-    /// let mut reader = FastqReader::new(b"@r\nAC\n+\n12\n".as_slice());
-    /// let fields: FastqFields<BytesMut> = reader.bytes_mut_entry()?.unwrap().split_bytes_mut_fields();
-    /// let fields = fields.freeze();
-    /// assert_eq!(fields.seq.as_ref(), b"AC");
-    /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
-    /// ```
-    #[inline]
-    pub fn freeze(self) -> FastqFields<Bytes> {
-        self.map_fields(BytesMut::freeze)
-    }
-}
-
-#[cfg(feature = "bytes")]
-impl From<FastqFields<BytesMut>> for FastqFields<Bytes> {
-    /// Converts each field to `Bytes` without copying its bytes.
-    /// Equivalent to [`FastqFields::freeze`].
-    fn from(fields: FastqFields<BytesMut>) -> Self {
-        fields.freeze()
-    }
-}
-
-impl<T: StringBytes + fmt::Display> fmt::Display for FastqFields<T> {
+impl<T: fmt::Display> fmt::Display for FastqFields<T> {
     /// Formats the supplied fields with FASTQ markers and LF endings.
     /// Keeps the full header verbatim.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "@{}", self.header)?;
-        write!(formatter, "\n{}\n+{}\n{}\n", self.seq, self.sep, self.qual,)
+        write!(
+            formatter,
+            "@{}\n{}\n+{}\n{}\n",
+            self.header, self.seq, self.sep, self.qual,
+        )
     }
 }
 
@@ -529,7 +474,6 @@ mod tests {
     use std::rc::Rc;
     use std::sync::Arc;
 
-    #[cfg(feature = "bytes")]
     use bytes::{BufMut, Bytes, BytesMut};
     use stringbytes::{StringBytes, Utf8Error};
 
@@ -545,7 +489,6 @@ mod tests {
         assert_eq!(boxed.as_byte_slice_fields(), sample_fields());
     }
 
-    #[cfg(feature = "bytes")]
     #[test]
     fn into_bytes_fields_reuses_vectors_with_or_without_spare_capacity() {
         for spare in [0, 32] {
@@ -560,7 +503,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "bytes")]
     #[test]
     fn into_bytes_mut_fields_reuses_vectors_with_or_without_spare_capacity() {
         for spare in [0, 32] {
@@ -574,13 +516,12 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "bytes")]
     #[test]
-    fn freeze_reuses_split_field_storage() {
+    fn shared_fields_reuse_mutable_field_storage() {
         let input = b"@read1 note\r\nA\xff\r\n+read1\r\n12";
         let mut reader = crate::FastqReader::new(input.as_slice());
         let record = reader.bytes_mut_entry().unwrap().unwrap();
-        let fields: FastqFields<BytesMut> = record.split_bytes_mut_fields();
+        let fields: FastqFields<BytesMut> = record.into();
         let pointers = field_pointers(&fields);
         let frozen: FastqFields<Bytes> = fields.into();
         drop(reader);
@@ -1205,7 +1146,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "bytes")]
     #[test]
     fn encode_into_buf_appends_to_growable_buffers() {
         for (header, expected) in [
@@ -1229,7 +1169,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "bytes")]
     #[test]
     fn encode_into_buf_fills_fixed_and_chained_buffers() {
         let fields = FastqFields::new("r", "AC", "", "12");
@@ -1248,7 +1187,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "bytes")]
     #[test]
     fn encode_into_buf_panics_when_a_fixed_buffer_is_too_small() {
         let fields = FastqFields::new("r", "AC", "", "12");

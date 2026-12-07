@@ -1,6 +1,5 @@
 use std::io::{self, Write};
 
-#[cfg(feature = "bytes")]
 use bytes::BufMut;
 
 #[inline]
@@ -60,7 +59,6 @@ pub(super) fn encode_into_vec(
     buf.push(b'\n');
 }
 
-#[cfg(feature = "bytes")]
 #[inline]
 pub(super) fn encode_into_buf<B: BufMut + ?Sized>(
     maybe_seqid: &[u8],

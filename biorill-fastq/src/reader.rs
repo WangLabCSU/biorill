@@ -1,6 +1,5 @@
 use std::io::{BufRead, Read};
 
-#[cfg(feature = "bytes")]
 use bytes::BytesMut;
 use bytesreader::policy::DefaultPolicy;
 use bytesreader::BytesReader;
@@ -8,7 +7,7 @@ use stringbytes::StringBytes;
 
 use super::domain::parser::{FastqParser, ParsedRecord, ParsingStep, ReadingState};
 use crate::error::FastqReadError;
-use crate::{FastqEntry, FastqFields};
+use crate::{FastqEntry, FastqFields, FastqParts};
 
 /// A buffered reader for four-line FASTQ records.
 ///
@@ -20,11 +19,11 @@ use crate::{FastqEntry, FastqFields};
 ///
 /// Use [`Self::borrowed_entry`] to borrow records, or [`Self::owned_entry`] to copy
 /// them into owned storage that can outlive the reader.
-/// With the `bytes` feature, `bytes_mut_entry` returns an owned `BytesMut` record
+/// [`Self::bytes_mut_entry`] returns an owned [`BytesMut`] record
 /// without copying the completed record's bytes.
-/// Use [`Self::borrowed_fields`] to borrow fields directly, or [`Self::owned_fields`]
-/// to copy them into independent byte vectors. [`FastqEntry::fields`] borrows
-/// fields from a record.
+/// To keep the header whole, use [`Self::borrowed_fields`] or [`Self::owned_fields`].
+/// To get the sequence ID and description separately, use [`Self::borrowed_parts`]
+/// or [`Self::owned_parts`].
 /// Reading again after a parse error retries the same input. Input may resume
 /// with a new record after EOF; the byte offset continues.
 ///
@@ -105,8 +104,6 @@ impl<R: Read> FastqReader<R> {
     /// Taking the completed record does not copy its bytes, but may allocate.
     /// Reading may allocate and copy data.
     ///
-    /// Available with the `bytes` feature.
-    ///
     /// # Errors
     /// Returns the same errors as [`Self::borrowed_entry`].
     ///
@@ -119,7 +116,6 @@ impl<R: Read> FastqReader<R> {
     /// assert_eq!(record.seq(), b"AC");
     /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
     /// ```
-    #[cfg(feature = "bytes")]
     #[inline]
     pub fn bytes_mut_entry(&mut self) -> Result<Option<FastqEntry<BytesMut>>, FastqReadError> {
         self.read_with(|reader, consumed| reader.take_bytes(..consumed, None))
@@ -171,6 +167,27 @@ impl<R: Read> FastqReader<R> {
         Ok(self
             .borrowed_fields()?
             .map(FastqFields::into_byte_vec_fields))
+    }
+
+    /// Borrows the next record's five components. The first ASCII space in the
+    /// header separates the sequence ID from the description.
+    /// The slices borrow the reader's buffer. Returns `None` at EOF.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::borrowed_entry`].
+    #[inline]
+    pub fn borrowed_parts(&mut self) -> Result<Option<FastqParts<&[u8]>>, FastqReadError> {
+        Ok(self.borrowed_entry()?.map(FastqParts::from))
+    }
+
+    /// Copies the five components returned by [`Self::borrowed_parts`] into
+    /// independent vectors. They can outlive the reader. Returns `None` at EOF.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::borrowed_entry`].
+    #[inline]
+    pub fn owned_parts(&mut self) -> Result<Option<FastqParts<Vec<u8>>>, FastqReadError> {
+        Ok(self.borrowed_entry()?.map(FastqParts::from))
     }
 
     // Retain incomplete input, refill on request, and consume skipped lines.
@@ -265,6 +282,42 @@ mod tests {
         assert_eq!(record.into_parts().0, b"@next\nG\n+\n3");
         assert_eq!(reader.offset(), input.len() as u64);
         assert!(reader.borrowed_fields().unwrap().is_none());
+    }
+
+    #[test]
+    fn borrowed_parts_points_into_the_reader_buffer() {
+        let input = b"@r  note\nAX\n+r\n!\n";
+        let mut reader = FastqReader::with_capacity(input.len(), input.as_slice());
+        reader.reader.read_more().unwrap();
+        let start = reader.reader.buffer().as_ptr();
+        let parts = reader.borrowed_parts().unwrap().unwrap();
+        assert_eq!(
+            parts,
+            FastqParts::new(b"r".as_slice(), b" note", b"AX", b"r", b"!")
+        );
+        assert_eq!(parts.seqid.as_ptr(), start.wrapping_add(1));
+        assert_eq!(parts.description.as_ptr(), start.wrapping_add(3));
+        assert_eq!(parts.seq.as_ptr(), start.wrapping_add(9));
+        assert_eq!(reader.offset(), input.len() as u64);
+        assert!(reader.borrowed_parts().unwrap().is_none());
+    }
+
+    #[test]
+    fn owned_parts_survive_reading_the_next_record_and_dropping_the_reader() {
+        let mut reader = FastqReader::with_capacity(
+            2,
+            b"@first note\r\nAC\r\n+first\r\n!!\r\n@next\nG\n+\n#".as_slice(),
+        );
+        let first = reader.owned_parts().unwrap().unwrap();
+        let next = reader.borrowed_parts().unwrap().unwrap();
+        assert_eq!(next.seqid, b"next");
+        assert!(next.description.is_empty());
+        assert!(reader.owned_parts().unwrap().is_none());
+        drop(reader);
+        assert_eq!(
+            first.as_byte_slice_parts(),
+            FastqParts::new(b"first".as_slice(), b"note", b"AC", b"first", b"!!")
+        );
     }
 
     #[test]
@@ -696,7 +749,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "bytes")]
     #[test]
     fn bytes_records_survive_refills_and_dropping_the_reader() {
         let first = b"@first note\r\nAC\r\n+first\r\n12\r\n";
