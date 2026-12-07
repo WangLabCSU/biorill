@@ -52,7 +52,7 @@ pub(crate) fn check_seqid(seqid: &[u8], description: &[u8]) -> Result<(), Format
 }
 
 #[inline(always)]
-pub(crate) fn check_fastq_sequence(sequence: &[u8]) -> Result<(), FastqError> {
+pub(crate) fn check_sequence(sequence: &[u8]) -> Result<(), FastqError> {
     static IUPAC_SHUFTI: LazyLock<Shufti> = LazyLock::new(|| {
         Shufti::with_case(true, IUPAC_NUCLEOBASES)
             .expect("IUPAC alphabet fits in Shufti's ASCII groups")
@@ -91,7 +91,7 @@ pub(crate) fn check_equal_seq_and_qual(
 
 #[cfg(test)]
 mod tests {
-    use super::check_fastq_sequence;
+    use super::check_sequence;
     use crate::error::FastqError;
 
     #[test]
@@ -99,7 +99,7 @@ mod tests {
         const IUPAC: &[u8] = b"ACGTURYSWKMBDHVNacgturyswkmbdhvn";
         for length in [0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 150] {
             let mut sequence: Vec<u8> = IUPAC.iter().copied().cycle().take(length).collect();
-            assert!(check_fastq_sequence(&sequence).is_ok());
+            assert!(check_sequence(&sequence).is_ok());
             for index in 0..length {
                 let original = sequence[index];
                 for byte in 0..=u8::MAX {
@@ -109,7 +109,7 @@ mod tests {
                     } else {
                         Err(FastqError::Sequence { index, byte })
                     };
-                    assert_eq!(check_fastq_sequence(&sequence), expected, "{index}: {byte}");
+                    assert_eq!(check_sequence(&sequence), expected, "{index}: {byte}");
                 }
                 sequence[index] = original;
             }
@@ -121,11 +121,11 @@ mod tests {
         let alphabet = b"ACGTURYSWKMBDHVNacgturyswkmbdhvn";
         for length in [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 500] {
             let mut sequence: Vec<u8> = alphabet.iter().copied().cycle().take(length).collect();
-            assert!(check_fastq_sequence(&sequence).is_ok());
+            assert!(check_sequence(&sequence).is_ok());
             for position in 0..length {
                 sequence[length - 1] = b'x';
                 sequence[position] = b'?';
-                let error = check_fastq_sequence(&sequence).unwrap_err();
+                let error = check_sequence(&sequence).unwrap_err();
                 assert_eq!(
                     error,
                     FastqError::Sequence {

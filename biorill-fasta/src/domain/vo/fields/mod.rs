@@ -105,13 +105,13 @@ impl<T: StringBytes> FastaFields<T> {
     /// assert_eq!(error, FastaError::Sequence { index: 3, byte: b'>' });
     /// ```
     pub fn check_seq(&self) -> Result<(), FastaError> {
-        check::check_fasta_seq(self.seq.as_bytes()).map_err(FastaError::from)
+        check::check_seq(self.seq.as_bytes()).map_err(FastaError::from)
     }
 
     /// Checks for IUPAC nucleotide symbols, ignoring ASCII case.
     /// Reports the first invalid byte and its offset in the stored sequence, including line endings.
     pub fn check_sequence(&self) -> Result<(), FastaError> {
-        check::check_fasta_sequence(self.seq.as_bytes())
+        check::check_sequence(self.seq.as_bytes())
     }
 
     /// Borrows each field through one level of dereference.

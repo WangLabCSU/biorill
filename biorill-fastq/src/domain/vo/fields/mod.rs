@@ -11,7 +11,7 @@ mod from_entry;
 use super::{encode, Quality, QualityEncoding};
 use crate::error::{FastqError, FieldFromUtf8Error, FieldUtf8Error};
 use crate::utils::check::{
-    check_equal_seq_and_qual, check_fastq_sequence, check_quality, check_single_line,
+    check_equal_seq_and_qual, check_quality, check_sequence, check_single_line,
 };
 use crate::utils::header;
 
@@ -201,7 +201,7 @@ impl<T: StringBytes> FastqFields<T> {
     /// ```
     #[inline]
     pub fn check_sequence(&self) -> Result<(), FastqError> {
-        check_fastq_sequence(self.seq.as_bytes())
+        check_sequence(self.seq.as_bytes())
     }
 
     /// Checks that quality bytes are in the Phred+33 range `!` through `~` (33–126).

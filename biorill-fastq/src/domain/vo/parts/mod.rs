@@ -158,7 +158,7 @@ impl<T: StringBytes> FastqParts<T> {
 
     /// Checks the sequence for IUPAC nucleotide symbols.
     pub fn check_sequence(&self) -> Result<(), FastqError> {
-        check::check_fastq_sequence(self.seq.as_bytes())
+        check::check_sequence(self.seq.as_bytes())
     }
 
     /// Checks the quality scores for printable Phred+33 bytes.

@@ -158,7 +158,7 @@ impl<T: StringBytes> FastaEntry<T> {
     /// Checks each sequence line for IUPAC nucleotides, ignoring ASCII case.
     /// Reports the first invalid byte and its offset in [`Self::seq`].
     pub fn check_sequence(&self) -> Result<(), FastaError> {
-        check::check_fasta_sequence(self.seq())
+        check::check_sequence(self.seq())
     }
 
     /// Borrows the complete record as a slice-backed record.

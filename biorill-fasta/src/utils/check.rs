@@ -49,7 +49,7 @@ pub(crate) fn check_seqid(seqid: &[u8], description: &[u8]) -> Result<(), Format
 }
 
 #[inline(always)]
-pub(crate) fn check_fasta_seq(sequence: &[u8]) -> Result<(), FormatError> {
+pub(crate) fn check_seq(sequence: &[u8]) -> Result<(), FormatError> {
     if let Some(index) = find_header_marker(sequence) {
         return Err(FormatError::UnexpectedGt {
             field: "seq",
@@ -77,7 +77,7 @@ fn find_header_marker(sequence: &[u8]) -> Option<usize> {
 }
 
 #[inline(always)]
-pub(crate) fn check_fasta_sequence(sequence: &[u8]) -> Result<(), FastaError> {
+pub(crate) fn check_sequence(sequence: &[u8]) -> Result<(), FastaError> {
     static IUPAC_WITH_LF: LazyLock<Shufti> = LazyLock::new(|| {
         let mut alphabet = [b'\n'; IUPAC_NUCLEOBASES.len() + 1];
         alphabet[1..].copy_from_slice(IUPAC_NUCLEOBASES);
@@ -107,13 +107,13 @@ pub(crate) fn check_fasta_sequence(sequence: &[u8]) -> Result<(), FastaError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_fasta_seq, check_fasta_sequence};
+    use super::{check_seq, check_sequence};
     use crate::error::{FastaError, FormatError};
 
     #[test]
     fn wrapped_sequence_format_reports_the_first_marker_at_a_line_start() {
         assert!(matches!(
-            check_fasta_seq(b"A>B\r>C\r\nG>T\n\n>next"),
+            check_seq(b"A>B\r>C\r\nG>T\n\n>next"),
             Err(FormatError::UnexpectedGt {
                 field: "seq",
                 index: 13
@@ -125,7 +125,7 @@ mod tests {
     fn wrapped_nucleotide_check_reports_the_first_invalid_byte_after_many_lf_lines() {
         let mut sequence = b"acgturyswkmbdhvn\n".repeat(16);
         sequence.extend_from_slice(b"*X");
-        let error = check_fasta_sequence(&sequence).unwrap_err();
+        let error = check_sequence(&sequence).unwrap_err();
         assert_eq!(
             error,
             FastaError::Sequence {
@@ -143,7 +143,7 @@ mod tests {
             (b"AC\r\nGU\r", 6),
             (b"AC\nGU\r\r\n", 5),
         ] {
-            let error = check_fasta_sequence(sequence).unwrap_err();
+            let error = check_sequence(sequence).unwrap_err();
             assert_eq!(
                 error,
                 FastaError::Sequence {
@@ -156,7 +156,7 @@ mod tests {
 
     #[test]
     fn sequence_error_offset_includes_crlf_and_blank_lines() {
-        let error = check_fasta_sequence(b"AC\r\n\nG*\nX").unwrap_err();
+        let error = check_sequence(b"AC\r\n\nG*\nX").unwrap_err();
         assert_eq!(
             error,
             FastaError::Sequence {
@@ -168,6 +168,6 @@ mod tests {
 
     #[test]
     fn consecutive_crlf_endings_are_accepted() {
-        assert!(check_fasta_sequence(b"acgu\r\n\r\nN\r\n").is_ok());
+        assert!(check_sequence(b"acgu\r\n\r\nN\r\n").is_ok());
     }
 }

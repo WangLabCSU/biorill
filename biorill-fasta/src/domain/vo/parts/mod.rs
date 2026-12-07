@@ -99,12 +99,12 @@ impl<T: StringBytes> FastaParts<T> {
     /// Rejects a line starting with `>` or a sequence field ending in `\r`.
     /// LF and CRLF line endings are accepted.
     pub fn check_seq(&self) -> Result<(), FastaError> {
-        check::check_fasta_seq(self.seq.as_bytes()).map_err(FastaError::from)
+        check::check_seq(self.seq.as_bytes()).map_err(FastaError::from)
     }
 
     /// Checks all sequence lines for IUPAC nucleotide symbols, ignoring ASCII case.
     pub fn check_sequence(&self) -> Result<(), FastaError> {
-        check::check_fasta_sequence(self.seq.as_bytes())
+        check::check_sequence(self.seq.as_bytes())
     }
 
     /// Borrows all three fields as byte slices without copying.

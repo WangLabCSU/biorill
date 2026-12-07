@@ -12,7 +12,7 @@ use super::parts::FastqParts;
 use super::{Quality, QualityEncoding};
 use crate::error::FastqError;
 use crate::utils::check::{
-    check_equal_seq_and_qual, check_fastq_sequence, check_quality, check_trailing_cr,
+    check_equal_seq_and_qual, check_quality, check_sequence, check_trailing_cr,
 };
 use crate::utils::header;
 
@@ -266,7 +266,7 @@ impl<T: StringBytes> FastqEntry<T> {
     /// Reports the first invalid byte and its zero-based position in the sequence.
     #[inline]
     pub fn check_sequence(&self) -> Result<(), FastqError> {
-        check_fastq_sequence(self.seq())
+        check_sequence(self.seq())
     }
 
     /// Checks that quality bytes are in the Phred+33 range `!` through `~` (33–126).
