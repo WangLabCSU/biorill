@@ -10,6 +10,13 @@ impl<'a, T: StringBytes> From<&'a FastqParts<T>> for FastqParts<&'a [u8]> {
     }
 }
 
+impl_cow_conversions!(
+    FastqParts,
+    [u8] => Vec<u8>,
+    str => String,
+    |parts| parts.map_fields(Into::into),
+);
+
 impl From<FastqParts<BytesMut>> for FastqParts<Bytes> {
     /// Takes each mutable component as shared bytes without copying its contents.
     #[inline]

@@ -45,18 +45,21 @@
 //! # Ok::<(), biorill_fasta::error::FastaReadError>(())
 //! ```
 //!
-//! Replace the sequence ID and write the record with its original description and wrapping.
+//! Append a suffix to the ID while keeping the other fields borrowed. Calling
+//! [`Cow::to_mut`](std::borrow::Cow::to_mut) copies only the ID here.
 //!
 //! ```
-//! use biorill_fasta::FastaReader;
+//! use std::borrow::Cow;
+//! use biorill_fasta::{FastaParts, FastaReader};
 //!
 //! let mut reader = FastaReader::new(b">r1 sample\r\nAC\r\nGU\n".as_slice());
-//! let mut parts = reader.borrowed_parts()?.unwrap();
-//! parts.seqid = b"r2";
+//! let mut parts: FastaParts<Cow<'_, [u8]>> = reader.borrowed_parts()?.unwrap().into();
+//! parts.seqid.to_mut().extend_from_slice(b"/1");
+//! assert!(matches!(parts.seq, Cow::Borrowed(_)));
 //!
 //! let mut output = Vec::new();
 //! parts.write(&mut output)?;
-//! assert_eq!(output, b">r2 sample\nAC\nGU\n");
+//! assert_eq!(output, b">r1/1 sample\nAC\nGU\n");
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!

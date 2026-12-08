@@ -33,18 +33,21 @@
 //! # Ok::<(), biorill_fastq::error::FastqReadError>(())
 //! ```
 //!
-//! Read an entry and write it with a new ID.
+//! Append a suffix to the ID while keeping the other fields borrowed. Calling
+//! [`Cow::to_mut`](std::borrow::Cow::to_mut) copies only the ID here.
 //!
 //! ```
-//! use biorill_fastq::FastqReader;
+//! use std::borrow::Cow;
+//! use biorill_fastq::{FastqParts, FastqReader};
 //!
 //! let mut reader = FastqReader::new(b"@r1 sample\nAC\n+\n12\n".as_slice());
-//! let mut parts = reader.borrowed_parts()?.unwrap();
-//! parts.seqid = b"r2";
+//! let mut parts: FastqParts<Cow<'_, [u8]>> = reader.borrowed_parts()?.unwrap().into();
+//! parts.seqid.to_mut().extend_from_slice(b"/1");
+//! assert!(matches!(parts.seq, Cow::Borrowed(_)));
 //!
 //! let mut output = Vec::new();
 //! parts.write(&mut output)?;
-//! assert_eq!(output, b"@r2 sample\nAC\n+\n12\n");
+//! assert_eq!(output, b"@r1/1 sample\nAC\n+\n12\n");
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!

@@ -10,6 +10,13 @@ impl<'a, T: StringBytes> From<&'a FastaParts<T>> for FastaParts<&'a [u8]> {
     }
 }
 
+impl_cow_conversions!(
+    FastaParts,
+    [u8] => Vec<u8>,
+    str => String,
+    |parts| parts.map_fields(Into::into),
+);
+
 impl From<FastaParts<BytesMut>> for FastaParts<Bytes> {
     /// Takes each mutable component as shared bytes without copying its contents.
     #[inline]

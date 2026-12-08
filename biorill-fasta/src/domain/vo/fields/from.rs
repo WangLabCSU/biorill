@@ -21,6 +21,13 @@ impl<'a, T: StringBytes> From<&'a FastaFields<T>> for FastaFields<&'a [u8]> {
     }
 }
 
+impl_cow_conversions!(
+    FastaFields,
+    [u8] => Vec<u8>,
+    str => String,
+    |fields| fields.map_fields(Into::into),
+);
+
 impl From<FastaFields<BytesMut>> for FastaFields<Bytes> {
     /// Takes each mutable field as shared bytes without copying its contents.
     ///
@@ -106,3 +113,24 @@ macro_rules! try_string_from {
 }
 
 try_string_from!(Vec<u8>, Box<[u8]>, Bytes, BytesMut);
+
+#[cfg(test)]
+mod tests {
+    use std::borrow::Cow;
+
+    use super::FastaFields;
+
+    #[test]
+    fn owned_sequence_keeps_its_allocation_through_cow_text_fields() {
+        let seq = String::from("AC");
+        let ptr = seq.as_ptr();
+        let fields = FastaFields::new(String::from("r"), seq);
+        let mut fields: FastaFields<Cow<'_, str>> = fields.into();
+        assert!(matches!(fields.seq, Cow::Owned(_)));
+
+        fields.header = Cow::Borrowed("renamed");
+        let owned: FastaFields<String> = fields.into();
+        assert_eq!(owned.header, "renamed");
+        assert_eq!(owned.seq.as_ptr(), ptr);
+    }
+}
