@@ -16,5 +16,5 @@ bytesreader.workspace = true
 bytes.workspace = true
 memchr.workspace = true
 bytesetscan.workspace = true
-stringbytes = { workspace = true, features = ["bytes"] }
+stringbytes = { version = "0.0.8", features = ["bytes"] }
 multiversion = "0.9.2"

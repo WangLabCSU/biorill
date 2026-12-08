@@ -1,9 +1,10 @@
+use std::borrow::Cow;
 use std::fmt;
 use std::io::{self, Write};
 use std::ops::Deref;
 
 use bytes::{BufMut, Bytes, BytesMut};
-use stringbytes::StringBytes;
+use stringbytes::{AsBytes, AsStr, IntoCow};
 
 mod from;
 mod from_entry;
@@ -39,6 +40,26 @@ impl<T> FastaFields<T> {
         FastaFields::new(&self.header, &self.seq)
     }
 
+    /// Converts each field to copy-on-write storage. Slices stay borrowed, and
+    /// owned vectors and strings keep their allocations.
+    ///
+    /// ```
+    /// use biorill_fasta::FastaFields;
+    ///
+    /// let fields = FastaFields::new(String::from("r"), String::from("AC"));
+    /// let mut edited = fields.as_ref().into_cow_fields();
+    /// edited.header.to_mut().push_str("/1");
+    /// assert_eq!(edited.header, "r/1");
+    /// assert_eq!(edited.seq.as_ptr(), fields.seq.as_ptr());
+    /// ```
+    #[inline]
+    pub fn into_cow_fields<'a>(self) -> FastaFields<Cow<'a, T::Borrowed>>
+    where
+        T: IntoCow + 'a,
+    {
+        self.map_fields(IntoCow::into_cow)
+    }
+
     #[inline]
     fn map_fields<U>(self, map: impl Fn(T) -> U) -> FastaFields<U> {
         FastaFields {
@@ -48,7 +69,7 @@ impl<T> FastaFields<T> {
     }
 }
 
-impl<T: StringBytes> FastaFields<T> {
+impl<T: AsBytes> FastaFields<T> {
     /// Borrows the sequence ID up to the first ASCII space.
     #[inline]
     pub fn seqid(&self) -> &[u8] {
@@ -138,10 +159,10 @@ impl<T: StringBytes> FastaFields<T> {
     }
 
     /// Converts each field to a vector, reusing storage where
-    /// [`StringBytes::into_bytes`] allows it.
+    /// [`AsBytes::into_bytes`] allows it.
     #[inline]
     pub fn into_byte_vec_fields(self) -> FastaFields<Vec<u8>> {
-        self.map_fields(StringBytes::into_bytes)
+        self.map_fields(AsBytes::into_bytes)
     }
 
     /// Converts each field to a boxed byte slice. Fields may be copied or
@@ -151,14 +172,14 @@ impl<T: StringBytes> FastaFields<T> {
         self.map_fields(|value| value.into_bytes().into_boxed_slice())
     }
 
-    /// Converts each field to [`Bytes`]. Storage reuse follows [`StringBytes::into_bytes`].
+    /// Converts each field to [`Bytes`]. Storage reuse follows [`AsBytes::into_bytes`].
     /// Use [`From`] to convert `FastaFields<BytesMut>` without copying.
     #[inline]
     pub fn into_bytes_fields(self) -> FastaFields<Bytes> {
         self.map_fields(|value| Bytes::from(value.into_bytes()))
     }
 
-    /// Converts each field to [`BytesMut`]. Storage reuse follows [`StringBytes::into_bytes`].
+    /// Converts each field to [`BytesMut`]. Storage reuse follows [`AsBytes::into_bytes`].
     #[inline]
     pub fn into_bytes_mut_fields(self) -> FastaFields<BytesMut> {
         self.map_fields(|value| BytesMut::from(Bytes::from(value.into_bytes())))
@@ -178,7 +199,7 @@ impl<T: StringBytes> FastaFields<T> {
     }
 
     /// Converts each field to a string, reusing storage where
-    /// [`StringBytes::try_into_string`] allows it. On failure, the error retains
+    /// [`AsBytes::try_into_string`] allows it. On failure, the error retains
     /// the first invalid field's name and original storage.
     pub fn try_into_string_fields(self) -> Result<FastaFields<String>, FieldFromUtf8Error<T>> {
         self.try_map_fields(|field, value| {
@@ -223,7 +244,33 @@ impl<T: StringBytes> FastaFields<T> {
     }
 }
 
-impl<T: StringBytes + fmt::Display> fmt::Display for FastaFields<T> {
+impl<T: AsStr> FastaFields<T> {
+    /// Borrows each field as UTF-8 text without copying or scanning it.
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use biorill_fasta::FastaFields;
+    ///
+    /// let text = |s: &str| Arc::new(String::from(s));
+    /// let fields = FastaFields::new(text("r1"), text("AC"));
+    /// let view = fields.as_str_fields();
+    /// assert_eq!(view, FastaFields::new("r1", "AC"));
+    /// assert_eq!(view.seq.as_ptr(), fields.seq.as_ptr());
+    /// ```
+    #[inline]
+    pub fn as_str_fields(&self) -> FastaFields<&str> {
+        self.as_ref().map_fields(AsStr::as_str)
+    }
+
+    /// Converts each field to a string without checking UTF-8 again.
+    /// Borrowed text is copied and owned strings keep their allocations.
+    #[inline]
+    pub fn into_string_fields(self) -> FastaFields<String> {
+        self.map_fields(AsStr::into_string)
+    }
+}
+
+impl<T: AsBytes + fmt::Display> fmt::Display for FastaFields<T> {
     /// Formats the header and sequence as supplied, adding a newline after each.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, ">{}\n{}", self.header, self.seq)

@@ -1,6 +1,6 @@
 use bytes::{Buf, Bytes, BytesMut};
 use memchr::memchr;
-use stringbytes::StringBytes;
+use stringbytes::AsBytes;
 
 use super::FastqParts;
 use crate::utils::header;
@@ -54,7 +54,7 @@ impl<T> FastqParts<T> {
     }
 }
 
-impl<'a, T: StringBytes> From<&'a FastqFields<T>> for FastqParts<&'a [u8]> {
+impl<'a, T: AsBytes> From<&'a FastqFields<T>> for FastqParts<&'a [u8]> {
     /// Borrows all five components, splitting the header at its first ASCII space.
     #[inline]
     fn from(fields: &'a FastqFields<T>) -> Self {

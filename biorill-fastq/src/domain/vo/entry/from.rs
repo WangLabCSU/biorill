@@ -1,9 +1,9 @@
 use bytes::{Bytes, BytesMut};
-use stringbytes::{FromUtf8Error, StringBytes, Utf8Error};
+use stringbytes::{AsBytes, FromUtf8Error, Utf8Error};
 
 use super::FastqEntry;
 
-impl<'a, T: StringBytes> From<&'a FastqEntry<T>> for FastqEntry<&'a [u8]> {
+impl<'a, T: AsBytes> From<&'a FastqEntry<T>> for FastqEntry<&'a [u8]> {
     /// Borrows the complete record as byte storage, without allocating or copying.
     ///
     /// ```
@@ -20,7 +20,7 @@ impl<'a, T: StringBytes> From<&'a FastqEntry<T>> for FastqEntry<&'a [u8]> {
     }
 }
 
-impl<'a, T: StringBytes> TryFrom<&'a FastqEntry<T>> for FastqEntry<&'a str> {
+impl<'a, T: AsBytes> TryFrom<&'a FastqEntry<T>> for FastqEntry<&'a str> {
     type Error = Utf8Error;
 
     /// Borrows the complete record as UTF-8 text.
@@ -44,7 +44,7 @@ impl<'a, T: StringBytes> TryFrom<&'a FastqEntry<T>> for FastqEntry<&'a str> {
 }
 
 impl_cow_conversions!(
-    FastqEntry,
+    FastqEntry::into_cow_entry,
     [u8] => Vec<u8>,
     str => String,
     |entry| Self {

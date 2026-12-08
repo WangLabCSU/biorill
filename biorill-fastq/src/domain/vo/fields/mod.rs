@@ -1,9 +1,10 @@
+use std::borrow::Cow;
 use std::fmt;
 use std::io::{self, Write};
 use std::ops::Deref;
 
 use bytes::{BufMut, Bytes, BytesMut};
-use stringbytes::StringBytes;
+use stringbytes::{AsBytes, AsStr, IntoCow};
 
 mod from;
 mod from_entry;
@@ -86,6 +87,28 @@ impl<T> FastqFields<T> {
         }
     }
 
+    /// Converts each field to copy-on-write storage. Slices stay borrowed, and
+    /// owned vectors and strings keep their allocations.
+    ///
+    /// ```
+    /// use biorill_fastq::FastqFields;
+    ///
+    /// let fields = FastqFields::new(
+    ///     String::from("r"), String::from("AC"), String::new(), String::from("12"),
+    /// );
+    /// let mut edited = fields.as_ref().into_cow_fields();
+    /// edited.header.to_mut().push_str("/1");
+    /// assert_eq!(edited.header, "r/1");
+    /// assert_eq!(edited.seq.as_ptr(), fields.seq.as_ptr());
+    /// ```
+    #[inline]
+    pub fn into_cow_fields<'a>(self) -> FastqFields<Cow<'a, T::Borrowed>>
+    where
+        T: IntoCow + 'a,
+    {
+        self.map_fields(IntoCow::into_cow)
+    }
+
     #[inline(always)]
     fn map_fields<U>(self, map: impl Fn(T) -> U) -> FastqFields<U> {
         FastqFields {
@@ -98,7 +121,7 @@ impl<T> FastqFields<T> {
     }
 }
 
-impl<T: StringBytes> FastqFields<T> {
+impl<T: AsBytes> FastqFields<T> {
     /// Borrows the sequence ID.
     /// Use [`Self::header_components`] when you need both fields.
     #[inline]
@@ -292,7 +315,7 @@ impl<T: StringBytes> FastqFields<T> {
 
     /// Converts all fields to owned byte vectors, consuming `self`.
     /// Reuses storage where possible and copies otherwise.
-    /// See [`StringBytes::into_bytes`] for the costs of each storage type.
+    /// See [`AsBytes::into_bytes`] for the costs of each storage type.
     ///
     /// ```
     /// use biorill_fastq::FastqFields;
@@ -303,7 +326,7 @@ impl<T: StringBytes> FastqFields<T> {
     /// ```
     #[inline]
     pub fn into_byte_vec_fields(self) -> FastqFields<Vec<u8>> {
-        self.map_fields(StringBytes::into_bytes)
+        self.map_fields(AsBytes::into_bytes)
     }
 
     /// Converts the fields to boxed byte slices, consuming `self`.
@@ -326,7 +349,7 @@ impl<T: StringBytes> FastqFields<T> {
 
     /// Converts all fields to [`Bytes`], consuming `self`.
     /// Reuses storage where possible and copies otherwise.
-    /// See [`StringBytes::into_bytes`] for the costs of each storage type.
+    /// See [`AsBytes::into_bytes`] for the costs of each storage type.
     /// Use [`From`] to convert `FastqFields<BytesMut>` without copying.
     ///
     /// ```
@@ -343,7 +366,7 @@ impl<T: StringBytes> FastqFields<T> {
 
     /// Converts the fields to owned mutable byte buffers, consuming `self`.
     /// Reuses storage where possible and copies otherwise.
-    /// See [`StringBytes::into_bytes`] for the costs of each storage type.
+    /// See [`AsBytes::into_bytes`] for the costs of each storage type.
     ///
     /// ```
     /// use biorill_fastq::FastqReader;
@@ -380,7 +403,7 @@ impl<T: StringBytes> FastqFields<T> {
     /// ```
     #[inline]
     pub fn try_str_fields(&self) -> Result<FastqFields<&str>, FieldUtf8Error> {
-        fn try_borrow_str<'a, T: StringBytes>(
+        fn try_borrow_str<'a, T: AsBytes>(
             field: &'static str,
             value: &'a T,
         ) -> Result<&'a str, FieldUtf8Error> {
@@ -398,7 +421,7 @@ impl<T: StringBytes> FastqFields<T> {
 
     /// Converts all fields to owned strings, consuming `self` and checking UTF-8 where needed.
     /// Reuses storage where possible and copies otherwise.
-    /// See [`StringBytes::try_into_string`] for the costs of each storage type.
+    /// See [`AsBytes::try_into_string`] for the costs of each storage type.
     ///
     /// # Errors
     /// Returns [`FieldFromUtf8Error`] for the first invalid field,
@@ -487,6 +510,32 @@ impl<T: StringBytes> FastqFields<T> {
     }
 }
 
+impl<T: AsStr> FastqFields<T> {
+    /// Borrows each field as UTF-8 text without copying or scanning it.
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use biorill_fastq::FastqFields;
+    ///
+    /// let text = |s: &str| Arc::new(String::from(s));
+    /// let fields = FastqFields::new(text("r1"), text("AC"), text(""), text("12"));
+    /// let view = fields.as_str_fields();
+    /// assert_eq!(view, FastqFields::new("r1", "AC", "", "12"));
+    /// assert_eq!(view.seq.as_ptr(), fields.seq.as_ptr());
+    /// ```
+    #[inline]
+    pub fn as_str_fields(&self) -> FastqFields<&str> {
+        self.as_ref().map_fields(AsStr::as_str)
+    }
+
+    /// Converts each field to a string without checking UTF-8 again.
+    /// Borrowed text is copied and owned strings keep their allocations.
+    #[inline]
+    pub fn into_string_fields(self) -> FastqFields<String> {
+        self.map_fields(AsStr::into_string)
+    }
+}
+
 impl<T: fmt::Display> fmt::Display for FastqFields<T> {
     /// Formats the supplied fields with FASTQ markers and LF endings.
     /// Keeps the full header verbatim.
@@ -508,7 +557,7 @@ mod tests {
     use std::sync::Arc;
 
     use bytes::{BufMut, Bytes, BytesMut};
-    use stringbytes::{StringBytes, Utf8Error};
+    use stringbytes::{AsBytes, Utf8Error};
 
     use super::{FastqError, FastqFields, FieldFromUtf8Error};
     use crate::error::FormatError;
@@ -1373,7 +1422,7 @@ mod tests {
         );
     }
 
-    fn field_pointers<T: StringBytes>(fields: &FastqFields<T>) -> FastqFields<*const u8> {
+    fn field_pointers<T: AsBytes>(fields: &FastqFields<T>) -> FastqFields<*const u8> {
         FastqFields {
             header: fields.header.as_bytes().as_ptr(),
             seq: fields.seq.as_bytes().as_ptr(),

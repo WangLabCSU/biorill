@@ -1,8 +1,9 @@
+use std::borrow::Cow;
 use std::io::{self, Write};
 use std::ops::{Deref, Range};
 
 use bytes::{BufMut, Bytes, BytesMut};
-use stringbytes::{FromUtf8Error, StringBytes, Utf8Error};
+use stringbytes::{AsBytes, AsStr, FromUtf8Error, IntoCow, Utf8Error};
 
 mod from;
 
@@ -42,7 +43,7 @@ use crate::utils::header;
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FastqEntry<T> {
-    // Field ranges occur in FASTQ order without overlap. StringBytes storage
+    // Field ranges occur in FASTQ order without overlap. AsBytes storage
     // conversions preserve the original framing and field bytes.
     buf: T,
     ranges: RecordLayout,
@@ -83,6 +84,36 @@ impl<T> FastqEntry<T> {
         }
     }
 
+    /// Converts the complete record to copy-on-write storage, keeping its field boundaries.
+    /// Slices stay borrowed, and an owned `Vec<u8>` or `String` keeps its allocation.
+    ///
+    /// ```
+    /// use std::borrow::Cow;
+    /// use biorill_fastq::FastqReader;
+    ///
+    /// let mut reader = FastqReader::new(b"@r\r\nAC\r\n+\r\n12".as_slice());
+    /// let entry = reader.owned_entry()?.unwrap();
+    /// let original = entry.seq().as_ptr();
+    /// let borrowed = entry.as_ref().into_cow_entry();
+    /// assert_eq!(borrowed.seq().as_ptr(), original);
+    /// assert!(matches!(borrowed.into_parts().0, Cow::Borrowed(_)));
+    ///
+    /// let entry = entry.into_cow_entry();
+    /// assert_eq!(entry.seq().as_ptr(), original);
+    /// assert!(matches!(entry.into_parts().0, Cow::Owned(_)));
+    /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
+    /// ```
+    #[inline]
+    pub fn into_cow_entry<'a>(self) -> FastqEntry<Cow<'a, T::Borrowed>>
+    where
+        T: IntoCow + 'a,
+    {
+        FastqEntry {
+            buf: self.buf.into_cow(),
+            ranges: self.ranges,
+        }
+    }
+
     /// Returns the complete record buffer and field byte ranges, consuming `self`.
     #[inline]
     pub fn into_parts(self) -> (T, RecordLayout) {
@@ -102,7 +133,7 @@ impl<T> FastqEntry<T> {
     }
 }
 
-impl<T: StringBytes> FastqEntry<T> {
+impl<T: AsBytes> FastqEntry<T> {
     /// Borrows the record's buffer through [`Deref`], without copying or revalidating it.
     /// For example, `FastqEntry<String>` becomes `FastqEntry<&str>`.
     ///
@@ -121,7 +152,7 @@ impl<T: StringBytes> FastqEntry<T> {
     where
         T: Deref,
     {
-        // StringBytes guarantees that the dereference target exposes the same
+        // AsBytes guarantees that the dereference target exposes the same
         // byte slice, so the validated field ranges still apply.
         FastqEntry {
             buf: self.buf.deref(),
@@ -170,7 +201,7 @@ impl<T: StringBytes> FastqEntry<T> {
     /// Returns the sequence.
     #[inline]
     pub fn seq(&self) -> &[u8] {
-        // SAFETY: Parsing supplies an in-bounds range, and StringBytes keeps
+        // SAFETY: Parsing supplies an in-bounds range, and AsBytes keeps
         // the buffer bytes unchanged.
         unsafe { self.buf.as_bytes().get_unchecked(self.ranges.seq.clone()) }
     }
@@ -178,7 +209,7 @@ impl<T: StringBytes> FastqEntry<T> {
     /// Returns the content after the separator line's `+`. A bare `+` line has empty content.
     #[inline]
     pub fn sep(&self) -> &[u8] {
-        // SAFETY: Parsing supplies an in-bounds range, and StringBytes keeps
+        // SAFETY: Parsing supplies an in-bounds range, and AsBytes keeps
         // the buffer bytes unchanged.
         unsafe { self.buf.as_bytes().get_unchecked(self.ranges.sep.clone()) }
     }
@@ -186,7 +217,7 @@ impl<T: StringBytes> FastqEntry<T> {
     /// Borrows the encoded quality bytes.
     #[inline]
     pub fn qual(&self) -> &[u8] {
-        // SAFETY: Parsing supplies an in-bounds range, and StringBytes keeps
+        // SAFETY: Parsing supplies an in-bounds range, and AsBytes keeps
         // the buffer bytes unchanged.
         unsafe { self.buf.as_bytes().get_unchecked(self.ranges.qual.clone()) }
     }
@@ -318,7 +349,7 @@ impl<T: StringBytes> FastqEntry<T> {
 
     /// Converts the buffer to an owned byte vector, consuming `self`.
     /// Reuses storage where possible and copies otherwise.
-    /// See [`StringBytes::into_bytes`] for the costs of each storage type.
+    /// See [`AsBytes::into_bytes`] for the costs of each storage type.
     ///
     /// ```
     /// use biorill_fastq::{FastqReader, FastqEntry};
@@ -330,7 +361,7 @@ impl<T: StringBytes> FastqEntry<T> {
     /// # Ok::<(), biorill_fastq::error::FastqReadError>(())
     /// ```
     pub fn into_byte_vec_entry(self) -> FastqEntry<Vec<u8>> {
-        // StringBytes::into_bytes preserves the buffer bytes, so the validated
+        // AsBytes::into_bytes preserves the buffer bytes, so the validated
         // field ranges still apply without revalidation.
         FastqEntry {
             buf: self.buf.into_bytes(),
@@ -351,7 +382,7 @@ impl<T: StringBytes> FastqEntry<T> {
 
     /// Converts the buffer to shared byte storage, consuming `self`.
     /// Reuses storage where possible and copies otherwise.
-    /// See [`StringBytes::into_bytes`] for the costs of each storage type.
+    /// See [`AsBytes::into_bytes`] for the costs of each storage type.
     /// Use [`From`] to convert a `FastqEntry<BytesMut>` without copying.
     pub fn into_bytes_entry(self) -> FastqEntry<Bytes> {
         // Both conversions preserve the record bytes, so the ranges still apply.
@@ -363,7 +394,7 @@ impl<T: StringBytes> FastqEntry<T> {
 
     /// Converts the buffer to owned mutable byte storage, consuming `self`.
     /// Reuses storage where possible and copies otherwise.
-    /// See [`StringBytes::into_bytes`] for the costs of each storage type.
+    /// See [`AsBytes::into_bytes`] for the costs of each storage type.
     pub fn into_bytes_mut_entry(self) -> FastqEntry<BytesMut> {
         // Bytes owns the vector uniquely, allowing BytesMut to take its allocation.
         // All conversions preserve the bytes, so the ranges still apply.
@@ -397,7 +428,7 @@ impl<T: StringBytes> FastqEntry<T> {
 
     /// Converts the buffer to an owned string, consuming `self` and checking UTF-8 where needed.
     /// Reuses storage where possible and copies otherwise.
-    /// See [`StringBytes::try_into_string`] for the costs of each storage type.
+    /// See [`AsBytes::try_into_string`] for the costs of each storage type.
     ///
     /// # Errors
     /// Returns [`FromUtf8Error`] if any buffer bytes are invalid
@@ -414,7 +445,7 @@ impl<T: StringBytes> FastqEntry<T> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn try_into_string_entry(self) -> Result<FastqEntry<String>, FromUtf8Error<T>> {
-        // Successful StringBytes text conversions preserve the buffer bytes,
+        // Successful AsBytes text conversions preserve the buffer bytes,
         // keeping the validated field ranges applicable.
         Ok(FastqEntry {
             buf: self.buf.try_into_string()?,
@@ -530,6 +561,27 @@ impl<T: StringBytes> FastqEntry<T> {
     }
 }
 
+impl<T: AsStr> FastqEntry<T> {
+    /// Borrows the complete record as UTF-8 text without copying or scanning it.
+    #[inline]
+    pub fn as_str_entry(&self) -> FastqEntry<&str> {
+        FastqEntry {
+            buf: self.buf.as_str(),
+            ranges: self.ranges.clone(),
+        }
+    }
+
+    /// Converts the buffer to a string without checking UTF-8 again.
+    /// Borrowed text is copied and owned strings keep their allocations.
+    #[inline]
+    pub fn into_string_entry(self) -> FastqEntry<String> {
+        FastqEntry {
+            buf: self.buf.into_string(),
+            ranges: self.ranges,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::error::Error;
@@ -538,7 +590,7 @@ mod tests {
     use std::sync::Arc;
 
     use bytes::{Bytes, BytesMut};
-    use stringbytes::{StringBytes, Utf8Error};
+    use stringbytes::{AsBytes, Utf8Error};
 
     use super::{FastqEntry, QualityEncoding, RecordLayout};
     use crate::error::{FastqError, FormatError};
@@ -724,7 +776,7 @@ mod tests {
 
     #[test]
     fn as_ref_borrows_the_buffer_without_calling_custom_as_ref() {
-        // StringBytes guarantees that AsRef<[u8]> exposes the same bytes, but
+        // AsBytes guarantees that AsRef<[u8]> exposes the same bytes, but
         // this custom AsRef target has no such guarantee. Record borrowing
         // must borrow the buffer itself without calling that implementation.
         trait LocalBytes {
@@ -1003,12 +1055,12 @@ mod tests {
 
     #[expect(
         clippy::redundant_allocation,
-        reason = "these tests exercise nested StringBytes storage"
+        reason = "these tests exercise nested AsBytes storage"
     )]
     fn read_nested_entry(input: &[u8]) -> FastqEntry<Rc<Arc<Vec<u8>>>> {
         let record = read_entry(input);
         // Wrap only the storage of a reader-created record, retaining all bytes
-        // and field ranges, to exercise StringBytes with nested storage.
+        // and field ranges, to exercise AsBytes with nested storage.
         FastqEntry {
             buf: Rc::new(Arc::new(record.buf)),
             ranges: record.ranges,

@@ -1,9 +1,10 @@
+use std::borrow::Cow;
 use std::fmt;
 use std::io::{self, Write};
 use std::ops::Deref;
 
 use bytes::{BufMut, Bytes, BytesMut};
-use stringbytes::StringBytes;
+use stringbytes::{AsBytes, AsStr, IntoCow};
 
 mod from;
 mod from_entry;
@@ -80,6 +81,16 @@ impl<T> FastqParts<T> {
         self.as_ref().map_fields(Deref::deref)
     }
 
+    /// Converts each field to copy-on-write storage. Slices stay borrowed, and
+    /// owned vectors and strings keep their allocations.
+    #[inline]
+    pub fn into_cow_parts<'a>(self) -> FastqParts<Cow<'a, T::Borrowed>>
+    where
+        T: IntoCow + 'a,
+    {
+        self.map_fields(IntoCow::into_cow)
+    }
+
     #[inline]
     fn map_fields<U>(self, map: impl Fn(T) -> U) -> FastqParts<U> {
         FastqParts {
@@ -92,7 +103,7 @@ impl<T> FastqParts<T> {
     }
 }
 
-impl<T: StringBytes> FastqParts<T> {
+impl<T: AsBytes> FastqParts<T> {
     /// Checks the quality bytes against `encoding` and borrows them as [`Quality`].
     /// Returns the first invalid byte and its offset in the quality field.
     #[inline]
@@ -188,10 +199,10 @@ impl<T: StringBytes> FastqParts<T> {
     }
 
     /// Converts each field to a vector, reusing storage where
-    /// [`StringBytes::into_bytes`] allows it.
+    /// [`AsBytes::into_bytes`] allows it.
     #[inline]
     pub fn into_byte_vec_parts(self) -> FastqParts<Vec<u8>> {
-        self.map_fields(StringBytes::into_bytes)
+        self.map_fields(AsBytes::into_bytes)
     }
 
     /// Converts each field to a boxed byte slice. Fields may be copied or
@@ -201,14 +212,14 @@ impl<T: StringBytes> FastqParts<T> {
         self.map_fields(|value| value.into_bytes().into_boxed_slice())
     }
 
-    /// Converts each field to [`Bytes`]. Storage reuse follows [`StringBytes::into_bytes`].
+    /// Converts each field to [`Bytes`]. Storage reuse follows [`AsBytes::into_bytes`].
     /// Use [`From`] to convert `FastqParts<BytesMut>` without copying.
     #[inline]
     pub fn into_bytes_parts(self) -> FastqParts<Bytes> {
         self.map_fields(|value| Bytes::from(value.into_bytes()))
     }
 
-    /// Converts each field to [`BytesMut`]. Storage reuse follows [`StringBytes::into_bytes`].
+    /// Converts each field to [`BytesMut`]. Storage reuse follows [`AsBytes::into_bytes`].
     #[inline]
     pub fn into_bytes_mut_parts(self) -> FastqParts<BytesMut> {
         self.map_fields(|value| BytesMut::from(Bytes::from(value.into_bytes())))
@@ -228,7 +239,7 @@ impl<T: StringBytes> FastqParts<T> {
     }
 
     /// Converts each field to a string, reusing storage where
-    /// [`StringBytes::try_into_string`] allows it. On failure, the error retains
+    /// [`AsBytes::try_into_string`] allows it. On failure, the error retains
     /// the first invalid field's name and original storage.
     pub fn try_into_string_parts(self) -> Result<FastqParts<String>, FieldFromUtf8Error<T>> {
         self.try_map_fields(|field, value| {
@@ -293,7 +304,22 @@ impl<T: StringBytes> FastqParts<T> {
     }
 }
 
-impl<T: StringBytes + fmt::Display> fmt::Display for FastqParts<T> {
+impl<T: AsStr> FastqParts<T> {
+    /// Borrows each field as UTF-8 text without copying or scanning it.
+    #[inline]
+    pub fn as_str_parts(&self) -> FastqParts<&str> {
+        self.as_ref().map_fields(AsStr::as_str)
+    }
+
+    /// Converts each field to a string without checking UTF-8 again.
+    /// Borrowed text is copied and owned strings keep their allocations.
+    #[inline]
+    pub fn into_string_parts(self) -> FastqParts<String> {
+        self.map_fields(AsStr::into_string)
+    }
+}
+
+impl<T: AsBytes + fmt::Display> fmt::Display for FastqParts<T> {
     /// Formats the five fields as FASTQ, with one space before a nonempty description.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "@{}", self.seqid)?;

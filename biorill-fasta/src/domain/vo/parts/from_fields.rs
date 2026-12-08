@@ -1,6 +1,6 @@
 use bytes::{Buf, Bytes, BytesMut};
 use memchr::memchr;
-use stringbytes::StringBytes;
+use stringbytes::AsBytes;
 
 use super::FastaParts;
 use crate::utils::header;
@@ -54,7 +54,7 @@ impl<T> FastaParts<T> {
     }
 }
 
-impl<'a, T: StringBytes> From<&'a FastaFields<T>> for FastaParts<&'a [u8]> {
+impl<'a, T: AsBytes> From<&'a FastaFields<T>> for FastaParts<&'a [u8]> {
     /// Borrows all three components, splitting the header at its first ASCII space.
     #[inline]
     fn from(fields: &'a FastaFields<T>) -> Self {

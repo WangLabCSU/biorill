@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use memchr::memchr;
-use stringbytes::StringBytes;
+use stringbytes::AsBytes;
 
 use super::vo::{FastqEntry, RecordLayout};
 use crate::error::{FastqParseError, FastqParseErrorKind, FastqReadError};
@@ -523,7 +523,7 @@ impl ParsedRecord {
     /// `buf` must contain exactly the first `self.len()` bytes of the input
     /// that produced this result, in the same order.
     #[inline]
-    pub(crate) unsafe fn into_entry<T: StringBytes>(self, buf: T) -> FastqEntry<T> {
+    pub(crate) unsafe fn into_entry<T: AsBytes>(self, buf: T) -> FastqEntry<T> {
         // SAFETY: the parser located each field within this record and excluded
         // markers and line endings. The caller supplies exactly those record bytes.
         unsafe { FastqEntry::from_parsed(buf, self.layout) }

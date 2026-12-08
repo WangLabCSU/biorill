@@ -1,17 +1,17 @@
 use bytes::{Bytes, BytesMut};
-use stringbytes::StringBytes;
+use stringbytes::AsBytes;
 
 use super::FastqParts;
 use crate::error::FieldFromUtf8Error;
 
-impl<'a, T: StringBytes> From<&'a FastqParts<T>> for FastqParts<&'a [u8]> {
+impl<'a, T: AsBytes> From<&'a FastqParts<T>> for FastqParts<&'a [u8]> {
     fn from(parts: &'a FastqParts<T>) -> Self {
         parts.as_byte_slice_parts()
     }
 }
 
 impl_cow_conversions!(
-    FastqParts,
+    FastqParts::into_cow_parts,
     [u8] => Vec<u8>,
     str => String,
     |parts| parts.map_fields(Into::into),

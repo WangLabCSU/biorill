@@ -16,6 +16,10 @@
 //! or [`FastqReader::owned_parts`]. [`FastqReader::bytes_mut_entry`] takes the
 //! completed entry as an owned [`bytes::BytesMut`] without copying its bytes.
 //!
+//! Use [`FastqFields::try_str_fields`] to borrow byte fields as UTF-8.
+//! For text storage such as `String` or `Arc<String>`, [`FastqFields::as_str_fields`]
+//! borrows the text directly.
+//!
 //! # Examples
 //!
 //! Count the bases across all reads.
@@ -38,10 +42,10 @@
 //!
 //! ```
 //! use std::borrow::Cow;
-//! use biorill_fastq::{FastqParts, FastqReader};
+//! use biorill_fastq::FastqReader;
 //!
 //! let mut reader = FastqReader::new(b"@r1 sample\nAC\n+\n12\n".as_slice());
-//! let mut parts: FastqParts<Cow<'_, [u8]>> = reader.borrowed_parts()?.unwrap().into();
+//! let mut parts = reader.borrowed_parts()?.unwrap().into_cow_parts();
 //! parts.seqid.to_mut().extend_from_slice(b"/1");
 //! assert!(matches!(parts.seq, Cow::Borrowed(_)));
 //!

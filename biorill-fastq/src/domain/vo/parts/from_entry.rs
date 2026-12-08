@@ -1,5 +1,5 @@
 use bytes::{Bytes, BytesMut};
-use stringbytes::StringBytes;
+use stringbytes::AsBytes;
 
 use super::FastqParts;
 use crate::{FastqEntry, FastqFields};
@@ -17,14 +17,14 @@ impl<T> FastqParts<T> {
     }
 }
 
-impl<T: StringBytes> From<FastqEntry<T>> for FastqParts<Vec<u8>> {
+impl<T: AsBytes> From<FastqEntry<T>> for FastqParts<Vec<u8>> {
     #[inline]
     fn from(entry: FastqEntry<T>) -> Self {
         entry.parts().into_byte_vec_parts()
     }
 }
 
-impl<'a, T: StringBytes> From<&'a FastqEntry<T>> for FastqParts<&'a [u8]> {
+impl<'a, T: AsBytes> From<&'a FastqEntry<T>> for FastqParts<&'a [u8]> {
     #[inline]
     fn from(entry: &'a FastqEntry<T>) -> Self {
         entry.parts()

@@ -1,6 +1,6 @@
 use std::fmt;
 
-use stringbytes::{FromUtf8Error, StringBytes, Utf8Error};
+use stringbytes::{AsBytes, FromUtf8Error, Utf8Error};
 use thiserror::Error;
 
 use super::field_name;
@@ -58,7 +58,7 @@ pub struct FieldFromUtf8Error<T> {
     pub source: FromUtf8Error<T>,
 }
 
-impl<T: StringBytes> fmt::Debug for FieldFromUtf8Error<T> {
+impl<T: AsBytes> fmt::Debug for FieldFromUtf8Error<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FieldFromUtf8Error")
             .field("field", &self.field)
@@ -79,7 +79,7 @@ impl<T> fmt::Display for FieldFromUtf8Error<T> {
     }
 }
 
-impl<T: StringBytes> std::error::Error for FieldFromUtf8Error<T> {
+impl<T: AsBytes> std::error::Error for FieldFromUtf8Error<T> {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         // The field may borrow local data. The UTF-8 failure itself is always 'static.
         std::error::Error::source(&self.source)
@@ -90,7 +90,7 @@ impl<T: StringBytes> std::error::Error for FieldFromUtf8Error<T> {
 mod tests {
     use std::error::Error;
 
-    use stringbytes::{StringBytes, Utf8Error};
+    use stringbytes::{AsBytes, Utf8Error};
 
     use super::FieldFromUtf8Error;
 

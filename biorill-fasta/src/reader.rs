@@ -3,7 +3,7 @@ use std::io::{BufRead, Read};
 use bytes::BytesMut;
 use bytesreader::policy::DefaultPolicy;
 use bytesreader::BytesReader;
-use stringbytes::StringBytes;
+use stringbytes::AsBytes;
 
 use super::domain::parser::{FastaParser, ParsingStep, ReadingState};
 use crate::error::FastaReadError;
@@ -123,7 +123,7 @@ impl<R: Read> FastaReader<R> {
     }
 
     #[inline(always)]
-    fn read_with<'a, T: StringBytes>(
+    fn read_with<'a, T: AsBytes>(
         &'a mut self,
         take: impl FnOnce(&'a mut BytesReader<R, DefaultPolicy>, usize) -> T,
     ) -> Result<Option<FastaEntry<T>>, FastaReadError> {

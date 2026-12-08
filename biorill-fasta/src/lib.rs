@@ -10,7 +10,7 @@
 //!   nonempty description follows the ID with one space. A header such as
 //!   `b"r "` splits into ID `b"r"` and an empty description and writes back as `b"r"`.
 //!
-//! All three forms support storage implementing [`stringbytes::StringBytes`].
+//! All three forms support storage implementing [`stringbytes::AsBytes`].
 //!
 //! `FastaFields` and `FastaParts` can both hold invalid FASTA data.
 //! To check the current values before writing, call
@@ -25,6 +25,10 @@
 //! end the header and each sequence line with LF, preserving empty lines and
 //! wrapping. When formatting text fields or parts with `Display`, the sequence
 //! is printed as supplied and followed by a newline.
+//!
+//! Use [`FastaFields::try_str_fields`] to borrow byte fields as UTF-8.
+//! For text storage such as `String` or `Arc<String>`, [`FastaFields::as_str_fields`]
+//! borrows the text directly.
 //!
 //! # Examples
 //!
@@ -50,10 +54,10 @@
 //!
 //! ```
 //! use std::borrow::Cow;
-//! use biorill_fasta::{FastaParts, FastaReader};
+//! use biorill_fasta::FastaReader;
 //!
 //! let mut reader = FastaReader::new(b">r1 sample\r\nAC\r\nGU\n".as_slice());
-//! let mut parts: FastaParts<Cow<'_, [u8]>> = reader.borrowed_parts()?.unwrap().into();
+//! let mut parts = reader.borrowed_parts()?.unwrap().into_cow_parts();
 //! parts.seqid.to_mut().extend_from_slice(b"/1");
 //! assert!(matches!(parts.seq, Cow::Borrowed(_)));
 //!

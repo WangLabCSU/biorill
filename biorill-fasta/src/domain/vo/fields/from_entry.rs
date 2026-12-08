@@ -1,5 +1,5 @@
 use bytes::{Buf, Bytes, BytesMut};
-use stringbytes::StringBytes;
+use stringbytes::AsBytes;
 
 use super::FastaFields;
 use crate::FastaEntry;
@@ -17,7 +17,7 @@ impl<T> FastaFields<T> {
     }
 }
 
-impl<'a, T: StringBytes> From<&'a FastaEntry<T>> for FastaFields<&'a [u8]> {
+impl<'a, T: AsBytes> From<&'a FastaEntry<T>> for FastaFields<&'a [u8]> {
     #[inline]
     fn from(entry: &'a FastaEntry<T>) -> Self {
         entry.fields()
@@ -40,7 +40,7 @@ impl<'a> From<FastaEntry<&'a [u8]>> for FastaFields<&'a [u8]> {
     }
 }
 
-impl<T: StringBytes> From<FastaEntry<T>> for FastaFields<Vec<u8>> {
+impl<T: AsBytes> From<FastaEntry<T>> for FastaFields<Vec<u8>> {
     #[inline]
     fn from(entry: FastaEntry<T>) -> Self {
         entry.fields().into_byte_vec_fields()

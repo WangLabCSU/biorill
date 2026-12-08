@@ -1,9 +1,10 @@
+use std::borrow::Cow;
 use std::io::{self, Write};
 use std::ops::Deref;
 
 use bytes::{BufMut, Bytes, BytesMut};
 use memchr::memchr;
-use stringbytes::{FromUtf8Error, StringBytes, Utf8Error};
+use stringbytes::{AsBytes, AsStr, FromUtf8Error, IntoCow, Utf8Error};
 
 mod from;
 
@@ -43,6 +44,36 @@ impl<T> FastaEntry<T> {
         }
     }
 
+    /// Converts the complete record to copy-on-write storage, keeping its field boundaries.
+    /// Slices stay borrowed, and an owned `Vec<u8>` or `String` keeps its allocation.
+    ///
+    /// ```
+    /// use std::borrow::Cow;
+    /// use biorill_fasta::FastaReader;
+    ///
+    /// let mut reader = FastaReader::new(b">r\r\nAC".as_slice());
+    /// let entry = reader.owned_entry()?.unwrap();
+    /// let original = entry.seq().as_ptr();
+    /// let borrowed = entry.as_ref().into_cow_entry();
+    /// assert_eq!(borrowed.seq().as_ptr(), original);
+    /// assert!(matches!(borrowed.into_parts().0, Cow::Borrowed(_)));
+    ///
+    /// let entry = entry.into_cow_entry();
+    /// assert_eq!(entry.seq().as_ptr(), original);
+    /// assert!(matches!(entry.into_parts().0, Cow::Owned(_)));
+    /// # Ok::<(), biorill_fasta::error::FastaReadError>(())
+    /// ```
+    #[inline]
+    pub fn into_cow_entry<'a>(self) -> FastaEntry<Cow<'a, T::Borrowed>>
+    where
+        T: IntoCow + 'a,
+    {
+        FastaEntry {
+            buf: self.buf.into_cow(),
+            layout: self.layout,
+        }
+    }
+
     /// Returns the original buffer and its field boundaries, consuming the record.
     ///
     /// ```
@@ -73,7 +104,7 @@ impl<T> FastaEntry<T> {
     }
 }
 
-impl<T: StringBytes> FastaEntry<T> {
+impl<T: AsBytes> FastaEntry<T> {
     /// Borrows the buffer through one level of dereference.
     #[inline]
     pub fn as_deref(&self) -> FastaEntry<&T::Target>
@@ -186,7 +217,7 @@ impl<T: StringBytes> FastaEntry<T> {
         }
     }
 
-    /// Converts the complete buffer to shared bytes. Storage reuse follows [`StringBytes::into_bytes`].
+    /// Converts the complete buffer to shared bytes. Storage reuse follows [`AsBytes::into_bytes`].
     pub fn into_bytes_entry(self) -> FastaEntry<Bytes> {
         FastaEntry {
             buf: Bytes::from(self.buf.into_bytes()),
@@ -194,7 +225,7 @@ impl<T: StringBytes> FastaEntry<T> {
         }
     }
 
-    /// Converts the complete buffer to mutable bytes. Storage reuse follows [`StringBytes::into_bytes`].
+    /// Converts the complete buffer to mutable bytes. Storage reuse follows [`AsBytes::into_bytes`].
     pub fn into_bytes_mut_entry(self) -> FastaEntry<BytesMut> {
         FastaEntry {
             buf: BytesMut::from(Bytes::from(self.buf.into_bytes())),
@@ -293,6 +324,27 @@ impl<T: StringBytes> FastaEntry<T> {
     pub fn parts(&self) -> FastaParts<&[u8]> {
         let (seqid, description) = self.header_components();
         FastaParts::new(seqid, description, self.seq())
+    }
+}
+
+impl<T: AsStr> FastaEntry<T> {
+    /// Borrows the complete record as UTF-8 text without copying or scanning it.
+    #[inline]
+    pub fn as_str_entry(&self) -> FastaEntry<&str> {
+        FastaEntry {
+            buf: self.buf.as_str(),
+            layout: self.layout.clone(),
+        }
+    }
+
+    /// Converts the buffer to a string without checking UTF-8 again.
+    /// Borrowed text is copied and owned strings keep their allocations.
+    #[inline]
+    pub fn into_string_entry(self) -> FastaEntry<String> {
+        FastaEntry {
+            buf: self.buf.into_string(),
+            layout: self.layout,
+        }
     }
 }
 

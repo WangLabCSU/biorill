@@ -3,7 +3,7 @@ use std::io::{BufRead, Read};
 use bytes::BytesMut;
 use bytesreader::policy::DefaultPolicy;
 use bytesreader::BytesReader;
-use stringbytes::StringBytes;
+use stringbytes::AsBytes;
 
 use super::domain::parser::{FastqParser, ParsedRecord, ParsingStep, ReadingState};
 use crate::error::FastqReadError;
@@ -194,7 +194,7 @@ impl<R: Read> FastqReader<R> {
     // The parser locates the four lines and constructs the entry.
     // Each caller selects how to take exactly the completed record's bytes.
     #[inline(always)]
-    fn read_with<'a, T: StringBytes>(
+    fn read_with<'a, T: AsBytes>(
         &'a mut self,
         take: impl FnOnce(&'a mut BytesReader<R, DefaultPolicy>, usize) -> T,
     ) -> Result<Option<FastqEntry<T>>, FastqReadError> {

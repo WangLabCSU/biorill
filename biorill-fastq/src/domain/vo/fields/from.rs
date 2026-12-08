@@ -1,10 +1,10 @@
 use bytes::{Bytes, BytesMut};
-use stringbytes::StringBytes;
+use stringbytes::AsBytes;
 
 use super::FastqFields;
 use crate::error::FieldFromUtf8Error;
 
-impl<'a, T: StringBytes> From<&'a FastqFields<T>> for FastqFields<&'a [u8]> {
+impl<'a, T: AsBytes> From<&'a FastqFields<T>> for FastqFields<&'a [u8]> {
     /// Borrows the fields as byte slices without allocating or copying.
     /// Replacing fields in the result does not change `field`.
     ///
@@ -22,7 +22,7 @@ impl<'a, T: StringBytes> From<&'a FastqFields<T>> for FastqFields<&'a [u8]> {
 }
 
 impl_cow_conversions!(
-    FastqFields,
+    FastqFields::into_cow_fields,
     [u8] => Vec<u8>,
     str => String,
     |fields| fields.map_fields(Into::into),
