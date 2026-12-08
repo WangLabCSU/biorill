@@ -1,6 +1,6 @@
 use std::ops::Deref;
 
-use stringbytes::StringBytes;
+use stringbytes::AsBytes;
 
 use super::{LcaList, ReadHits, SequenceEnds, Status};
 use crate::error::{FieldFromUtf8Error, FieldUtf8Error};
@@ -103,7 +103,7 @@ impl<T: Deref> KrakenOutputFields<T> {
     }
 }
 
-impl<T: StringBytes> KrakenOutputFields<T> {
+impl<T: AsBytes> KrakenOutputFields<T> {
     /// Borrows the k-mer hit list for each read in input order.
     /// Quick-mode reads have no hit list. A read with zero k-mers has an empty list.
     ///
@@ -154,10 +154,10 @@ impl<T: StringBytes> KrakenOutputFields<T> {
     }
 
     /// Converts each text field to a vector. Borrowed bytes are copied and owned
-    /// storage is reused where possible. See [`StringBytes::into_bytes`].
+    /// storage is reused where possible. See [`AsBytes::into_bytes`].
     #[inline]
     pub fn into_byte_vec_fields(self) -> KrakenOutputFields<Vec<u8>> {
-        self.map_fields(StringBytes::into_bytes)
+        self.map_fields(AsBytes::into_bytes)
     }
 
     /// Takes each text field as a boxed byte slice. Excess capacity may be released.

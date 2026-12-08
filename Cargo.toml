@@ -10,7 +10,7 @@ resolver = "2"
 [workspace.dependencies]
 thiserror = "2.0.*"
 bytesreader = "0.0.5"
-stringbytes = "0.0.7"
+stringbytes = "0.0.8"
 bytes = "1.12.*"
 memchr = "2.8.*"
 bytesetscan = "0.0.1"

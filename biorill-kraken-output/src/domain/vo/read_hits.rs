@@ -1,4 +1,4 @@
-use stringbytes::StringBytes;
+use stringbytes::AsBytes;
 
 use super::lca_list::token_offsets;
 use super::LcaList;
@@ -122,7 +122,7 @@ impl<T> ReadHits<T> {
     }
 }
 
-impl<T: StringBytes> ReadHits<T> {
+impl<T: AsBytes> ReadHits<T> {
     /// Borrows the k-mer mappings for this read. Quick mode returns `None`.
     /// A read with zero k-mers has an empty list.
     #[inline]

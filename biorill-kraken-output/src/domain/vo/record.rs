@@ -1,7 +1,7 @@
 use std::ops::{Deref, Range};
 use std::str;
 
-use stringbytes::{FromUtf8Error, StringBytes, Utf8Error};
+use stringbytes::{AsBytes, FromUtf8Error, Utf8Error};
 
 use super::read_hits::parse_hits;
 use super::{KrakenOutputFields, ReadHits, SequenceEnds, Status};
@@ -53,7 +53,7 @@ impl<T> KrakenOutputRecord<T> {
     }
 }
 
-impl<T: StringBytes> KrakenOutputRecord<T> {
+impl<T: AsBytes> KrakenOutputRecord<T> {
     /// Assembles a record from a validated input line and its layout.
     ///
     /// # Safety
@@ -155,7 +155,7 @@ impl<T: StringBytes> KrakenOutputRecord<T> {
     }
 
     /// Takes the complete line as a byte vector, reusing storage where possible.
-    /// Borrowed bytes are copied. See [`StringBytes::into_bytes`].
+    /// Borrowed bytes are copied. See [`AsBytes::into_bytes`].
     #[inline]
     pub fn into_byte_vec_record(self) -> KrakenOutputRecord<Vec<u8>> {
         KrakenOutputRecord {

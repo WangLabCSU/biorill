@@ -3,7 +3,7 @@
 use std::fmt;
 use std::io;
 
-use stringbytes::{FromUtf8Error, StringBytes, Utf8Error};
+use stringbytes::{AsBytes, FromUtf8Error, Utf8Error};
 use thiserror::Error;
 
 /// Reading or parsing a line of Kraken classification output failed.
@@ -92,7 +92,7 @@ pub struct FieldFromUtf8Error<T> {
     pub source: FromUtf8Error<T>,
 }
 
-impl<T: StringBytes> fmt::Debug for FieldFromUtf8Error<T> {
+impl<T: AsBytes> fmt::Debug for FieldFromUtf8Error<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FieldFromUtf8Error")
             .field("field", &self.field)
@@ -111,7 +111,7 @@ impl<T> fmt::Display for FieldFromUtf8Error<T> {
     }
 }
 
-impl<T: StringBytes> std::error::Error for FieldFromUtf8Error<T> {
+impl<T: AsBytes> std::error::Error for FieldFromUtf8Error<T> {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         self.source.source()
     }

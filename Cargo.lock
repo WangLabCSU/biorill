@@ -20,7 +20,7 @@ dependencies = [
  "bytesetscan",
  "bytesreader",
  "memchr",
- "stringbytes 0.0.8",
+ "stringbytes",
  "thiserror",
 ]
 
@@ -33,7 +33,7 @@ dependencies = [
  "bytesreader",
  "memchr",
  "multiversion",
- "stringbytes 0.0.8",
+ "stringbytes",
  "thiserror",
 ]
 
@@ -43,7 +43,7 @@ version = "0.0.1"
 dependencies = [
  "bytesreader",
  "memchr",
- "stringbytes 0.0.7",
+ "stringbytes",
  "thiserror",
 ]
 
@@ -149,12 +149,6 @@ name = "simdutf8"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
-
-[[package]]
-name = "stringbytes"
-version = "0.0.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4766032aeb812beb842e08d277fb50d9a620b415d017c0566c464c6b99c7b2b5"
 
 [[package]]
 name = "stringbytes"
