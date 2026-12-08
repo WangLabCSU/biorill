@@ -213,45 +213,35 @@ impl KrakenReportParser {
         //
         // Map the six- and eight-column layouts to the same fields. The
         // six-column layout has no minimizer statistics.
-        let (
-            percentage,
-            clade_reads,
-            direct_reads,
-            minimizer_count,
-            distinct_minimizer_count,
-            level,
-            taxid,
-            indented_term,
-        ) = match fields {
-            [percentage, clade_reads, direct_reads, level, taxid, taxon] => (
-                *percentage,
-                *clade_reads,
-                *direct_reads,
-                None,
-                None,
-                *level,
-                *taxid,
-                *taxon,
-            ),
-            [percentage, clade_reads, direct_reads, minimizer_count, distinct_minimizer_count, level, taxid, taxon] => {
-                (
+        let (percentage, clade_reads, direct_reads, minimizer_counts, level, taxid, indented_term) =
+            match fields {
+                [percentage, clade_reads, direct_reads, level, taxid, taxon] => (
                     *percentage,
                     *clade_reads,
                     *direct_reads,
-                    Some(*minimizer_count),
-                    Some(*distinct_minimizer_count),
+                    None,
                     *level,
                     *taxid,
                     *taxon,
-                )
-            }
-            _ => {
-                return Err(EntryFailure::InvalidFieldCount {
-                    actual: fields.len(),
+                ),
+                [percentage, clade_reads, direct_reads, minimizer_count, distinct_minimizer_count, level, taxid, taxon] => {
+                    (
+                        *percentage,
+                        *clade_reads,
+                        *direct_reads,
+                        Some((*minimizer_count, *distinct_minimizer_count)),
+                        *level,
+                        *taxid,
+                        *taxon,
+                    )
                 }
-                .into());
-            }
-        };
+                _ => {
+                    return Err(EntryFailure::InvalidFieldCount {
+                        actual: fields.len(),
+                    }
+                    .into());
+                }
+            };
 
         level.first().ok_or(EntryFailure::MissingLevel)?;
         let level = Self::parse_text(level, "taxonomic level")?;
@@ -316,12 +306,14 @@ impl KrakenReportParser {
         // Classified and unclassified rows use the same numeric fields. Only
         // six-column reports omit minimizer counts. In an eight-column row,
         // an empty or malformed count is a field error.
-        let minimizer_count = minimizer_count
-            .map(|value| Self::parse_usize(value, "minimizer count"))
-            .transpose()?;
-        let distinct_minimizer_count = distinct_minimizer_count
-            .map(|value| Self::parse_usize(value, "distinct minimizer count"))
-            .transpose()?;
+        let minimizer_counts = if let Some((count, distinct)) = minimizer_counts {
+            Some((
+                Self::parse_usize(count, "minimizer count")?,
+                Self::parse_usize(distinct, "distinct minimizer count")?,
+            ))
+        } else {
+            None
+        };
 
         let percentage = Self::parse_float(percentage, "percentage")?;
         let clade_reads = Self::parse_usize(clade_reads, "clade reads")?;
@@ -331,8 +323,7 @@ impl KrakenReportParser {
             percentage,
             clade_reads,
             direct_reads,
-            minimizer_count,
-            distinct_minimizer_count,
+            minimizer_counts,
             taxon,
             lineage,
         ))

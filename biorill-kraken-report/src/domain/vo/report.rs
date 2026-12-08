@@ -118,8 +118,9 @@ pub struct KrakenReportEntry {
     percentage: f64,
     clade_reads: usize,
     direct_reads: usize,
-    minimizer_count: Option<usize>,
-    distinct_minimizer_count: Option<usize>,
+    // Eight-column reports provide both total and distinct counts; six-column
+    // reports provide neither. Keep their presence tied to the same option.
+    minimizer_counts: Option<(usize, usize)>,
     taxon: Taxon,
     lineage: Vec<Taxon>,
 }
@@ -149,8 +150,7 @@ impl KrakenReportEntry {
         percentage: f64,
         clade_reads: usize,
         direct_reads: usize,
-        minimizer_count: Option<usize>,
-        distinct_minimizer_count: Option<usize>,
+        minimizer_counts: Option<(usize, usize)>,
         taxon: Taxon,
         lineage: Vec<Taxon>,
     ) -> Self {
@@ -158,8 +158,7 @@ impl KrakenReportEntry {
             percentage,
             clade_reads,
             direct_reads,
-            minimizer_count,
-            distinct_minimizer_count,
+            minimizer_counts,
             taxon,
             lineage,
         }
@@ -168,13 +167,13 @@ impl KrakenReportEntry {
     /// Number of minimizers when provided by an eight-column report.
     #[inline]
     pub fn minimizer_count(&self) -> Option<usize> {
-        self.minimizer_count
+        self.minimizer_counts.map(|(count, _)| count)
     }
 
     /// Estimated number of distinct minimizers, when provided.
     #[inline]
     pub fn distinct_minimizer_count(&self) -> Option<usize> {
-        self.distinct_minimizer_count
+        self.minimizer_counts.map(|(_, distinct)| distinct)
     }
 
     /// The taxon reported on this row.
@@ -197,8 +196,8 @@ impl KrakenReportEntry {
             percentage: self.percentage,
             clade_reads: self.clade_reads,
             direct_reads: self.direct_reads,
-            minimizer_count: self.minimizer_count,
-            distinct_minimizer_count: self.distinct_minimizer_count,
+            minimizer_count: self.minimizer_count(),
+            distinct_minimizer_count: self.distinct_minimizer_count(),
             taxon: self.taxon,
             lineage: self.lineage,
         }
@@ -222,12 +221,11 @@ mod tests {
     #[test]
     fn report_iteration_borrows_entries_in_report_order() {
         let report = KrakenReport::new(vec![
-            KrakenReportEntry::new(100.0, 2, 0, None, None, taxon("G", "10", "Genus"), vec![]),
+            KrakenReportEntry::new(100.0, 2, 0, None, taxon("G", "10", "Genus"), vec![]),
             KrakenReportEntry::new(
                 100.0,
                 2,
                 2,
-                None,
                 None,
                 taxon("S", "11", "Species"),
                 vec![taxon("G", "10", "Genus")],
@@ -246,20 +244,12 @@ mod tests {
         let genus = taxon("G", "10", "Genus");
         let species = taxon("S", "11", "Species");
         let original = vec![
-            KrakenReportEntry::new(100.0, 2, 0, None, None, genus.clone(), vec![]),
-            KrakenReportEntry::new(
-                100.0,
-                2,
-                2,
-                None,
-                None,
-                species.clone(),
-                vec![genus.clone()],
-            ),
+            KrakenReportEntry::new(100.0, 2, 0, None, genus.clone(), vec![]),
+            KrakenReportEntry::new(100.0, 2, 2, None, species.clone(), vec![genus.clone()]),
         ];
         let replacements = vec![
-            KrakenReportEntry::new(100.0, 4, 0, None, None, genus.clone(), vec![]),
-            KrakenReportEntry::new(100.0, 4, 4, None, None, species, vec![genus]),
+            KrakenReportEntry::new(100.0, 4, 0, None, genus.clone(), vec![]),
+            KrakenReportEntry::new(100.0, 4, 4, None, species, vec![genus]),
         ];
 
         for use_into_iter in [false, true] {
@@ -297,8 +287,7 @@ mod tests {
                 100.0,
                 4,
                 0,
-                Some(30),
-                Some(7),
+                Some((30, 7)),
                 genus.clone(),
                 vec![bacteria.clone()],
             ),
@@ -307,7 +296,6 @@ mod tests {
                 2,
                 2,
                 None,
-                None,
                 taxon("S", "11", "Species A"),
                 vec![bacteria.clone(), genus.clone()],
             ),
@@ -315,7 +303,6 @@ mod tests {
                 50.0,
                 2,
                 2,
-                None,
                 None,
                 taxon("S", "12", "Species B"),
                 vec![bacteria, genus],
@@ -337,8 +324,7 @@ mod tests {
                 100.0,
                 4,
                 2,
-                minimizers,
-                distinct_minimizers,
+                minimizers.zip(distinct_minimizers),
                 genus.clone(),
                 lineage.clone(),
             );
