@@ -1,7 +1,5 @@
 use thiserror::Error;
 
-use crate::error::FormatError;
-
 /// A four-line FASTQ record could not be parsed.
 #[derive(Debug, Error)]
 #[error("The FASTQ input is invalid at byte offset {offset}. {kind}\n{record}")]
@@ -18,9 +16,6 @@ pub enum FastqParseErrorKind {
     /// The first line does not start with `@`.
     #[error("The FASTQ header must start with '@'.")]
     InvalidHeader,
-    /// The record violates a FASTQ format rule.
-    #[error("{0}")]
-    Format(#[from] FormatError),
     /// The third line does not start with `+`.
     #[error("The FASTQ separator must start with '+'.")]
     InvalidSeparator,
@@ -82,37 +77,19 @@ mod tests {
     use std::error::Error as _;
 
     use super::{FastqParseError, FastqParseErrorKind};
-    use crate::error::FormatError;
 
     #[test]
-    fn length_mismatch_is_reachable_through_the_parse_error_chain() {
-        let error = FastqParseError::new(
-            FormatError::LengthMismatch {
-                sequence_len: 2,
-                quality_len: 1,
-            }
-            .into(),
-            8,
-            "@r\nAC\n+\n!".into(),
-        );
+    fn the_parse_error_exposes_its_structural_cause() {
+        let error =
+            FastqParseError::new(FastqParseErrorKind::InvalidSeparator, 6, "@r\nAC\n-".into());
         let kind = error
             .source()
             .unwrap()
             .downcast_ref::<FastqParseErrorKind>()
             .unwrap();
         assert_eq!(kind, error.kind());
-        let cause = kind
-            .source()
-            .unwrap()
-            .downcast_ref::<FormatError>()
-            .unwrap();
-        assert_eq!(
-            cause,
-            &FormatError::LengthMismatch {
-                sequence_len: 2,
-                quality_len: 1
-            }
-        );
+        assert_eq!(kind, &FastqParseErrorKind::InvalidSeparator);
+        assert!(kind.source().is_none());
     }
 
     #[test]
@@ -145,16 +122,6 @@ mod tests {
                 7,
                 "@r\nAC\n+",
                 "The FASTQ input ended before the quality line.",
-            ),
-            (
-                FormatError::LengthMismatch {
-                    sequence_len: 2,
-                    quality_len: 1,
-                }
-                .into(),
-                8,
-                "@r\nAC\n+\n!",
-                "The sequence is 2 bytes long and the quality field is 1 byte long. Their lengths must match.",
             ),
         ] {
             let error = FastqParseError::new(kind, offset, record.into());
