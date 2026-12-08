@@ -99,7 +99,7 @@ impl<T> FastaEntry<T> {
     /// `sequence_start` must follow the header's line ending. For an unterminated
     /// header at EOF, both offsets must equal the buffer length.
     #[inline]
-    pub(crate) unsafe fn from_parsed(buf: T, layout: RecordLayout) -> Self {
+    pub(in crate::domain) unsafe fn from_parsed(buf: T, layout: RecordLayout) -> Self {
         Self { buf, layout }
     }
 }

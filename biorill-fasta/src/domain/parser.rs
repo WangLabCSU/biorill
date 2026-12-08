@@ -1,7 +1,9 @@
 use std::sync::LazyLock;
 
 use memchr::{memchr, memmem};
+use stringbytes::AsBytes;
 
+use super::vo::{FastaEntry, RecordLayout};
 use crate::error::{FastaParseError, FastaReadError};
 
 pub(crate) struct FastaParser;
@@ -46,11 +48,14 @@ pub(crate) enum ParsingStep {
     NeedMore,
     Skip(usize),
     Eof,
-    Complete {
-        len: usize,
-        header_end: usize,
-        sequence_start: usize,
-    },
+    Complete(ParsedRecord),
+}
+
+// Only the parser creates this result. Keep field boundaries and the complete
+// record's extent together until the reader supplies its chosen storage.
+pub(crate) struct ParsedRecord {
+    consumed: usize,
+    layout: RecordLayout,
 }
 
 impl FastaParser {
@@ -128,11 +133,13 @@ impl FastaParser {
         // and at most the length of the retained buffer.
         let tail = unsafe { buf.get_unchecked(start..) };
         if let Some(lf) = NEXT_HEADER.find(tail) {
-            return ParsingStep::Complete {
-                len: start + lf + 1,
-                header_end: state.record.header_end,
-                sequence_start: state.record.sequence_start,
-            };
+            return ParsingStep::Complete(ParsedRecord {
+                consumed: start + lf + 1,
+                layout: RecordLayout {
+                    header_end: state.record.header_end,
+                    sequence_start: state.record.sequence_start,
+                },
+            });
         }
         state.scanned = buf.len();
         ParsingStep::NeedMore
@@ -160,18 +167,40 @@ impl FastaParser {
         } else {
             (state.record.header_end, state.record.sequence_start)
         };
-        Ok(ParsingStep::Complete {
-            len: buf.len(),
-            header_end,
-            sequence_start,
-        })
+        Ok(ParsingStep::Complete(ParsedRecord {
+            consumed: buf.len(),
+            layout: RecordLayout {
+                header_end,
+                sequence_start,
+            },
+        }))
+    }
+}
+
+impl ParsedRecord {
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.consumed
+    }
+
+    /// Attaches the parsed record's buffer without copying or revalidating it.
+    ///
+    /// # Safety
+    /// `buf` must contain exactly the first `self.len()` bytes of the input
+    /// that produced this result, in the same order.
+    #[inline]
+    pub(crate) unsafe fn into_entry<T: AsBytes>(self, buf: T) -> FastaEntry<T> {
+        // SAFETY: the parser located the header and sequence within this record.
+        // The caller supplies exactly those record bytes.
+        unsafe { FastaEntry::from_parsed(buf, self.layout) }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{FastaParser, ParsingStep, ReadingState};
+    use super::{FastaParser, ParsedRecord, ParsingStep, ReadingState};
     use crate::error::FastaReadError;
+    use crate::RecordLayout;
 
     #[test]
     fn a_resumed_sequence_ends_at_the_next_line_start_marker() {
@@ -187,8 +216,10 @@ mod tests {
             assert!(
                 matches!(
                     parser.parse(input, &mut state).unwrap(),
-                    ParsingStep::Complete { len, header_end: 2, sequence_start: 4 }
-                        if len == first.len()
+                    ParsingStep::Complete(ParsedRecord {
+                        consumed,
+                        layout: RecordLayout { header_end: 2, sequence_start: 4 }
+                    }) if consumed == first.len()
                 ),
                 "split at byte {split}"
             );
@@ -234,16 +265,19 @@ mod tests {
             ParsingStep::NeedMore
         ));
         for _ in 0..2 {
-            let ParsingStep::Complete {
-                len,
-                header_end: 2,
-                sequence_start: 3,
-            } = parser.parse_eof(b">a\n", &state).unwrap()
+            let ParsingStep::Complete(ParsedRecord {
+                consumed,
+                layout:
+                    RecordLayout {
+                        header_end: 2,
+                        sequence_start: 3,
+                    },
+            }) = parser.parse_eof(b">a\n", &state).unwrap()
             else {
                 panic!("expected a complete record at EOF");
             };
             assert!(matches!(
-                state.consume(len),
+                state.consume(consumed),
                 Err(FastaReadError::OffsetOverflow)
             ));
             assert_eq!((state.offset(), state.scanned), (u64::MAX, 3));
@@ -265,19 +299,23 @@ mod tests {
         ));
         assert!(matches!(
             parser.parse_eof(b">a\r", &header).unwrap(),
-            ParsingStep::Complete {
-                len: 3,
-                header_end: 3,
-                sequence_start: 3
-            }
+            ParsingStep::Complete(ParsedRecord {
+                consumed: 3,
+                layout: RecordLayout {
+                    header_end: 3,
+                    sequence_start: 3
+                },
+            })
         ));
         assert!(matches!(
             parser.parse(b">b\nA>\n>c", &mut seq).unwrap(),
-            ParsingStep::Complete {
-                len: 6,
-                header_end: 2,
-                sequence_start: 3
-            }
+            ParsingStep::Complete(ParsedRecord {
+                consumed: 6,
+                layout: RecordLayout {
+                    header_end: 2,
+                    sequence_start: 3
+                },
+            })
         ));
     }
 }

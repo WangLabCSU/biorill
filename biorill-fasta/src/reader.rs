@@ -5,9 +5,9 @@ use bytesreader::policy::DefaultPolicy;
 use bytesreader::BytesReader;
 use stringbytes::AsBytes;
 
-use super::domain::parser::{FastaParser, ParsingStep, ReadingState};
+use super::domain::parser::{FastaParser, ParsedRecord, ParsingStep, ReadingState};
 use crate::error::FastaReadError;
-use crate::{FastaEntry, FastaFields, FastaParts, RecordLayout};
+use crate::{FastaEntry, FastaFields, FastaParts};
 
 /// A buffered FASTA reader for single-line and wrapped sequences.
 ///
@@ -127,19 +127,12 @@ impl<R: Read> FastaReader<R> {
         &'a mut self,
         take: impl FnOnce(&'a mut BytesReader<R, DefaultPolicy>, usize) -> T,
     ) -> Result<Option<FastaEntry<T>>, FastaReadError> {
-        let finish = |this: &'a mut Self, len, header_end, sequence_start| {
+        let finish = |this: &'a mut Self, record: ParsedRecord| {
+            let len = record.len();
             this.state.consume(len)?;
             let buf = take(&mut this.reader, len);
             // SAFETY: take extracts exactly the prefix whose header and sequence were parsed.
-            Ok(Some(unsafe {
-                FastaEntry::from_parsed(
-                    buf,
-                    RecordLayout {
-                        header_end,
-                        sequence_start,
-                    },
-                )
-            }))
+            Ok(Some(unsafe { record.into_entry(buf) }))
         };
         loop {
             let buf = self.reader.fill_buf()?;
@@ -147,19 +140,11 @@ impl<R: Read> FastaReader<R> {
                 return Ok(None);
             }
             match self.parser.parse(buf, &mut self.state)? {
-                ParsingStep::Complete {
-                    len,
-                    header_end,
-                    sequence_start,
-                } => return finish(self, len, header_end, sequence_start),
+                ParsingStep::Complete(record) => return finish(self, record),
                 ParsingStep::NeedMore => {
                     if self.reader.read_more()? == 0 {
                         return match self.parser.parse_eof(self.reader.buffer(), &self.state)? {
-                            ParsingStep::Complete {
-                                len,
-                                header_end,
-                                sequence_start,
-                            } => finish(self, len, header_end, sequence_start),
+                            ParsingStep::Complete(record) => finish(self, record),
                             ParsingStep::Eof => Ok(None),
                             _ => unreachable!("EOF cannot request more input or skip a line"),
                         };
