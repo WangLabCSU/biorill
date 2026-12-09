@@ -8,8 +8,7 @@ version = "0.0.1"
 dependencies = [
  "biorill-fasta",
  "biorill-fastq",
- "biorill-kraken-output",
- "biorill-kraken-report",
+ "biorill-kraken",
 ]
 
 [[package]]
@@ -38,23 +37,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "biorill-kraken-output"
+name = "biorill-kraken"
 version = "0.0.1"
 dependencies = [
  "bytes",
  "bytesreader",
- "memchr",
- "stringbytes",
- "thiserror",
-]
-
-[[package]]
-name = "biorill-kraken-report"
-version = "0.0.1"
-dependencies = [
  "leftover",
  "memchr",
  "rustc-hash",
+ "stringbytes",
  "thiserror",
 ]
 

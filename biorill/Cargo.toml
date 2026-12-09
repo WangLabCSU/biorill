@@ -11,13 +11,13 @@ readme = "../README.md"
 default = []
 fasta = ["dep:biorill-fasta"]
 fastq = ["dep:biorill-fastq"]
-kraken-report = ["dep:biorill-kraken-report"]
-kraken-output = ["dep:biorill-kraken-output"]
-nightly = ["biorill-fasta?/nightly", "biorill-fastq?/nightly", "biorill-kraken-output?/nightly"]
-simdutf8 = ["biorill-fasta?/simdutf8", "biorill-fastq?/simdutf8", "biorill-kraken-output?/simdutf8"]
+kraken = ["kraken-report", "kraken-output"]
+kraken-report = ["dep:biorill-kraken", "biorill-kraken?/report"]
+kraken-output = ["dep:biorill-kraken", "biorill-kraken?/output"]
+nightly = ["biorill-fasta?/nightly", "biorill-fastq?/nightly", "biorill-kraken?/nightly"]
+simdutf8 = ["biorill-fasta?/simdutf8", "biorill-fastq?/simdutf8", "biorill-kraken?/simdutf8"]
 
 [dependencies]
 biorill-fasta = { version = "0.0.1", path = "../biorill-fasta", optional = true }
 biorill-fastq = { version = "0.0.1", path = "../biorill-fastq", optional = true }
-biorill-kraken-report = { version = "0.0.1", path = "../biorill-kraken-report", optional = true }
-biorill-kraken-output = { version = "0.0.1", path = "../biorill-kraken-output", optional = true }
+biorill-kraken = { version = "0.0.1", path = "../biorill-kraken", optional = true, default-features = false }

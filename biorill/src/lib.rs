@@ -1,6 +1,6 @@
 //! Bioinformatics file formats and I/O.
 //!
-//! Enable `fasta`, `fastq`, `kraken-report`, or `kraken-output` for the formats you use.
+//! Enable `fasta`, `fastq`, `kraken`, `kraken-report`, or `kraken-output` for the formats you use.
 //! No features are enabled by default.
 
 #[cfg(feature = "fasta")]
@@ -29,29 +29,16 @@ pub use biorill_fasta as fasta;
 /// ```
 pub use biorill_fastq as fastq;
 
-#[cfg(feature = "kraken-report")]
-/// Kraken reports and taxonomic selection.
+#[cfg(any(feature = "kraken-report", feature = "kraken-output"))]
+/// Kraken reports, per-read classification outputs, and shared [`kraken::Taxid`].
+///
+/// Enable `kraken-report` for `kraken::report`, `kraken-output` for `kraken::output`,
+/// or `kraken` for both.
 ///
 /// ```
-/// use biorill::kraken_report::KrakenReportReader;
+/// use biorill::kraken::Taxid;
 ///
-/// let input = b"100\t2\t2\tD\t2\tBacteria\n";
-/// let mut reader = KrakenReportReader::new(input.as_slice());
-/// let entry = reader.read_entry()?.unwrap();
-/// assert_eq!(entry.taxon().term(), "Bacteria");
-/// # Ok::<(), biorill::kraken_report::Error>(())
+/// assert_eq!(Taxid::new(562).as_u64(), 562);
+/// assert!(Taxid::UNCLASSIFIED.is_unclassified());
 /// ```
-pub use biorill_kraken_report as kraken_report;
-
-#[cfg(feature = "kraken-output")]
-/// Per-read classifications from standard Kraken output.
-///
-/// ```
-/// use biorill::kraken_output::KrakenOutputReader;
-///
-/// let mut reader = KrakenOutputReader::new(b"U\tr1\t0\t42\t0:8\n".as_slice());
-/// let fields = reader.borrowed_fields()?.unwrap();
-/// assert_eq!(fields.seqid, b"r1");
-/// # Ok::<(), Box<dyn std::error::Error>>(())
-/// ```
-pub use biorill_kraken_output as kraken_output;
+pub use biorill_kraken as kraken;
