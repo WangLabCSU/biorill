@@ -22,12 +22,12 @@ use thiserror::Error;
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Taxid(u64);
 
+// Maximum number of ASCII decimal digits in a valid `Taxid` (20, for `u64::MAX`).
+const MAX_DIGITS: usize = u64::MAX.ilog10() as usize + 1;
+
 impl Taxid {
     /// The taxonomy identifier used by Kraken for unclassified reads (`0`).
     pub const UNCLASSIFIED: Self = Self(0);
-
-    /// Maximum number of ASCII decimal digits in a valid [`Taxid`] (`20`, for `u64::MAX`).
-    pub const MAX_DIGITS: usize = u64::MAX.ilog10() as usize + 1;
 
     /// Creates a taxonomy identifier from a numeric ID.
     #[inline]
@@ -86,7 +86,7 @@ impl Taxid {
         // the largest 19-digit number (`9_999_999_999_999_999_999`) is strictly less
         // than `u64::MAX` (`18_446_744_073_709_551_615`), so `value * 10 + digit`
         // can never overflow and needs no per-digit overflow checks.
-        if bytes.len() < Self::MAX_DIGITS {
+        if bytes.len() < MAX_DIGITS {
             let mut value = u64::from(first_digit);
             for &byte in rest {
                 let digit = byte.wrapping_sub(b'0');
@@ -108,7 +108,7 @@ impl Taxid {
         // `u64::MAX` has `MAX_DIGITS` (20) digits total (`first` + 19 bytes in `rest`).
         // Any 21+ digit input (`rest.len() >= MAX_DIGITS`) always overflows if all digits,
         // or is `InvalidFormat` if it contains a non-digit byte (e.g. `"18446744073709551616a"`).
-        if rest.len() >= Self::MAX_DIGITS {
+        if rest.len() >= MAX_DIGITS {
             return Err(if rest.iter().all(u8::is_ascii_digit) {
                 TaxidParseError::Overflow
             } else {
