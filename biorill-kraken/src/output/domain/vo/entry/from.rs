@@ -25,7 +25,7 @@ macro_rules! impl_vec_entry_from {
     ($($storage:ty),+ $(,)?) => {
         $(
             impl From<KrakenOutputEntry<$storage>> for KrakenOutputEntry<Vec<u8>> {
-                /// Converts the record buffer with [`Vec::from`] and keeps its layout.
+                /// Converts the record buffer into a `Vec<u8>`, reusing owned allocations where possible.
                 #[inline]
                 fn from(entry: KrakenOutputEntry<$storage>) -> Self {
                     Self {

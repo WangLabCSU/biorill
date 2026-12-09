@@ -153,10 +153,13 @@ impl<R: Read + ?Sized> KrakenOutputReader<R> {
                 ParsingStep::Eof => return Ok(None),
             }
         };
+        // Advance offset (and check for `u64` overflow) before removing bytes from `self.reader`,
+        // so an overflow error leaves the pending record intact for retries.
         let consumed = record.len();
         let next = self.state.advanced(consumed)?;
         let line = take(&mut self.reader, consumed);
-        // SAFETY: every take selects the parser's complete prefix from this buffer.
+        // SAFETY: `record` was parsed from `self.reader.buffer()[..consumed]`
+        // (`consumed <= buffer.len()`), and `take` extracts those exact `0..consumed` bytes.
         let entry = unsafe { record.into_entry(line) };
         self.state = next;
         Ok(Some(entry))

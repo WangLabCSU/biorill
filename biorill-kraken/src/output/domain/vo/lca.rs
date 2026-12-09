@@ -107,8 +107,10 @@ impl Lca {
     }
 
     pub(super) fn parse(token: &[u8]) -> Option<Self> {
+        // Each run has the form `<mapping>:<count>`, e.g. `562:13`, `*562:13`, `A:4`, or `0:2`.
         let colon = memchr(b':', token)?;
-        // SAFETY: memchr found the colon in token, so both slices are in bounds.
+        // SAFETY: `memchr` found ':' at `colon < token.len()`, so both
+        // `..colon` and `colon + 1..` (`colon + 1 <= token.len()`) are in bounds.
         let (label, count) = unsafe {
             (
                 token.get_unchecked(..colon),

@@ -15,6 +15,7 @@ pub use self::read_hits::{FragmentHits, ReadHits, ReadLength};
 pub use self::status::Status;
 pub use self::taxon_label::TaxonLabel;
 
+// Parses a strictly positive canonical decimal integer (`[1-9][0-9]*`) fitting in `u64`.
 fn parse_positive_u64(bytes: &[u8]) -> Option<u64> {
     match bytes {
         [b'1'..=b'9', ..] => parse_decimal(bytes),
@@ -22,6 +23,7 @@ fn parse_positive_u64(bytes: &[u8]) -> Option<u64> {
     }
 }
 
+// Parses a nonempty unsigned ASCII decimal integer fitting in `u64` (used for read lengths and k-mer counts).
 fn parse_decimal(bytes: &[u8]) -> Option<u64> {
     if bytes.is_empty() {
         return None;

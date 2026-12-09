@@ -24,7 +24,7 @@ macro_rules! impl_vec_fields_from {
     ($($storage:ty),+ $(,)?) => {
         $(
             impl From<KrakenOutputFields<$storage>> for KrakenOutputFields<Vec<u8>> {
-                /// Converts each text field with [`Vec::from`].
+                /// Converts each column into a `Vec<u8>`, reusing owned allocations where possible.
                 #[inline]
                 fn from(fields: KrakenOutputFields<$storage>) -> Self {
                     fields.map_fields(Vec::from)

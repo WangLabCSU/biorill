@@ -6,8 +6,9 @@ use crate::Taxid;
 
 #[inline]
 pub(crate) fn check_column(field: &'static str, bytes: &[u8]) -> Result<(), FormatError> {
+    // Reject embedded tabs or line feeds, which would break the 5-column TSV framing.
     if let Some(index) = memchr2(b'\t', b'\n', bytes) {
-        // SAFETY: memchr2 found either '\t' or '\n' at index within bytes.
+        // SAFETY: `memchr2` found '\t' or '\n' at `index < bytes.len()`.
         let byte = unsafe { *bytes.get_unchecked(index) };
         return Err(if byte == b'\t' {
             FormatError::UnexpectedTab { field, index }

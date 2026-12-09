@@ -53,8 +53,9 @@ impl LcaList {
             .copied()
             .chain(iter::once(self.runs.len()))
             .map(move |end| {
-                // SAFETY: frame ends are successive run counts recorded during
-                // construction. Each lies between the previous end and runs.len().
+                // SAFETY: `frame_ends` is monotonically non-decreasing with every entry
+                // `<= self.runs.len()`, and the chain appends `self.runs.len()` at the end,
+                // so `0 <= start <= end <= self.runs.len()`.
                 let frame = unsafe { self.runs.get_unchecked(start..end) };
                 start = end;
                 frame
@@ -68,6 +69,7 @@ impl LcaList {
     }
 
     pub(super) fn parse(hits: &[u8]) -> Result<Self, HitListError> {
+        // Kraken emits a standalone `0:0` when a read has zero k-mers (e.g. shorter than k).
         if is_zero_kmer_mate(hits) {
             return Ok(Self::default());
         }
@@ -75,7 +77,10 @@ impl LcaList {
         let mut offset = 0;
         for token in hits.split(|&b| b == b' ') {
             match token {
+                // Ignore empty slices from consecutive or leading/trailing spaces while
+                // still advancing `offset` by 1 for each space byte.
                 b"" => {}
+                // `-:-` ends the current reading frame in translated search mode.
                 b"-:-" => list.frame_ends.push(list.runs.len()),
                 _ => list
                     .runs
@@ -122,6 +127,8 @@ impl fmt::Display for LcaList {
     }
 }
 
+// Returns `true` when `hits` contains the single token `0:0` (ignoring surrounding spaces),
+// which Kraken writes for a read that produced zero k-mers.
 pub(super) fn is_zero_kmer_mate(hits: &[u8]) -> bool {
     let mut non_empty = hits.split(|&b| b == b' ').filter(|token| !token.is_empty());
     matches!((non_empty.next(), non_empty.next()), (Some(b"0:0"), None))

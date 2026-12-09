@@ -47,30 +47,35 @@ pub(crate) struct ParsedRecord {
 }
 
 impl KrakenOutputParser {
+    // Scans `buf` from `state.scanned` for the next complete line, skipping whitespace-only lines.
+    // On `NeedMore`, the caller must keep the pending bytes in `buf` and append new input.
     pub(crate) fn parse(
         &self,
         buf: &[u8],
         state: &mut ReadingState,
     ) -> Result<ParsingStep, KrakenOutputParseError> {
         debug_assert!(state.scanned <= buf.len(), "pending buffer was shortened");
-        // SAFETY: scanned is the length of the previous prefix, which the reader
-        // retained across refills. The assertion checks it against this buffer.
+        // SAFETY: `state.scanned <= buf.len()` because the reader keeps pending bytes
+        // across refills (asserted above).
         let tail = unsafe { buf.get_unchecked(state.scanned..) };
         let Some(pos) = memchr(b'\n', tail) else {
+            // No '\n' in the newly read bytes yet; resume from `buf.len()` after refill.
             state.scanned = buf.len();
             return Ok(ParsingStep::NeedMore);
         };
         let lf = state.scanned + pos;
         let consumed = lf + 1;
-        // SAFETY: memchr found LF at lf in buf. When lf > 0 its preceding byte
-        // is in bounds, even when CR and LF arrived in different refills.
+        // Strip a preceding '\r' for CRLF endings (`\r\n`), even if '\r' and '\n' arrived in different refills.
+        // SAFETY: `memchr` found '\n' at `pos` in `buf[state.scanned..]`, so `lf < buf.len()`;
+        // checking `lf > 0` guarantees `lf - 1 < buf.len()`.
         let end = if lf > 0 && unsafe { *buf.get_unchecked(lf - 1) } == b'\r' {
             lf - 1
         } else {
             lf
         };
-        // SAFETY: end is at or before the LF found in buf.
+        // SAFETY: `end <= lf < buf.len()`, so `..end` is in bounds.
         let line = unsafe { buf.get_unchecked(..end) };
+        // Skip blank / whitespace-only lines between records.
         if line.iter().all(u8::is_ascii_whitespace) {
             return Ok(ParsingStep::Skip(consumed));
         }
@@ -78,16 +83,19 @@ impl KrakenOutputParser {
             .map(ParsingStep::Complete)
     }
 
-    // Finish the retained line when a refill reaches EOF.
+    /// Finishes parsing the remaining buffered bytes after the reader hits EOF.
     pub(crate) fn parse_eof(
         &self,
         buf: &[u8],
         state: &ReadingState,
     ) -> Result<ParsingStep, KrakenOutputParseError> {
-        // Keep an unterminated blank tail in case more input completes the line.
+        // Called after `parse` returned `NeedMore` and a refill returned 0 bytes, so `buf` has no '\n'.
+        // Both an empty buffer (`all` is true on empty slices) and a trailing whitespace-only line
+        // return `Eof` without consuming those bytes, so appended input can still complete the line.
         if buf.iter().all(u8::is_ascii_whitespace) {
             return Ok(ParsingStep::Eof);
         }
+        // Parse the final record without a trailing newline (e.g. `b"U\tr1\t0\t10\t0:0"`).
         self.parse_line(buf, buf.len(), state)
             .map(ParsingStep::Complete)
     }
@@ -112,6 +120,8 @@ impl KrakenOutputParser {
         // 4. Length in base pairs. For paired reads, 98|94 means the first mate
         //    is 98 bp long and the second mate is 94 bp long.
         // 5. Space-separated k-mer mappings in sequence order.
+        // Locate exactly four '\t' delimiters separating the five columns.
+        // Fewer than 4 tabs (`?`) or a 5th tab (`is_some()`) means a malformed line.
         let mut tabs = memchr_iter(b'\t', line);
         let status_end = tabs.next()?;
         let seqid_end = tabs.next()?;
@@ -154,15 +164,16 @@ impl ParsedRecord {
         self.consumed
     }
 
-    /// Attaches the parsed line's buffer without copying or revalidating it.
+    /// Wraps the parsed line's buffer in a [`KrakenOutputEntry`] without copying.
     ///
     /// # Safety
-    /// `buf` must contain exactly the first `self.len()` bytes of the input
-    /// that produced this result, in the same order.
+    /// `buf.as_bytes()` must equal the exact `0..self.len()` prefix from which
+    /// this `ParsedRecord` was parsed.
     #[inline]
     pub(crate) unsafe fn into_entry<T: AsBytes>(self, buf: T) -> KrakenOutputEntry<T> {
-        // SAFETY: the parser located all five columns in this line and excluded
-        // its line ending. The caller supplies exactly those record bytes.
+        // SAFETY: `parse_layout` verified 4 tabs in `buf[..hitlist_end]` so
+        // `status_end < seqid_end < taxon_end < length_end < hitlist_end <= self.len()`,
+        // and the caller guarantees `buf.as_bytes()` holds those exact `self.len()` bytes.
         unsafe { KrakenOutputEntry::from_parsed(buf, self.layout) }
     }
 }

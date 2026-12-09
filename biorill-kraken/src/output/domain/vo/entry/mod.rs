@@ -301,8 +301,7 @@ impl<T: AsBytes> KrakenOutputEntry<T> {
         check::check_consistency(status, taxon.taxid(), quick_taxid)
     }
 
-    /// Writes the record with an LF line ending.
-    /// Records already ending in LF are written in a single call without copying.
+    /// Writes the record with an LF (`\n`) line ending.
     ///
     /// # Errors
     /// Returns the writer's error if the record cannot be written in full.
@@ -411,14 +410,15 @@ impl<T: AsBytes> KrakenOutputEntry<T> {
     #[inline]
     fn lf_terminated_bytes(&self) -> Option<&[u8]> {
         let bytes = self.line.as_bytes();
-        // The parser strips LF (1 byte), CRLF (2 bytes), or no ending at EOF (0 bytes).
-        // Only a single LF ending leaves bytes.len() == hitlist_end + 1.
+        // `RecordLayout::hitlist_end` excludes LF (1 byte), CRLF (2 bytes), or EOF (0 bytes).
+        // `hitlist_end + 1 == bytes.len()` holds only when the line already ends with a single LF,
+        // so it can be written verbatim without re-encoding.
         (self.layout.hitlist_end + 1 == bytes.len()).then_some(bytes)
     }
 
     #[inline]
     fn line_without_ending(&self) -> &[u8] {
-        // SAFETY: the parser placed hitlist_end within this line.
+        // SAFETY: `KrakenOutputEntry::from_parsed` guarantees `self.layout.hitlist_end <= line.len()`.
         unsafe {
             self.line
                 .as_bytes()
@@ -450,31 +450,31 @@ impl<T: AsStr> KrakenOutputEntry<T> {
 impl RecordLayout {
     #[inline]
     fn status<'a>(&self, line: &'a [u8]) -> &'a [u8] {
-        // SAFETY: status_end is the first tab in this line.
+        // SAFETY: `0 <= self.status_end < line.len()` (points to the 1st tab).
         unsafe { line.get_unchecked(..self.status_end) }
     }
 
     #[inline]
     fn seqid<'a>(&self, line: &'a [u8]) -> &'a [u8] {
-        // SAFETY: the first and second tabs bound the sequence ID.
+        // SAFETY: `self.status_end + 1 <= self.seqid_end < line.len()` (between 1st and 2nd tabs).
         unsafe { line.get_unchecked(self.status_end + 1..self.seqid_end) }
     }
 
     #[inline]
     fn taxon<'a>(&self, line: &'a [u8]) -> &'a [u8] {
-        // SAFETY: the second and third tabs bound the taxon.
+        // SAFETY: `self.seqid_end + 1 <= self.taxon_end < line.len()` (between 2nd and 3rd tabs).
         unsafe { line.get_unchecked(self.seqid_end + 1..self.taxon_end) }
     }
 
     #[inline]
     fn length<'a>(&self, line: &'a [u8]) -> &'a [u8] {
-        // SAFETY: the third and fourth tabs delimit the length column.
+        // SAFETY: `self.taxon_end + 1 <= self.length_end < line.len()` (between 3rd and 4th tabs).
         unsafe { line.get_unchecked(self.taxon_end + 1..self.length_end) }
     }
 
     #[inline]
     fn hitlist<'a>(&self, line: &'a [u8]) -> &'a [u8] {
-        // SAFETY: hitlist_end follows the fourth tab and lies within this line.
+        // SAFETY: `self.length_end + 1 <= self.hitlist_end <= line.len()` (after 4th tab, before line ending).
         unsafe { line.get_unchecked(self.length_end + 1..self.hitlist_end) }
     }
 }

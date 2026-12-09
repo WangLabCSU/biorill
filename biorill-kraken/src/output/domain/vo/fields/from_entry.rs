@@ -29,8 +29,9 @@ impl<'a> From<KrakenOutputEntry<&'a [u8]>> for KrakenOutputFields<&'a [u8]> {
     #[inline]
     fn from(entry: KrakenOutputEntry<&'a [u8]>) -> Self {
         let (line, layout) = entry.into_parts();
-        // SAFETY: the four delimiter offsets point to successive tabs in this
-        // line. The hit list ends after the last tab and within the input slice.
+        // SAFETY: `KrakenOutputEntry::from_parsed` guarantees
+        // `0 <= status_end < seqid_end < taxon_end < length_end < hitlist_end <= line.len()`,
+        // so all five column ranges below are in bounds.
         let slice = |range| unsafe { line.get_unchecked(range) };
         Self::new(
             slice(0..layout.status_end),
@@ -68,7 +69,7 @@ impl<T> From<KrakenOutputEntry<T>> for KrakenOutputFields<Bytes>
 where
     KrakenOutputEntry<Bytes>: From<KrakenOutputEntry<T>>,
 {
-    /// Takes the entry's buffer with [`Bytes::from`] and shares it among the five columns.
+    /// Converts the entry into shared [`Bytes`] columns without copying their bytes.
     fn from(entry: KrakenOutputEntry<T>) -> Self {
         let (mut buf, layout) = KrakenOutputEntry::<Bytes>::from(entry).into_parts();
         buf.truncate(layout.hitlist_end);
@@ -94,7 +95,7 @@ impl<T> From<KrakenOutputEntry<T>> for KrakenOutputFields<BytesMut>
 where
     KrakenOutputEntry<BytesMut>: From<KrakenOutputEntry<T>>,
 {
-    /// Takes the entry as [`BytesMut`] and splits it into five disjoint mutable columns.
+    /// Converts the entry into five disjoint [`BytesMut`] columns without copying uniquely owned storage.
     fn from(entry: KrakenOutputEntry<T>) -> Self {
         let (mut buf, layout) = KrakenOutputEntry::<BytesMut>::from(entry).into_parts();
         // Split from the end so earlier offsets remain valid in the remaining prefix.

@@ -210,6 +210,7 @@ fn encode_lca<S: ByteSink>(run: Lca, sink: &mut S) -> Result<(), S::Err> {
     sink.push_u64(run.kmer_count())
 }
 
+// Formats `value` as ASCII decimal digits from right to left into a 20-byte stack buffer.
 #[inline]
 fn format_u64(mut value: u64, buf: &mut [u8; 20]) -> &[u8] {
     if value == 0 {
@@ -218,12 +219,13 @@ fn format_u64(mut value: u64, buf: &mut [u8; 20]) -> &[u8] {
     let mut pos = buf.len();
     while value > 0 {
         pos -= 1;
-        // SAFETY: u64 has at most 20 decimal digits, so pos stays in 0..20.
+        // SAFETY: `u64::MAX` has 20 decimal digits, so at most 20 iterations run
+        // and `0 <= pos < buf.len() == 20`.
         unsafe {
             *buf.get_unchecked_mut(pos) = b'0' + (value % 10) as u8;
         }
         value /= 10;
     }
-    // SAFETY: pos is in 0..20 after at least one digit was written.
+    // SAFETY: `value > 0` ran at least once, so `0 <= pos < buf.len() == 20`.
     unsafe { buf.get_unchecked(pos..) }
 }
