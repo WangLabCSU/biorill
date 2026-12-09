@@ -132,6 +132,12 @@ impl Checker<'_> {
                     categories.into_iter().next().unwrap() + u8::from(!public)
                 }
                 Item::Mod(m) if m.content.is_none() => 4,
+                // macro_rules! uses textual scope: a definition may need to
+                // precede the child modules that invoke it. An invocation is
+                // still a production item and must not receive this exemption.
+                Item::Macro(m) if m.ident.is_some() && m.mac.path.is_ident("macro_rules") => {
+                    continue;
+                }
                 _ => {
                     production_item_seen = true;
                     continue;
@@ -263,6 +269,34 @@ mod tests {
     #[test]
     fn imports_after_functions_are_rejected() {
         assert_eq!(errors("fn f() {}\nuse std::io;", "lib.rs").len(), 1);
+    }
+
+    #[test]
+    fn a_macro_definition_can_precede_its_child_modules() {
+        assert!(errors(
+            "macro_rules! shared { () => {} }\nmod child;\n\npub use self::child::Item;",
+            "mod.rs",
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn a_macro_invocation_does_not_exempt_later_imports() {
+        assert_eq!(
+            errors("generate!();\nuse std::io;", "lib.rs"),
+            ["lib.rs:2: place imports and child declarations before production items"],
+        );
+    }
+
+    #[test]
+    fn a_macro_definition_does_not_reset_function_ordering() {
+        assert_eq!(
+            errors(
+                "fn f() {}\nmacro_rules! shared { () => {} }\nmod child;",
+                "lib.rs"
+            ),
+            ["lib.rs:3: place imports and child declarations before production items"],
+        );
     }
 
     #[test]
