@@ -172,20 +172,23 @@ impl<'a> TaxonLabel<&'a [u8]> {
         const MARKER: &[u8] = b"(taxid ";
         static FINDER: LazyLock<FinderRev> = LazyLock::new(|| FinderRev::new(MARKER));
         let column = column.as_bytes();
+        // Plain mode (without `--use-names`) has no trailing ')': parse the whole column as a taxid.
         let [body @ .., b')'] = column else {
-            let taxid = Taxid::parse_bytes(column).map_err(|_| KrakenOutputError::InvalidTaxid)?;
+            let taxid = Taxid::parse(column).map_err(|_| KrakenOutputError::InvalidTaxid)?;
             return Ok(TaxonLabel::from_taxid(taxid));
         };
-        // An earlier "(taxid " may belong to the name.
+        // Named mode (`name (taxid N)`): search from the right because the scientific name
+        // itself may contain an earlier `"(taxid "` (e.g. `"name (taxid 1) (taxid 562)"`).
         let pos = FINDER.rfind(body).ok_or(KrakenOutputError::InvalidTaxid)?;
-        // SAFETY: rfind located the entire marker within body.
+        // SAFETY: `rfind` matched `MARKER` at `pos`, so `pos + MARKER.len() <= body.len()`.
         let (name, id) = unsafe {
             (
                 body.get_unchecked(..pos),
                 body.get_unchecked(pos + MARKER.len()..),
             )
         };
-        let taxid = Taxid::parse_bytes(id).map_err(|_| KrakenOutputError::InvalidTaxid)?;
+        let taxid = Taxid::parse(id).map_err(|_| KrakenOutputError::InvalidTaxid)?;
+        // Strip the single space between `name` and `(taxid N)` if present.
         let term = name.strip_suffix(b" ").unwrap_or(name);
         if term.is_empty() {
             return Err(KrakenOutputError::EmptyTerm);

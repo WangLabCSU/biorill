@@ -343,7 +343,7 @@ mod tests {
     fn taxon(level: &str, taxid: &str, term: &str) -> Taxon {
         Taxon::new(
             level.parse::<TaxonLevel>().unwrap(),
-            Taxid::parse_bytes(taxid.as_bytes()).unwrap(),
+            Taxid::parse(taxid.as_bytes()).unwrap(),
             term.to_owned(),
         )
     }

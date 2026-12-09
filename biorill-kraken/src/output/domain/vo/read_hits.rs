@@ -245,7 +245,7 @@ fn parse_quick_taxid(hits: &[u8]) -> Option<Taxid> {
     let [id @ .., b':', b'Q'] = hits else {
         return None;
     };
-    Taxid::parse_bytes(id).ok()
+    Taxid::parse(id).ok()
 }
 
 fn check_mate_hits(hits: &[u8]) -> Result<(), HitListError> {
@@ -265,13 +265,16 @@ fn check_mate_hits(hits: &[u8]) -> Result<(), HitListError> {
     Ok(())
 }
 
-// Only a stand-alone |:| separates mates. It can occur at either end when
-// one mate has no runs. Remove one separating space so offsets in the second
-// read start immediately after it, including any further spaces in that read.
+// Splits a hit list on a stand-alone `|:|` mate separator (bounded by start/end or ASCII space).
+// Examples:
+// - `b"2:1 |:| 0:1"` -> `(b"2:1", Some(b"0:1"))`
+// - `b"|:| A:1"`     -> `(b"", Some(b"A:1"))` (first mate had no runs)
+// - `b"2:1|:|0:1"`   -> `(b"2:1|:|0:1", None)` (not space-delimited, so not a separator)
+// Strips the single space after `|:|` so error offsets in the second mate start at 0.
 fn split_mates(hits: &[u8]) -> Result<(&[u8], Option<&[u8]>), HitListError> {
     let mut pair = (hits, None);
     for pipe in memchr_iter(b'|', hits) {
-        // SAFETY: memchr_iter found this pipe in hits.
+        // SAFETY: `memchr_iter` yielded `pipe < hits.len()`.
         let (left, suffix) = unsafe { hits.split_at_unchecked(pipe) };
         let left = match left {
             [] => left,
@@ -283,6 +286,7 @@ fn split_mates(hits: &[u8]) -> Result<(&[u8], Option<&[u8]>), HitListError> {
             [b'|', b':', b'|', b' ', read @ ..] => read,
             _ => continue,
         };
+        // Reject a second `|:|` separator in the same hit list.
         if pair.1.is_some() {
             return Err(HitListError::UnexpectedMateSeparator);
         }

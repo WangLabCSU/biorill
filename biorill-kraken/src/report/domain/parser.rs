@@ -271,7 +271,7 @@ impl KrakenReportParser {
         // Validate the taxonomic level and taxid before changing ancestry.
         let taxon = Taxon::new(
             level.parse::<TaxonLevel>()?,
-            Taxid::parse_bytes(taxid.as_bytes())?,
+            Taxid::parse(taxid.as_bytes())?,
             term.to_owned(),
         );
         let lineage = if taxon.is_unclassified() {
@@ -1082,7 +1082,7 @@ mod tests {
     fn taxon(level: &str, taxid: &str) -> Taxon {
         Taxon::new(
             level.parse::<TaxonLevel>().unwrap(),
-            Taxid::parse_bytes(taxid.as_bytes()).unwrap(),
+            Taxid::parse(taxid.as_bytes()).unwrap(),
             taxid.to_owned(),
         )
     }

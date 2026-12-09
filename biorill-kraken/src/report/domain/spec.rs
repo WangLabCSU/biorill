@@ -162,7 +162,7 @@ impl TaxonSpec {
         // Digit-only input commits to taxid parsing. Propagate validation errors
         // such as leading zeros instead of treating an invalid identifier as a name.
         if value.bytes().all(|byte| byte.is_ascii_digit()) {
-            return Ok(Taxid::parse_bytes(value.as_bytes())?.into());
+            return Ok(Taxid::parse(value.as_bytes())?.into());
         }
 
         // Rank and level recognition is tentative: a failure here can still be
@@ -327,7 +327,7 @@ mod tests {
         .map(|(level, taxid, term)| {
             Taxon::new(
                 level.parse::<TaxonLevel>().unwrap(),
-                Taxid::parse_bytes(taxid.as_bytes()).unwrap(),
+                Taxid::parse(taxid.as_bytes()).unwrap(),
                 term.to_owned(),
             )
         });
