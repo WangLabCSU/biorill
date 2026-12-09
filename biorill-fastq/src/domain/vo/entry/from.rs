@@ -43,16 +43,6 @@ impl<'a, T: AsBytes> TryFrom<&'a FastqEntry<T>> for FastqEntry<&'a str> {
     }
 }
 
-impl_cow_conversions!(
-    FastqEntry::into_cow_entry,
-    [u8] => Vec<u8>,
-    str => String,
-    |entry| Self {
-        buf: entry.buf.into(),
-        ranges: entry.ranges,
-    },
-);
-
 macro_rules! impl_vec_entry_from {
     ($($storage:ty),+ $(,)?) => {
         $(

@@ -10,13 +10,6 @@ impl<'a, T: AsBytes> From<&'a FastaParts<T>> for FastaParts<&'a [u8]> {
     }
 }
 
-impl_cow_conversions!(
-    FastaParts::into_cow_parts,
-    [u8] => Vec<u8>,
-    str => String,
-    |parts| parts.map_fields(Into::into),
-);
-
 impl From<FastaParts<BytesMut>> for FastaParts<Bytes> {
     /// Converts each field to shared [`Bytes`] without copying.
     #[inline]

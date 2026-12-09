@@ -21,16 +21,6 @@ impl<'a, T: AsBytes> TryFrom<&'a KrakenOutputEntry<T>> for KrakenOutputEntry<&'a
     }
 }
 
-impl_cow_conversions!(
-    KrakenOutputEntry::into_cow_entry,
-    [u8] => Vec<u8>,
-    str => String,
-    |entry| Self {
-        line: entry.line.into(),
-        layout: entry.layout,
-    },
-);
-
 macro_rules! impl_vec_entry_from {
     ($($storage:ty),+ $(,)?) => {
         $(

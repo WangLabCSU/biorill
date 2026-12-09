@@ -12,13 +12,6 @@ impl<'a, T: AsBytes> From<&'a KrakenOutputFields<T>> for KrakenOutputFields<&'a 
     }
 }
 
-impl_cow_conversions!(
-    KrakenOutputFields::into_cow_fields,
-    [u8] => Vec<u8>,
-    str => String,
-    |fields| fields.map_fields(Into::into),
-);
-
 impl From<KrakenOutputFields<BytesMut>> for KrakenOutputFields<Bytes> {
     /// Takes each mutable field as shared bytes without copying its contents.
     #[inline]

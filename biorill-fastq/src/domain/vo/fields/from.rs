@@ -21,13 +21,6 @@ impl<'a, T: AsBytes> From<&'a FastqFields<T>> for FastqFields<&'a [u8]> {
     }
 }
 
-impl_cow_conversions!(
-    FastqFields::into_cow_fields,
-    [u8] => Vec<u8>,
-    str => String,
-    |fields| fields.map_fields(Into::into),
-);
-
 impl From<FastqFields<BytesMut>> for FastqFields<Bytes> {
     /// Converts each field to shared [`Bytes`] without copying.
     ///
@@ -124,11 +117,11 @@ mod tests {
         let seq = String::from("AC");
         let ptr = seq.as_ptr();
         let fields = FastqFields::new(String::from("r"), seq, String::new(), String::from("12"));
-        let mut fields: FastqFields<Cow<'_, str>> = fields.into();
+        let mut fields: FastqFields<Cow<'_, str>> = fields.into_cow_fields();
         assert!(matches!(fields.seq, Cow::Owned(_)));
 
         fields.header = Cow::Borrowed("renamed");
-        let owned: FastqFields<String> = fields.into();
+        let owned: FastqFields<String> = fields.into_string_fields();
         assert_eq!(owned.header, "renamed");
         assert_eq!(owned.seq.as_ptr(), ptr);
     }
