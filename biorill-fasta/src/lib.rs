@@ -24,7 +24,7 @@
 //! [`write()`](FastaFields::write) and the encoding methods on all three forms
 //! end the header and each sequence line with LF, preserving empty lines and
 //! wrapping. When formatting text fields or parts with `Display`, the sequence
-//! is printed as supplied and followed by a newline.
+//! is printed as stored, followed by a newline.
 //!
 //! Use [`FastaFields::try_str_fields`] to borrow byte fields as UTF-8.
 //! For text storage such as `String` or `Arc<String>`, [`FastaFields::as_str_fields`]
@@ -77,9 +77,9 @@
 //! [`FastaReader`] recognizes `>` at the start of a line as a new header and
 //! accepts LF and CRLF line endings. With ordinary FASTA input you can use
 //! the record directly. For performance, the reader skips checking for a stray
-//! `\r` at the end of the header text or the complete sequence body. If a file
-//! ends with `b"AC\r"`, the `\r` belongs to the sequence. Call
-//! [`FastaEntry::check_format`] if you need to reject it.
+//! `\r` at the end of the header text or the complete sequence body. For example,
+//! if a file ends with `b"AC\r"`, the trailing `\r` is kept as part of the
+//! sequence. Call [`FastaEntry::check_format`] if you need to reject it.
 //!
 //! ```
 //! use biorill_fasta::FastaFields;
@@ -93,17 +93,15 @@
 //! ```
 //!
 //! [`FastaEntry::fields`] and [`FastaEntry::parts`] borrow the field bytes
-//! without validating them. Both retain a trailing `\r` in the sequence body,
-//! so either view can fail its own format check before any edits.
+//! without validating them. Both keep any trailing `\r` in the header or
+//! sequence body, so either view can fail its format check even before editing.
 //!
 //! # Cargo features
 //!
 //! - `simdutf8` enables SIMD-accelerated UTF-8 checks during text conversions.
-//! - `nightly` uses `Read::read_buf` on nightly Rust. Reading owned `BytesMut` records
-//!   can be faster when the input source can fill fresh buffer space directly.
-//!   Borrowed and `Vec` reads normally reuse their buffer, even for large records.
-//!   Start with the default features for those reads and benchmark your own input
-//!   before enabling `nightly` for performance.
+//! - `nightly` enables nightly-only I/O optimizations that can speed up
+//!   [`FastaReader::bytes_mut_entry`] for some input sources. Benchmark your
+//!   workload before enabling `nightly`.
 
 #![deny(unnameable_types, unreachable_pub)]
 

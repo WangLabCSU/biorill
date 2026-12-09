@@ -17,15 +17,16 @@ use crate::utils::check::{
 };
 use crate::utils::header;
 
-/// A four-line FASTQ entry in a single buffer.
+/// A four-line FASTQ entry stored in a single buffer.
 ///
-/// Records read by [`crate::FastqReader`] retain their original `@` and `+`
-/// markers, header whitespace, and line endings. A nonempty final quality line
-/// may omit its newline. Pass the file's [`QualityEncoding`] to [`Self::check`]
-/// to validate the format, sequence, and quality scores.
+/// Records read by [`crate::FastqReader`] keep their original `@` and `+`
+/// markers, header whitespace, and line endings. A non-empty quality line at
+/// EOF may omit its trailing newline. Pass the file's [`QualityEncoding`] to
+/// [`Self::check`] to validate format, sequence, and quality scores.
 ///
-/// Storage conversions keep the complete record. Field accessors return byte
-/// slices without the markers or line endings, even with text storage.
+/// Storage conversions keep the complete raw record. Field accessors return
+/// byte slices without markers or line endings, even when the buffer holds
+/// UTF-8 text.
 ///
 /// Use [`Self::fields`] or [`Self::parts`] to borrow the fields for editing.
 /// Use [`Self::write`] to write FASTQ with LF endings.
@@ -43,14 +44,17 @@ use crate::utils::header;
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FastqEntry<T> {
-    // Field ranges occur in FASTQ order without overlap. AsBytes storage
-    // conversions preserve the original framing and field bytes.
+    // Field ranges are stored in FASTQ order (header, seq, sep, qual), never
+    // overlap, and satisfy `start <= end <= buf.as_bytes().len()`. `AsBytes`
+    // storage conversions preserve the exact bytes, keeping these ranges valid.
     buf: T,
     ranges: RecordLayout,
 }
 
-/// Byte ranges of the four fields in an encoded FASTQ record.
-/// Ranges exclude markers and line endings. The header spans its original spacing.
+/// Byte ranges of the four fields inside an encoded FASTQ record.
+///
+/// Each range excludes markers (`@`, `+`) and line endings (`\n`, `\r\n`).
+/// `header` preserves its original internal spacing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordLayout {
     /// The contents after the leading `@`.
@@ -123,10 +127,10 @@ impl<T> FastqEntry<T> {
     /// Assembles a parsed record without rechecking its buffer or field ranges.
     ///
     /// # Safety
-    /// `buf` must contain exactly the complete record parsed by `FastqParser`
-    /// to produce `ranges`. Every range must satisfy `start <= end <= buf.len()`
-    /// in bytes and select its corresponding field, excluding markers and line
-    /// endings. Ranges must occur in FASTQ field order without overlap.
+    /// `buf.as_bytes()` must contain the exact record parsed by `FastqParser`
+    /// to produce `ranges`: every range must satisfy
+    /// `start <= end <= buf.as_bytes().len()`, select its field without markers
+    /// or line endings, and appear in FASTQ field order without overlap.
     #[inline]
     pub(in crate::domain) unsafe fn from_parsed(buf: T, ranges: RecordLayout) -> Self {
         Self { buf, ranges }
@@ -152,8 +156,8 @@ impl<T: AsBytes> FastqEntry<T> {
     where
         T: Deref,
     {
-        // AsBytes guarantees that the dereference target exposes the same
-        // byte slice, so the validated field ranges still apply.
+        // `AsBytes` guarantees that dereferencing `self.buf` exposes the same
+        // byte slice, so `self.ranges` stays valid.
         FastqEntry {
             buf: self.buf.deref(),
             ranges: self.ranges.clone(),
@@ -172,7 +176,8 @@ impl<T: AsBytes> FastqEntry<T> {
     /// ```
     #[inline]
     pub fn header(&self) -> &[u8] {
-        // SAFETY: the range selects the full header contents within this record.
+        // SAFETY: `FastqParser` checked `self.ranges.header.start <= self.ranges.header.end <= buf.as_bytes().len()`,
+        // and `AsBytes` keeps the buffer bytes unchanged.
         unsafe {
             self.buf
                 .as_bytes()
@@ -198,27 +203,27 @@ impl<T: AsBytes> FastqEntry<T> {
         self.header_components().1
     }
 
-    /// Returns the sequence.
+    /// Borrows the sequence bytes.
     #[inline]
     pub fn seq(&self) -> &[u8] {
-        // SAFETY: Parsing supplies an in-bounds range, and AsBytes keeps
-        // the buffer bytes unchanged.
+        // SAFETY: `FastqParser` checked `self.ranges.seq.start <= self.ranges.seq.end <= buf.as_bytes().len()`,
+        // and `AsBytes` keeps the buffer bytes unchanged.
         unsafe { self.buf.as_bytes().get_unchecked(self.ranges.seq.clone()) }
     }
 
-    /// Returns the content after the separator line's `+`. A bare `+` line has empty content.
+    /// Borrows the text after the separator line's `+` (empty for a bare `+` line).
     #[inline]
     pub fn sep(&self) -> &[u8] {
-        // SAFETY: Parsing supplies an in-bounds range, and AsBytes keeps
-        // the buffer bytes unchanged.
+        // SAFETY: `FastqParser` checked `self.ranges.sep.start <= self.ranges.sep.end <= buf.as_bytes().len()`,
+        // and `AsBytes` keeps the buffer bytes unchanged.
         unsafe { self.buf.as_bytes().get_unchecked(self.ranges.sep.clone()) }
     }
 
     /// Borrows the encoded quality bytes.
     #[inline]
     pub fn qual(&self) -> &[u8] {
-        // SAFETY: Parsing supplies an in-bounds range, and AsBytes keeps
-        // the buffer bytes unchanged.
+        // SAFETY: `FastqParser` checked `self.ranges.qual.start <= self.ranges.qual.end <= buf.as_bytes().len()`,
+        // and `AsBytes` keeps the buffer bytes unchanged.
         unsafe { self.buf.as_bytes().get_unchecked(self.ranges.qual.clone()) }
     }
 
@@ -311,8 +316,13 @@ impl<T: AsBytes> FastqEntry<T> {
         self.check_quality(QualityEncoding::Phred33)
     }
 
-    /// Checks for Phred+64 quality bytes (`@` through `~`).
-    /// Reports the first invalid byte and its zero-based offset in the quality field.
+    /// Checks that quality bytes are in the Phred+64 range `@` through `~` (64–126).
+    ///
+    /// Scans only the quality scores without allocating. Empty quality scores are accepted.
+    ///
+    /// # Errors
+    /// Returns [`FastqError::Quality`] with the first invalid byte and its
+    /// zero-based position in the quality scores.
     #[inline]
     pub fn check_quality_phred64(&self) -> Result<(), FastqError> {
         self.check_quality(QualityEncoding::Phred64)
@@ -428,7 +438,6 @@ impl<T: AsBytes> FastqEntry<T> {
 
     /// Converts the buffer to an owned string, consuming `self` and checking UTF-8 where needed.
     /// Reuses storage where possible and copies otherwise.
-    /// See [`AsBytes::try_into_string`] for the costs of each storage type.
     ///
     /// # Errors
     /// Returns [`FromUtf8Error`] if any buffer bytes are invalid
@@ -460,6 +469,8 @@ impl<T: AsBytes> FastqEntry<T> {
     /// A prefix of the record may already have been written.
     #[inline]
     pub fn write<W: Write + ?Sized>(&self, writer: &mut W) -> io::Result<()> {
+        // Fast path: if all four lines already end in LF, write the raw record
+        // buffer in one call; otherwise normalize CRLF / missing EOF newline field by field.
         if let Some(record) = self.lf_terminated_bytes() {
             return writer.write_all(record);
         }
@@ -480,9 +491,11 @@ impl<T: AsBytes> FastqEntry<T> {
     /// Panics if `buf` cannot accept the record. A prefix may already have been appended.
     #[inline]
     pub fn encode_into_buf<B: BufMut + ?Sized>(&self, buf: &mut B) {
+        // Fast path: copy the whole raw buffer when all four lines already end in LF.
         if let Some(record) = self.lf_terminated_bytes() {
-            // A short fixed slice can still accept a prefix, e.g. b"@r\n" in
-            // three bytes. Let the encoder fill it one field at a time.
+            // If `buf` is a fixed-size slice that is too short, fall through to
+            // `encode_into_buf` so it writes as much of the prefix as fits
+            // before panicking (e.g. writing `b"@r\n"` into a 3-byte slice).
             if buf.remaining_mut() >= record.len() {
                 buf.put_slice(record);
                 return;
@@ -495,6 +508,7 @@ impl<T: AsBytes> FastqEntry<T> {
     /// Copies the field contents and grows the vector if needed.
     #[inline]
     pub fn encode_into_vec(&self, buf: &mut Vec<u8>) {
+        // Fast path: extend directly from the raw buffer when all four lines already end in LF.
         if let Some(record) = self.lf_terminated_bytes() {
             buf.extend_from_slice(record);
         } else {
@@ -507,12 +521,13 @@ impl<T: AsBytes> FastqEntry<T> {
         let bytes = self.buf.as_bytes();
         let ranges = &self.ranges;
         let header_ending = ranges.seq.start - ranges.header.end;
-        // The separator range starts after '+', so exclude that marker.
+        // `ranges.sep` starts after '+', so subtract 1 byte for that marker.
         let sequence_ending = ranges.sep.start - ranges.seq.end - 1;
         let separator_ending = ranges.qual.start - ranges.sep.end;
         let quality_ending = bytes.len() - ranges.qual.end;
-        // LF has width 1 (01), CRLF has width 2 (10), and a missing final
-        // ending has width 0 (00). Only four LFs leave bit 0 set in all four.
+        // Each line ending is 1 byte for LF (0b01), 2 bytes for CRLF (0b10),
+        // or 0 bytes for an omitted final newline at EOF (0b00). Bitwise AND
+        // equals 1 if and only if all four endings are LF, allowing a single copy.
         ((header_ending & sequence_ending & separator_ending & quality_ending) == 1)
             .then_some(bytes)
     }

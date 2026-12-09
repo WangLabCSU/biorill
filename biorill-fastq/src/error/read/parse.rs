@@ -25,8 +25,9 @@ pub enum FastqParseErrorKind {
     /// The input ended before the separator line.
     #[error("The FASTQ input ended before the separator line.")]
     MissingSeparator,
-    /// The input ended before the quality line. A nonempty third line without
-    /// a final newline also reports this error, even if it starts with a byte other than `+`.
+    /// The input ended before the quality line. A non-empty third line at EOF
+    /// without a trailing newline also reports this error, even if it does not
+    /// start with `+`.
     #[error("The FASTQ input ended before the quality line.")]
     MissingQuality,
 }

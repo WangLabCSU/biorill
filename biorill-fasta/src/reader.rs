@@ -12,9 +12,10 @@ use crate::{FastaEntry, FastaFields, FastaParts};
 /// A buffered FASTA reader for single-line and wrapped sequences.
 ///
 /// A `>` at the beginning of a line starts a record. Whitespace-only lines before
-/// the first header are skipped. Sequence bytes, including spaces, are retained.
-/// Consecutive headers produce an empty sequence. Both LF and CRLF are accepted,
-/// and the final line can end at EOF. Reading leaves the sequence alphabet unchecked.
+/// the first header are skipped. Sequence bytes, including spaces, are kept as-is.
+/// Consecutive headers (such as `b">a\n>b\n"`) produce an empty sequence for the
+/// first record. Both LF and CRLF line endings are accepted, and the final line can
+/// end at EOF. Reading does not check the sequence alphabet.
 ///
 /// ```
 /// use biorill_fasta::FastaReader;
@@ -39,8 +40,10 @@ impl<R: Read> FastaReader<R> {
         Self::with_capacity(8 << 10, source)
     }
 
-    /// Creates a reader with room for at least `capacity` bytes.
-    /// The buffer grows to fit the longest record. Zero defers the first allocation.
+    /// Creates a reader with an initial buffer capacity of at least `capacity` bytes.
+    ///
+    /// Individual records may exceed `capacity`. Passing `0` defers allocation
+    /// until the first read.
     pub fn with_capacity(capacity: usize, source: R) -> Self {
         Self {
             reader: BytesReader::with_capacity(capacity, source),
@@ -49,9 +52,11 @@ impl<R: Read> FastaReader<R> {
         }
     }
 
-    /// Returns the zero-based byte offset in the input.
-    /// It advances past each returned record and each skipped blank line, including their line endings.
-    /// A leading blank line without a final newline is retained at EOF.
+    /// Returns the zero-based byte offset in the input stream.
+    ///
+    /// Advances past each returned record and each skipped blank line, including
+    /// their line endings. A leading whitespace-only line without a trailing newline
+    /// is not consumed at EOF, so `offset()` stays at the start of that line.
     ///
     /// ```
     /// use biorill_fasta::FastaReader;
@@ -68,39 +73,46 @@ impl<R: Read> FastaReader<R> {
     }
 
     /// Borrows the next complete record, or returns `None` at EOF.
-    /// Buffer growth can allocate and copy while reading a record.
+    ///
+    /// The returned entry borrows from the reader and must be dropped before reading again.
     ///
     /// # Errors
-    /// Returns [`FastaReadError::Read`] for input errors, or [`FastaReadError::Parse`]
-    /// if the first nonblank line lacks a `>` marker.
-    /// Returns [`FastaReadError::OffsetOverflow`] if the byte count would exceed `u64::MAX`.
-    /// Reading again after a parse error retries that same line.
+    /// - [`FastaReadError::Read`] if reading from the underlying source fails.
+    /// - [`FastaReadError::Parse`] if the first nonblank line does not start with `>`.
+    ///   Calling a read method again retries that same line.
+    /// - [`FastaReadError::OffsetOverflow`] if advancing the byte offset would overflow `u64`.
     #[inline]
     pub fn borrowed_entry(&mut self) -> Result<Option<FastaEntry<&[u8]>>, FastaReadError> {
         self.read_with(|reader, len| reader.take_view(..len, None))
     }
 
-    /// Copies the next complete record into its own vector. Returns `None` at EOF.
+    /// Copies the next complete record into a new `Vec<u8>`, or returns `None` at EOF.
+    ///
+    /// See [`Self::borrowed_entry`] for error conditions.
     #[inline]
     pub fn owned_entry(&mut self) -> Result<Option<FastaEntry<Vec<u8>>>, FastaReadError> {
         self.read_with(|reader, len| reader.take_view(..len, None).to_vec())
     }
 
-    /// Takes ownership of the next record without copying its completed bytes.
-    /// Returns `None` at EOF. Reading may allocate or move buffered data.
+    /// Returns the next complete record as an owned [`BytesMut`] without copying
+    /// its bytes, or returns `None` at EOF.
+    ///
+    /// See [`Self::borrowed_entry`] for error conditions.
     #[inline]
     pub fn bytes_mut_entry(&mut self) -> Result<Option<FastaEntry<BytesMut>>, FastaReadError> {
         self.read_with(|reader, len| reader.take_bytes(..len, None))
     }
 
-    /// Borrows the next header and sequence with its original wrapping.
+    /// Borrows the next record's header and wrapped sequence, or returns `None` at EOF.
     #[inline]
     pub fn borrowed_fields(&mut self) -> Result<Option<FastaFields<&[u8]>>, FastaReadError> {
         Ok(self.borrowed_entry()?.map(FastaFields::from))
     }
 
-    /// Copies the next header text and sequence body into separate vectors.
-    /// The sequence keeps its original line endings. Returns `None` at EOF.
+    /// Copies the next record's header and sequence into separate `Vec<u8>` buffers,
+    /// or returns `None` at EOF.
+    ///
+    /// The sequence keeps its original line endings.
     #[inline]
     pub fn owned_fields(&mut self) -> Result<Option<FastaFields<Vec<u8>>>, FastaReadError> {
         Ok(self
@@ -108,15 +120,19 @@ impl<R: Read> FastaReader<R> {
             .map(FastaFields::into_byte_vec_fields))
     }
 
-    /// Borrows the next sequence ID, description, and wrapped sequence.
-    /// Returns `None` at EOF. The first ASCII space separates the ID and description.
+    /// Borrows the next record's sequence ID, description, and wrapped sequence,
+    /// or returns `None` at EOF.
+    ///
+    /// The header is split at the first ASCII space.
     #[inline]
     pub fn borrowed_parts(&mut self) -> Result<Option<FastaParts<&[u8]>>, FastaReadError> {
         Ok(self.borrowed_entry()?.map(FastaParts::from))
     }
 
-    /// Copies the three components returned by [`Self::borrowed_parts`] into
-    /// independent vectors. They can outlive the reader. Returns `None` at EOF.
+    /// Copies the next record's sequence ID, description, and wrapped sequence into
+    /// separate `Vec<u8>` buffers, or returns `None` at EOF.
+    ///
+    /// The header is split at the first ASCII space, matching [`Self::borrowed_parts`].
     #[inline]
     pub fn owned_parts(&mut self) -> Result<Option<FastaParts<Vec<u8>>>, FastaReadError> {
         Ok(self.borrowed_entry()?.map(FastaParts::from))
@@ -129,11 +145,16 @@ impl<R: Read> FastaReader<R> {
     ) -> Result<Option<FastaEntry<T>>, FastaReadError> {
         let finish = |this: &'a mut Self, record: ParsedRecord| {
             let len = record.len();
+            // Advance state (and check for `u64` offset overflow) before removing bytes from
+            // `this.reader`, so an overflow error leaves the pending record intact for retries.
             this.state.consume(len)?;
             let buf = take(&mut this.reader, len);
-            // SAFETY: take extracts exactly the prefix whose header and sequence were parsed.
+            // SAFETY: `record` was parsed from `this.reader.buffer()[..len]` (`len <= buffer.len()`),
+            // and `take` extracts those exact `0..len` bytes without modifying them.
             Ok(Some(unsafe { record.into_entry(buf) }))
         };
+        // Loop until we return a complete record or EOF: `Skip` discards leading blank lines
+        // and continues, while `NeedMore` refills the buffer without dropping pending bytes.
         loop {
             let buf = self.reader.fill_buf()?;
             if buf.is_empty() {
@@ -142,6 +163,8 @@ impl<R: Read> FastaReader<R> {
             match self.parser.parse(buf, &mut self.state)? {
                 ParsingStep::Complete(record) => return finish(self, record),
                 ParsingStep::NeedMore => {
+                    // `read_more() == 0` means the source reached EOF; finalize whatever
+                    // partial header or sequence remains in the buffer.
                     if self.reader.read_more()? == 0 {
                         return match self.parser.parse_eof(self.reader.buffer(), &self.state)? {
                             ParsingStep::Complete(record) => finish(self, record),

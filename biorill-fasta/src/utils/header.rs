@@ -1,9 +1,11 @@
 use memchr::memchr;
 
+/// Splits a header at the first ASCII space into `(seqid, description)`.
+/// If there is no space, `description` is empty; extra spaces stay at the start of `description`.
 #[inline(always)]
 pub(crate) fn components(header: &[u8]) -> (&[u8], &[u8]) {
     match memchr(b' ', header) {
-        // SAFETY: pos indexes the delimiter, so both ranges are in bounds.
+        // SAFETY: memchr found b' ' at `pos`, so `pos < header.len()` and `pos + 1 <= header.len()`.
         Some(pos) => unsafe { (header.get_unchecked(..pos), header.get_unchecked(pos + 1..)) },
         None => (header, &[]),
     }

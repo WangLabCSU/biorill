@@ -4,7 +4,7 @@ use stringbytes::{AsBytes, FromUtf8Error, Utf8Error};
 use super::FastqEntry;
 
 impl<'a, T: AsBytes> From<&'a FastqEntry<T>> for FastqEntry<&'a [u8]> {
-    /// Borrows the complete record as byte storage, without allocating or copying.
+    /// Borrows the complete record as a byte slice without allocating or copying.
     ///
     /// ```
     /// use biorill_fastq::{FastqReader, FastqEntry};
@@ -57,8 +57,7 @@ macro_rules! impl_vec_entry_from {
     ($($storage:ty),+ $(,)?) => {
         $(
             impl From<FastqEntry<$storage>> for FastqEntry<Vec<u8>> {
-                /// Takes the buffer with [`Vec::from`] and keeps its field ranges.
-                /// Strings and boxed slices transfer their allocation. Shared or static bytes are copied.
+                /// Converts the record buffer into a `Vec<u8>`, reusing owned allocations where possible.
                 #[inline]
                 fn from(entry: FastqEntry<$storage>) -> Self {
                     Self {
@@ -79,7 +78,7 @@ macro_rules! try_string_entry_from {
             impl TryFrom<FastqEntry<$source>> for FastqEntry<String> {
                 type Error = FromUtf8Error<$source>;
 
-                /// Checks the complete buffer for UTF-8. An error retains the original buffer.
+                /// Converts the complete buffer to a `String`, checking UTF-8. On error, returns the original buffer.
                 #[inline]
                 fn try_from(entry: FastqEntry<$source>) -> Result<Self, Self::Error> {
                     entry.try_into_string_entry()
@@ -95,7 +94,7 @@ macro_rules! impl_bytes_entry_from {
     ($($storage:ty),+ $(,)?) => {
         $(
             impl From<FastqEntry<$storage>> for FastqEntry<Bytes> {
-                /// Takes the buffer as [`Bytes`] and keeps its field ranges.
+                /// Converts the buffer to [`Bytes`] while keeping its field ranges.
                 fn from(entry: FastqEntry<$storage>) -> Self {
                     Self {
                         buf: Bytes::from(entry.buf),
@@ -105,8 +104,8 @@ macro_rules! impl_bytes_entry_from {
             }
 
             impl From<FastqEntry<$storage>> for FastqEntry<BytesMut> {
-                /// Takes the buffer as [`BytesMut`] and keeps its field ranges.
-                /// Owned storage is reused. Static input is copied.
+                /// Converts the buffer to [`BytesMut`] while keeping its field ranges.
+                /// Reuses owned allocations; copies static slices.
                 fn from(entry: FastqEntry<$storage>) -> Self {
                     FastqEntry::<Bytes>::from(entry).into()
                 }
@@ -118,7 +117,7 @@ macro_rules! impl_bytes_entry_from {
 impl_bytes_entry_from!(Vec<u8>, String, Box<[u8]>, &'static [u8], &'static str);
 
 impl From<FastqEntry<Bytes>> for FastqEntry<BytesMut> {
-    /// Reuses uniquely owned mutable storage. Shared and static bytes are copied.
+    /// Converts to [`BytesMut`], reusing uniquely owned storage and copying shared or static bytes.
     fn from(entry: FastqEntry<Bytes>) -> Self {
         Self {
             buf: BytesMut::from(entry.buf),
@@ -128,7 +127,7 @@ impl From<FastqEntry<Bytes>> for FastqEntry<BytesMut> {
 }
 
 impl From<FastqEntry<BytesMut>> for FastqEntry<Bytes> {
-    /// Shares the entry's buffer without copying its bytes or changing its field ranges.
+    /// Converts the entry to shared [`Bytes`] without copying.
     fn from(entry: FastqEntry<BytesMut>) -> Self {
         Self {
             buf: Bytes::from(entry.buf),

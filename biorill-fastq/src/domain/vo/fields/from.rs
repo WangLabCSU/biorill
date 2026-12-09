@@ -6,7 +6,7 @@ use crate::error::FieldFromUtf8Error;
 
 impl<'a, T: AsBytes> From<&'a FastqFields<T>> for FastqFields<&'a [u8]> {
     /// Borrows the fields as byte slices without allocating or copying.
-    /// Replacing fields in the result does not change `field`.
+    /// Replacing fields in the returned view does not modify `fields`.
     ///
     /// ```
     /// use biorill_fastq::FastqFields;
@@ -29,7 +29,7 @@ impl_cow_conversions!(
 );
 
 impl From<FastqFields<BytesMut>> for FastqFields<Bytes> {
-    /// Takes each mutable field as shared bytes without copying its contents.
+    /// Converts each field to shared [`Bytes`] without copying.
     ///
     /// ```
     /// use biorill_fastq::{FastqFields, FastqReader};
@@ -51,8 +51,7 @@ macro_rules! impl_vec_fields_from {
     ($($storage:ty),+ $(,)?) => {
         $(
             impl From<FastqFields<$storage>> for FastqFields<Vec<u8>> {
-                /// Converts each field with [`Vec::from`]. Strings and boxed slices
-                /// transfer their allocation. Shared or static bytes are copied.
+                /// Converts each field into a `Vec<u8>`, reusing owned allocations where possible.
                 #[inline]
                 fn from(fields: FastqFields<$storage>) -> Self {
                     fields.map_fields(Vec::from)
@@ -68,7 +67,7 @@ macro_rules! impl_bytes_fields_from {
     ($($storage:ty),+ $(,)?) => {
         $(
             impl From<FastqFields<$storage>> for FastqFields<Bytes> {
-                /// Takes each field as shared bytes without copying.
+                /// Converts each field to shared [`Bytes`] without copying.
                 #[inline]
                 fn from(fields: FastqFields<$storage>) -> Self {
                     fields.map_fields(Bytes::from)
@@ -76,7 +75,7 @@ macro_rules! impl_bytes_fields_from {
             }
 
             impl From<FastqFields<$storage>> for FastqFields<BytesMut> {
-                /// Takes each field as mutable bytes without copying.
+                /// Converts each field to mutable [`BytesMut`] without copying.
                 #[inline]
                 fn from(fields: FastqFields<$storage>) -> Self {
                     fields.map_fields(|value| BytesMut::from(Bytes::from(value)))
@@ -89,7 +88,7 @@ macro_rules! impl_bytes_fields_from {
 impl_bytes_fields_from!(Vec<u8>, Box<[u8]>, String);
 
 impl From<FastqFields<Bytes>> for FastqFields<BytesMut> {
-    /// Reuses uniquely owned mutable storage. Shared or static bytes are copied.
+    /// Converts each field to [`BytesMut`], reusing uniquely owned storage and copying shared or static bytes.
     #[inline]
     fn from(fields: FastqFields<Bytes>) -> Self {
         fields.map_fields(BytesMut::from)
@@ -102,7 +101,7 @@ macro_rules! try_string_from {
             impl TryFrom<FastqFields<$source>> for FastqFields<String> {
                 type Error = FieldFromUtf8Error<$source>;
 
-                /// Checks each field for UTF-8. An error retains the first invalid field.
+                /// Converts each field to a `String`, checking UTF-8. On error, returns the first invalid field.
                 #[inline]
                 fn try_from(fields: FastqFields<$source>) -> Result<Self, Self::Error> {
                     fields.try_into_string_fields()

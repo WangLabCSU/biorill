@@ -29,8 +29,9 @@ impl<'a> From<FastqEntry<&'a [u8]>> for FastqFields<&'a [u8]> {
     #[inline]
     fn from(entry: FastqEntry<&'a [u8]>) -> Self {
         let (buf, layout) = entry.into_parts();
-        // SAFETY: the record's ranges are in bounds for its buffer.
-        // Moving its borrowed buffer preserves both the bytes and their lifetime.
+        // SAFETY: `FastqEntry` guarantees every range in `layout` satisfies
+        // `range.start <= range.end <= buf.len()`. Moving the `&'a [u8]` slice
+        // preserves both its bytes and its `'a` lifetime.
         let slice = |range| unsafe { buf.get_unchecked(range) };
         Self {
             header: slice(layout.header),
@@ -78,17 +79,19 @@ impl<T> From<FastqEntry<T>> for FastqFields<Bytes>
 where
     FastqEntry<Bytes>: From<FastqEntry<T>>,
 {
-    /// Takes the entry's buffer with [`Bytes::from`] and shares it among the fields.
-    /// Both [`Bytes`] and [`BytesMut`] inputs keep their original field bytes.
+    /// Converts the entry's buffer to [`Bytes`] and shares it among the four fields without copying field bytes.
+    /// Both [`Bytes`] and [`BytesMut`] inputs keep their original bytes in place.
     fn from(entry: FastqEntry<T>) -> Self {
         let (mut buf, layout) = FastqEntry::<Bytes>::from(entry).into_parts();
+        // Drop the trailing line ending (LF/CRLF) so `qual` ends right at `buf.len()`.
         buf.truncate(layout.qual.end);
 
         let header = buf.slice(layout.header);
         let seq = buf.slice(layout.seq);
         let sep = buf.slice(layout.sep);
-        // The quality is the remaining suffix. Give it the original handle
-        // unless it is empty, so an empty field never keeps the allocation alive.
+        // `qual` is the last field in the buffer, so reuse `buf` directly via
+        // `advance` instead of calling `slice`. Return `Bytes::new()` when
+        // `qual` is empty so it never keeps the underlying allocation alive.
         let qual = if layout.qual.is_empty() {
             Bytes::new()
         } else {
@@ -113,8 +116,8 @@ where
     /// and static input are copied once.
     fn from(entry: FastqEntry<T>) -> Self {
         let (mut buf, layout) = FastqEntry::<BytesMut>::from(entry).into_parts();
-        // Split from the end so the remaining prefix keeps its original offsets.
-        // Truncate each field to discard the markers and line endings between fields.
+        // Split from back to front so earlier ranges stay valid in the remaining
+        // prefix. Truncate each piece to drop the markers and line endings between fields.
         let mut qual = buf.split_off(layout.qual.start);
         qual.truncate(layout.qual.len());
         let mut sep = buf.split_off(layout.sep.start);

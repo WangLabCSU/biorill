@@ -3,13 +3,11 @@ use std::arch::x86::*;
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::*;
 
-// A byte lane is one numbered byte position inside a SIMD value. Lane 0
-// receives the first byte loaded from memory, lane 1 the next byte, and so on.
-// SSE2 uses 128-bit values (16 bytes), AVX2 256-bit values (32 bytes), and
-// AVX-512 512-bit values (64 bytes). A short load can fill only part of a value.
-// In the comparison names below, epi8 means signed bytes and epu8 unsigned
-// bytes. The load/unpack names describe bit widths: 32 bits = 4 bytes,
-// 64 bits = 8 bytes, and 128 bits = 16 bytes.
+// Each SIMD register holds a fixed number of byte lanes (lane 0 = first loaded
+// byte): 16 bytes for SSE2, 32 for AVX2, and 64 for AVX-512.
+// Intrinsic suffixes: `epi8` = signed i8 lanes, `epu8` = unsigned u8 lanes;
+// `si32` (4 B), `epi64` (8 B), `si128` (16 B), `si256` (32 B), and `si512`
+// (64 B) indicate the load or unpack width.
 
 /// # Safety
 /// The CPU and operating system must support AVX-512BW.
@@ -18,74 +16,73 @@ use std::arch::x86_64::*;
 pub(super) unsafe fn avx512(quality: &[u8], zero: u8) -> Option<usize> {
     let ptr = quality.as_ptr();
     let len = quality.len();
-    // Repeat the unsigned-range offset and maximum across all 64 byte lanes.
+    // Broadcast the lower bound (`zero`) and valid span (`'~' - zero`) across all 64 lanes.
     let lower = _mm512_set1_epi8(zero as i8);
     let max = _mm512_set1_epi8((b'~' - zero) as i8);
 
+    // Short inputs (< 64 bytes) cannot fill a full ZMM vector, so use a single
+    // masked load that reads only `0..len` without touching memory past `len`.
     if len < 64 {
-        // Set one bit per input byte: len = 5 gives present = 0b0001_1111.
-        // A right shift of 64 is invalid for u64; checked_shr returns None
-        // for len = 0, and unwrap_or(0) makes the empty input's mask zero.
+        // Build a bitmask with the lowest `len` bits set (e.g. len = 5 -> 0b0001_1111).
+        // `checked_shr` handles `len == 0` without shifting by 64, returning 0.
         let present = u64::MAX.checked_shr((64 - len) as u32).unwrap_or(0);
-        // maskz_loadu_epi8 uses bit i of present to control byte lane i:
-        //   1 -> read ptr[i] into lane i;
-        //   0 -> put zero in lane i WITHOUT accessing ptr[i].
-        // This loads only the existing bytes, even beside an inaccessible
-        // memory page. 'z' means zero-fill; 'u' permits an unaligned address.
-        // SAFETY: only enabled lanes access memory. Every enabled byte is
-        // within quality, any alignment is allowed, and AVX-512BW is enabled.
+        // `maskz_loadu_epi8` reads `ptr[i]` where bit `i` of `present` is 1 and
+        // zero-fills disabled lanes without touching memory (safe even beside an
+        // unmapped page).
+        // SAFETY: `len < 64` and `present` enables only lanes `0..len`, so every
+        // memory read stays within `ptr..ptr.add(len)`; `loadu` allows any
+        // alignment, and AVX-512BW is enabled via `#[target_feature]`.
         let bytes = unsafe { _mm512_maskz_loadu_epi8(present, ptr.cast()) };
-        // Disabled lanes contain zero, which is invalid quality. Exclude
-        // those lanes so padding cannot be reported as an input error.
-        // With Phred+33 and [b'!', b' ', b'~'], present is 0b111. The comparison flags
-        // byte 1 plus all padding lanes; AND with present leaves only 0b010.
+        // Disabled lanes contain 0, which fails the quality check. Mask them
+        // out with `& present` so padding is never reported as an error.
+        // Example (Phred+33, `[b'!', b' ', b'~']`): `present` is `0b111`;
+        // `classify_avx512` sets bit 1 plus all padding bits, and `& present`
+        // leaves only `0b010` (index 1).
         let mask = classify_avx512(bytes, lower, max) & present;
-        // One set bit means one invalid byte; the lowest such bit is first.
         return (mask != 0).then(|| mask.trailing_zeros() as usize);
     }
 
+    // Scan full 64-byte chunks strictly before `last = len - 64`, leaving the
+    // final 64 bytes for an overlapping tail load that ends cleanly at `len`.
     let last = len - 64;
     let mut start = 0;
     while start < last {
-        // loadu_si512 reads all SIXTY-FOUR bytes, without a mask. Short
-        // inputs took the masked branch above; these full loads are in bounds.
-        // SAFETY: start < len - 64 leaves a complete vector inside quality.
-        // loadu permits any alignment, and AVX-512BW is enabled.
+        // SAFETY: `start < last == len - 64`, so `start + 64 < len` and all 64
+        // bytes at `ptr.add(start)..ptr.add(start + 64)` are inside `quality`;
+        // `loadu` allows any alignment, and AVX-512BW is enabled.
         let bytes = unsafe { _mm512_loadu_si512(ptr.add(start).cast()) };
         let mask = classify_avx512(bytes, lower, max);
         if mask != 0 {
-            // trailing_zeros gives the byte's position within this vector.
             return Some(start + mask.trailing_zeros() as usize);
         }
         start += 64;
     }
-    // For len = 150, full loads checked 0..64 and 64..128. The final load
-    // covers 86..150: previously checked overlap followed by the 22-byte tail.
-    // SAFETY: len >= 64 and last = len - 64, so this vector ends at the slice
-    // boundary. Its overlap with earlier vectors has already passed.
+    // Final overlapping load ending at `len` (e.g. for len = 150, after 0..64
+    // and 64..128 pass, this checks 86..150). Earlier overlap bytes already passed.
+    // SAFETY: `len >= 64` and `last == len - 64`, so `ptr.add(last)..ptr.add(len)`
+    // is 64 bytes inside `quality`; `loadu` allows any alignment, and AVX-512BW is enabled.
     let bytes = unsafe { _mm512_loadu_si512(ptr.add(last).cast()) };
     let mask = classify_avx512(bytes, lower, max);
     (mask != 0).then(|| last + mask.trailing_zeros() as usize)
 }
 
-// Return one invalid bit per byte lane. The caller masks out padding lanes
-// before selecting the first invalid byte in a partially loaded vector.
+// Return a 64-bit mask with bit `i` set when lane `i` is out of range.
+// Callers using a partial load mask out padding lanes before checking bits.
 #[inline]
 #[target_feature(enable = "avx512bw")]
 fn classify_avx512(bytes: __m512i, lower: __m512i, max: __m512i) -> u64 {
-    // AVX-512BW compares unsigned bytes. Subtracting the encoding's lower
-    // bound wraps independently in each byte lane. For example, with Phred+33:
+    // AVX-512BW has unsigned byte comparisons. Wrapping subtraction by `lower`
+    // maps the valid range to `0..=max` in every lane (shown for Phred+33):
     //
     // Input                  | After subtracting b'!' (33)
-    // -----------------------+---------------------------
-    // 0..=32 (below '!')      | 223..=255
-    // 33..=126 ('!'..='~')    | 0..=93
-    // 127..=255 (above '~')   | 94..=222
+    // -----------------------+----------------------------
+    // 0..=32 (below '!')     | 223..=255
+    // 33..=126 ('!'..='~')   | 0..=93
+    // 127..=255 (above '~')  | 94..=222
     //
-    // Invalid bytes exceed max: 93 for Phred+33 or 62 for Phred+64.
-    // cmpgt_epu8_mask returns a 64-bit integer directly: bit i is 1 when
-    // shifted byte i exceeds max. Unlike SSE2/AVX2, it does not produce
-    // byte flags first, so no movemask instruction is needed.
+    // Every invalid byte ends up > `max` (93 for Phred+33, 62 for Phred+64).
+    // `cmpgt_epu8_mask` directly returns the 64-bit invalid mask with no
+    // separate `movemask` step.
     _mm512_cmpgt_epu8_mask(_mm512_sub_epi8(bytes, lower), max)
 }
 
@@ -96,53 +93,50 @@ fn classify_avx512(bytes: __m512i, lower: __m512i, max: __m512i) -> u64 {
 pub(super) unsafe fn avx2(quality: &[u8], zero: u8) -> Option<usize> {
     let len = quality.len();
     if len < 32 {
-        // Use the 16-byte kernel for inputs that cannot fill a 32-byte value.
-        // It also handles 4..15 bytes with short loads and 0..3 bytewise.
-        // SAFETY: AVX2 implies SSE2, and sse2 handles every slice length.
+        // Delegate inputs shorter than one 32-byte YMM vector to SSE2
+        // (which handles 16..31 bytes with 16-byte loads, 4..15 with partial
+        // loads, and 0..3 with a scalar scan).
+        // SAFETY: AVX2 implies SSE2, and `sse2` supports any slice length.
         return unsafe { sse2(quality, zero) };
     }
 
     let ptr = quality.as_ptr();
-    // Repeat the signed-range bias and maximum across all 32 byte lanes.
+    // Broadcast the signed-range bias and shifted upper bound to all 32 lanes.
     let bias = _mm256_set1_epi8(((1 << 7) - zero) as i8);
     let max = _mm256_set1_epi8((b'~' - zero) as i8 + i8::MIN);
 
+    // Scan full 32-byte chunks before `last = len - 32`, leaving the tail for
+    // an overlapping final load at `last..len`.
     let last = len - 32;
     let mut start = 0;
     while start < last {
-        // loadu_si256 reads THIRTY-TWO consecutive bytes into one value.
-        // Unaligned addresses are allowed; a partial 32-byte read is not.
-        // SAFETY: start < len - 32 leaves a complete vector inside quality.
-        // loadu permits any alignment, and AVX2 is enabled.
+        // SAFETY: `start < last == len - 32`, so `start + 32 < len` and all 32
+        // bytes at `ptr.add(start)..ptr.add(start + 32)` are inside `quality`;
+        // `loadu` allows any alignment, and AVX2 is enabled.
         let bytes = unsafe { _mm256_loadu_si256(ptr.add(start).cast()) };
         if let Some(index) = classify_avx2(bytes, bias, max) {
-            // Convert the position within this vector to an input position.
             return Some(start + index);
         }
         start += 32;
     }
-    // End the last load at the slice boundary, not at the next multiple of 32.
-    // For len = 150 it checks 118..150 after 0..128 passed: the first 10 bytes
-    // overlap, and the other 22 bytes are the tail. No padding or overread.
-    // SAFETY: len >= 32 and last = len - 32, so this vector ends at the slice
-    // boundary. Any overlap with earlier vectors has already passed.
+    // Final overlapping load ending at `len` (e.g. for len = 150, after 0..128
+    // passes, this checks 118..150). Earlier overlap bytes already passed.
+    // SAFETY: `len >= 32` and `last == len - 32`, so `ptr.add(last)..ptr.add(len)`
+    // is 32 bytes inside `quality`; `loadu` allows any alignment, and AVX2 is enabled.
     let bytes = unsafe { _mm256_loadu_si256(ptr.add(last).cast()) };
     classify_avx2(bytes, bias, max).map(|index| last + index)
 }
 
-// Return the first invalid byte lane, or None when all thirty-two lanes pass.
-// The caller supplies the repeated bias and maximum before entering the loop.
+// Return the first invalid lane index in `0..32`, or `None` if all lanes pass.
 #[inline]
 #[target_feature(enable = "avx2")]
 fn classify_avx2(bytes: __m256i, bias: __m256i, max: __m256i) -> Option<usize> {
-    // Apply the same signed-range shift as classify_sse2 to 32 byte lanes.
-    // add_epi8 wraps independently in each lane; cmpgt_epi8 produces 255
-    // for a shifted byte above max, and 0 for a valid quality byte.
+    // Same signed-range shift as `classify_sse2`, applied to 32 lanes:
+    // invalid lanes become `0xFF` and valid lanes become `0x00`.
     let invalid = _mm256_cmpgt_epi8(_mm256_add_epi8(bytes, bias), max);
-    // movemask_epi8 collects each byte's highest bit into bit i of the
-    // result. All 32 bits are used; the cast to u32 keeps bit 31 as a
-    // flag rather than treating the integer as negative. For example,
-    // 0b0010_1000 marks bytes 3 and 5; trailing_zeros() selects byte 3.
+    // `movemask_epi8` packs each lane's MSB into bit `i` of an `i32`.
+    // Casting to `u32` treats bit 31 as a lane flag rather than a sign bit
+    // (e.g. `0b0010_1000` flags lanes 3 and 5; `trailing_zeros()` returns 3).
     let mask = _mm256_movemask_epi8(invalid) as u32;
     (mask != 0).then(|| mask.trailing_zeros() as usize)
 }
@@ -153,117 +147,105 @@ fn classify_avx2(bytes: __m256i, bias: __m256i, max: __m256i) -> Option<usize> {
 #[target_feature(enable = "sse2")]
 pub(super) unsafe fn sse2(quality: &[u8], zero: u8) -> Option<usize> {
     let len = quality.len();
+    // Fewer than 4 bytes cannot use even a 32-bit partial load, so scan bytewise.
     if len < 4 {
         return super::check_quality_fallback(quality, zero);
     }
 
     let ptr = quality.as_ptr();
-    // Shift the accepted range into the negative i8 values starting at -128.
-    // set1 repeats the bias and maximum in all sixteen byte lanes.
-    // classify_sse2 explains the wrapping addition and signed comparison.
+    // Broadcast the signed-range bias and shifted upper bound to all 16 lanes
+    // (see `classify_sse2` for the wrapping arithmetic).
     let bias = _mm_set1_epi8(((1 << 7) - zero) as i8);
     let max = _mm_set1_epi8((b'~' - zero) as i8 + i8::MIN);
 
+    // 4..=7 bytes: cover the whole slice with two overlapping 4-byte loads
+    // packed into lanes 0..8 of one 128-bit vector.
     if len < 8 {
         let last = len - 4;
-        // loadu_si32 reads exactly FOUR bytes into a 16-byte value and fills
-        // the other twelve bytes with zero. ptr.cast() changes the pointer
-        // type; ptr.add(last) advances by last input bytes, not vector widths.
-        // SAFETY: 4 <= len < 8, so both four-byte loads stay inside quality.
-        // These SSE2 loads permit any alignment and zero the other lanes.
+        // Load 4 bytes from each end into two 128-bit registers (zero-filling
+        // their upper 12 bytes).
+        // SAFETY: `4 <= len < 8`, so `ptr..ptr.add(4)` is inside `quality`;
+        // `_mm_loadu_si32` allows any alignment, and SSE2 is enabled.
         let prefix = unsafe { _mm_loadu_si32(ptr.cast()) };
-        // SAFETY: last is len - 4, leaving four bytes for the unaligned load.
+        // SAFETY: `last == len - 4` and `4 <= len < 8`, so `ptr.add(last)..ptr.add(len)`
+        // is 4 bytes inside `quality`; `_mm_loadu_si32` allows any alignment, and SSE2 is enabled.
         let suffix = unsafe { _mm_loadu_si32(ptr.add(last).cast()) };
-        // unpacklo_epi32 treats each value as four 32-bit groups and
-        // interleaves their first two groups. Only each load's first group
-        // comes from input: the result is [prefix: 4 B | suffix: 4 B | zeros: 8 B].
+        // Interleave the low 32-bit words into `[prefix: 4 B | suffix: 4 B | zeros: 8 B]`.
         let index = classify_sse2(_mm_unpacklo_epi32(prefix, suffix), bias, max)?;
-        // For len = 7, lanes [0,1,2,3 | 4,5,6,7] hold input positions
-        // [0,1,2,3 | 3,4,5,6]. Translate the suffix's position and ignore
-        // the eight zero-filled lanes, which are not input bytes. Those zeros
-        // fail the quality comparison, so an index >= 8 must become None.
-        // For example, vector index 6 maps to input index 3 + (6 - 4) = 5.
+        // Map lane indices back to `quality` and ignore the 8 zero-filled
+        // padding lanes (which always fail the quality check).
+        // Example (len = 7): lanes 0..8 hold input indices `[0,1,2,3 | 3,4,5,6]`,
+        // so lane 6 maps to `last + (6 - 4) = 3 + 2 = 5`, and lanes >= 8 become `None`.
         return match index {
             0..=3 => Some(index),
             4..=7 => Some(last + (index - 4)),
             _ => None,
         };
     }
+    // 8..=15 bytes: cover the whole slice with two overlapping 8-byte loads
+    // packed into all 16 lanes (no padding lanes).
     if len < 16 {
         let last = len - 8;
-        // loadl_epi64 loads EIGHT bytes into the low half of a 16-byte value
-        // and zeroes its upper half. Its pointer type is *const __m128i, but
-        // the instruction still reads only eight bytes, with no alignment
-        // requirement. The two loads cover both ends of this short input.
-        // SAFETY: 8 <= len < 16; both eight-byte loads stay inside quality
-        // and permit any alignment. This function enables SSE2.
+        // Load 8 bytes from each end into the low half of two 128-bit registers
+        // (zero-filling their upper half). `_mm_loadl_epi64` takes `*const __m128i`
+        // but only reads 8 bytes with no alignment requirement.
+        // SAFETY: `8 <= len < 16`, so `ptr..ptr.add(8)` is inside `quality`;
+        // `_mm_loadl_epi64` allows any alignment, and SSE2 is enabled.
         let prefix = unsafe { _mm_loadl_epi64(ptr.cast()) };
-        // SAFETY: last is len - 8, leaving eight bytes for the unaligned load.
+        // SAFETY: `last == len - 8` and `8 <= len < 16`, so `ptr.add(last)..ptr.add(len)`
+        // is 8 bytes inside `quality`; `_mm_loadl_epi64` allows any alignment, and SSE2 is enabled.
         let suffix = unsafe { _mm_loadl_epi64(ptr.add(last).cast()) };
-        // unpacklo_epi64 joins the low eight bytes of prefix and suffix:
-        // [prefix: 8 B | suffix: 8 B]. All sixteen lanes now contain input.
-        // For len = 15 these are input positions [0..8 | 7..15]; byte 7 is
-        // duplicated. An error in the overlap was already present in prefix.
+        // Combine into `[prefix: 8 B | suffix: 8 B]`. All 16 lanes come from
+        // `quality`; any error in the overlap (e.g. byte 7 for len = 15) is
+        // found in `prefix` first.
         let index = classify_sse2(_mm_unpacklo_epi64(prefix, suffix), bias, max)?;
-        // Lanes 8..16 hold the last eight input bytes, starting at last.
-        // With len = 15, vector index 10 means input index 7 + (10 - 8) = 9.
+        // Lanes 8..16 hold `quality[last..len]` (e.g. for len = 15, lane 10 -> 7 + 2 = 9).
         return Some(if index < 8 { index } else { last + (index - 8) });
     }
 
+    // 16+ bytes: scan full 16-byte chunks before `last = len - 16`, leaving
+    // the tail for an overlapping final load ending at `len`.
     let last = len - 16;
     let mut start = 0;
-    // Check full vectors in input order. Reserve a final load at len - 16,
-    // which covers the tail even when the input length is not a multiple of 16.
     while start < last {
-        // loadu_si128 reads all SIXTEEN bytes starting at ptr + start.
-        // The 'u' permits an address that is not aligned to sixteen bytes;
-        // it does not permit reading past the end of the slice.
-        // SAFETY: start < len - 16 leaves a complete vector inside quality.
-        // loadu permits any alignment, and SSE2 is enabled.
+        // SAFETY: `start < last == len - 16`, so `start + 16 < len` and all 16
+        // bytes at `ptr.add(start)..ptr.add(start + 16)` are inside `quality`;
+        // `loadu` allows any alignment, and SSE2 is enabled.
         let bytes = unsafe { _mm_loadu_si128(ptr.add(start).cast()) };
         if let Some(index) = classify_sse2(bytes, bias, max) {
-            // classify_sse2 returns a position within this vector, so add the
-            // vector's input offset to return a position in quality.
             return Some(start + index);
         }
         start += 16;
     }
-    // For len = 21, the loop checks 0..16 and this last load checks 5..21.
-    // Bytes 5..16 are checked twice; they already passed, so any error found
-    // here belongs to the tail. Exactly 16 bytes uses only this final load.
-    // SAFETY: len >= 16 and last = len - 16, so this unaligned vector ends
-    // exactly at the slice boundary. Its overlap has already passed.
+    // Final overlapping load ending at `len` (e.g. for len = 21, after 0..16
+    // passes, this checks 5..21). Inputs of exactly 16 bytes skip the loop above.
+    // SAFETY: `len >= 16` and `last == len - 16`, so `ptr.add(last)..ptr.add(len)`
+    // is 16 bytes inside `quality`; `loadu` allows any alignment, and SSE2 is enabled.
     let bytes = unsafe { _mm_loadu_si128(ptr.add(last).cast()) };
     classify_sse2(bytes, bias, max).map(|index| last + index)
 }
 
-// Return the first invalid byte lane, or None when all sixteen lanes pass.
-// The caller repeats the bias and maximum once, before scanning input blocks.
-// Short-input callers translate the lane index and discard padding results.
+// Return the first invalid lane index in `0..16`, or `None` if all lanes pass.
 #[inline]
 #[target_feature(enable = "sse2")]
 fn classify_sse2(bytes: __m128i, bias: __m128i, max: __m128i) -> Option<usize> {
-    // SSE2 has a SIGNED byte comparison. Move the accepted interval to the
-    // start of the signed i8 range so one comparison can reject both ends.
-    // bias = 128 - zero. add_epi8 adds it independently in each byte, wrapping
-    // at 256. For Phred+33 the bias is 95, giving these signed values:
+    // SSE2 only has signed byte comparisons (`cmpgt_epi8`). Adding
+    // `bias = 128 - zero` (wrapping per byte) shifts the valid range to start
+    // at `i8::MIN` (-128), so one signed comparison rejects both out-of-range
+    // ends (shown for Phred+33, where `bias = 95` and `max = -35`):
     //
     // Input                  | After adding 95, viewed as i8
-    // -----------------------+-----------------------------
-    // 0..=32 (below '!')      | 95..=127
-    // 33..=126 ('!'..='~')    | -128..=-35
-    // 127..=255 (above '~')   | -34..=94
+    // -----------------------+------------------------------
+    // 0..=32 (below '!')     | 95..=127
+    // 33..=126 ('!'..='~')   | -128..=-35
+    // 127..=255 (above '~')  | -34..=94
     //
-    // Valid values start at i8::MIN and end at max (-35 for Phred+33
-    // or -66 for Phred+64). Invalid values exceed max.
-    // cmpgt_epi8 marks each such lane with byte 255 (all bits set);
-    // valid lanes become 0. With Phred+33 and [b'!', b' ', b'~', 127], the flags are
-    // [0, 255, 0, 255]. This also rejects every non-ASCII input byte.
+    // Valid bytes satisfy `shifted <= max` (-35 for Phred+33, -66 for Phred+64);
+    // `cmpgt_epi8` sets invalid lanes to `0xFF` and valid lanes to `0x00`
+    // (e.g. Phred+33 `[b'!', b' ', b'~', 127]` -> `[0, 255, 0, 255]`).
     let invalid = _mm_cmpgt_epi8(_mm_add_epi8(bytes, bias), max);
-    // movemask_epi8 takes each byte's highest bit and places it in bit i
-    // of an integer. Only the lowest sixteen bits are used. The example
-    // above gives low bits 0b1010, so trailing_zeros() returns position 1.
-    // A zero mask means all sixteen lanes passed; then(...) returns None.
+    // `movemask_epi8` packs each lane's MSB into bits 0..16 (e.g. `0b1010` ->
+    // `trailing_zeros() == 1`). A zero mask means all 16 lanes passed.
     let mask = _mm_movemask_epi8(invalid) as u32;
     (mask != 0).then(|| mask.trailing_zeros() as usize)
 }
@@ -279,7 +261,7 @@ mod tests {
                     let mut storage = vec![fill; length + offset];
                     let bytes = &mut storage[offset..];
                     for &(name, check) in &checks {
-                        // SAFETY: supported_kernels includes only available CPU features.
+                        // SAFETY: `supported_kernels` only returns kernels whose CPU feature check passed.
                         assert_eq!(unsafe { check(bytes, zero) }, None, "{name}: {bytes:?}");
                     }
                     for index in 0..length {
@@ -287,7 +269,7 @@ mod tests {
                             bytes[index] = byte;
                             let expected = (!(zero..=b'~').contains(&byte)).then_some(index);
                             for &(name, check) in &checks {
-                                // SAFETY: supported_kernels includes only available CPU features.
+                                // SAFETY: `supported_kernels` only returns kernels whose CPU feature check passed.
                                 let found = unsafe { check(bytes, zero) };
                                 assert_eq!(found, expected, "{name}: {bytes:?}");
                             }
@@ -317,7 +299,7 @@ mod tests {
                             let bytes = &storage[..length];
                             let expected = Some(first);
                             for &(name, check) in &checks {
-                                // SAFETY: supported_kernels includes only available CPU features.
+                                // SAFETY: `supported_kernels` only returns kernels whose CPU feature check passed.
                                 let found = unsafe { check(bytes, b'@') };
                                 assert_eq!(found, expected, "{name}: {bytes:?}");
                             }

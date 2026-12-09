@@ -2,8 +2,9 @@ use thiserror::Error;
 
 use super::field_name;
 
-/// A FASTA record violates a format rule.
-/// Byte offsets are relative to the field containing the error.
+/// Error returned when a FASTA record violates a structural format rule.
+///
+/// All `index` values are zero-based byte offsets within the reported `field`.
 ///
 /// ```
 /// use biorill_fasta::error::{FastaError, FormatError};

@@ -7,21 +7,21 @@ mod wasm32;
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 mod x86_64;
 
-// On 32-bit ARM, multiversion generates #[target_feature(enable = "neon")] for
-// `arm+neon` and uses is_arm_feature_detected!("neon") for runtime dispatch.
-// Both require Rust nightly even if the CPU never selects the NEON version.
-// Skip the macro and use SWAR directly unless this is ARMv7 with our `nightly` feature.
+// On 32-bit ARM, `multiversion` emits `#[target_feature(enable = "neon")]` and
+// `is_arm_feature_detected!("neon")`, both of which require nightly Rust even if
+// NEON is never chosen at runtime. Use the SWAR fallback directly unless building
+// for ARMv7 with our `nightly` feature enabled.
 #[cfg(all(
     target_arch = "arm",
     not(all(feature = "nightly", target_feature = "v7"))
 ))]
 pub(super) use self::check_quality_swar as check_quality;
 
-// match_target selects a kernel at compile time for each generated version.
-// When runtime dispatch is needed, multiversion selects the first supported
-// target in the list below and caches that choice. If the compilation target
-// already supports the first applicable target, runtime dispatch is unnecessary.
-// Wasm selects SIMD128 only through compilation target features.
+// `match_target!` picks one SIMD kernel per generated function clone at compile
+// time. When runtime dispatch is needed, `multiversion` checks targets in the
+// order listed below and caches the first one the CPU supports. If the build
+// target already enables the first matching target, no runtime check is emitted.
+// On Wasm, SIMD128 is selected at compile time only.
 #[cfg(any(
     not(target_arch = "arm"),
     all(feature = "nightly", target_feature = "v7")
@@ -40,30 +40,30 @@ pub(super) use self::check_quality_swar as check_quality;
 pub(super) fn check_quality(quality: &[u8], zero: u8) -> Option<usize> {
     multiversion::target::match_target! {
         "x86_64+avx512bw" | "x86+avx512bw" => {
-            // SAFETY: this version enables AVX-512BW, which implies AVX-512F.
-            // multiversion selects it only when the compilation target or
-            // runtime detection supports its required features.
+            // SAFETY: `multiversion` enters this arm only when AVX-512BW (which
+            // implies AVX-512F) is enabled at compile time or confirmed by
+            // runtime CPU detection.
             unsafe { x86_64::avx512(quality, zero) }
         },
         "x86_64+avx2" | "x86+avx2" => {
-            // SAFETY: multiversion establishes AVX2 support for this version.
+            // SAFETY: `multiversion` confirms AVX2 support before calling this version.
             unsafe { x86_64::avx2(quality, zero) }
         },
         "x86_64+sse2" | "x86+sse2" => {
-            // SAFETY: multiversion establishes SSE2 support for this version.
+            // SAFETY: `multiversion` confirms SSE2 support before calling this version.
             unsafe { x86_64::sse2(quality, zero) }
         },
         "aarch64+neon" => {
-            // SAFETY: multiversion establishes NEON support for this version.
+            // SAFETY: `multiversion` confirms AArch64 NEON support before calling this version.
             unsafe { aarch64::neon(quality, zero) }
         },
         "arm+neon" => {
-            // SAFETY: the compilation target enables ARMv7, and multiversion
-            // establishes NEON support for this version.
+            // SAFETY: this module is compiled with `target_feature = "v7"` and
+            // `multiversion` confirms ARMv7 NEON support before calling this version.
             unsafe { armv7::neon(quality, zero) }
         },
         "wasm32+simd128" => {
-            // SAFETY: this branch exists only when the target enables SIMD128.
+            // SAFETY: this arm is compiled only when `target_feature = "simd128"` is enabled.
             unsafe { wasm32::simd128(quality, zero) }
         },
         _ => check_quality_swar(quality, zero),
@@ -76,54 +76,48 @@ pub(super) fn check_quality(quality: &[u8], zero: u8) -> Option<usize> {
     reason = "the compilation target may make SIMD unconditional"
 )]
 pub(super) fn check_quality_swar(quality: &[u8], zero: u8) -> Option<usize> {
-    // SWAR checks several bytes with ordinary integer operations: one usize
-    // holds 8 bytes on a 64-bit target, or 4 on a 32-bit target.
+    // SWAR checks one `usize` at a time (8 bytes on 64-bit, 4 bytes on 32-bit).
     const WORD_BYTES: usize = (usize::BITS / 8) as usize;
-    // Repeat the encoding's lower bound ('!' or '@') in every byte of the word.
-    // The increment is 1, and the high-bit mask is 128
-    // (binary 10000000), selecting each byte's highest bit.
+    // Broadcast the lower bound ('!' or '@'), +1, and the per-byte MSB mask (0x80).
     let lower_bound = usize::from_le_bytes([zero; WORD_BYTES]);
     const INCREMENT: usize = usize::from_le_bytes([1; WORD_BYTES]);
     const HIGH_BITS: usize = usize::from_le_bytes([1 << 7; WORD_BYTES]);
 
     let (chunks, tail) = quality.as_chunks::<WORD_BYTES>();
     for (block_index, chunk) in chunks.iter().enumerate() {
-        // Put the first input byte in the least significant byte of the
-        // integer, even on big-endian targets. This packs the bytes for
-        // arithmetic; it does not parse their text as a number.
+        // Pack bytes in little-endian order so byte 0 sits in the least
+        // significant byte on both little- and big-endian targets.
         let word = usize::from_le_bytes(*chunk);
-        // For Phred+33, a byte b with no incoming borrow/carry has these high bits:
+        // For each byte b (with no incoming borrow or carry), bit 7 behaves as
+        // follows (shown for Phred+33, where lower_bound = b'!' = 33):
         //
-        // Byte value                | b | b - b'!' | b + 1
-        // --------------------------+---+----------+------
+        // Byte value                 | b | b - b'!' | b + 1
+        // ---------------------------+---+----------+------
         // 0..=32 (below '!')         | 0 |    1     |   0
         // 33..=126 ('!' through '~') | 0 |    0     |   0
         // 127 (ASCII DEL)            | 0 |    0     |   1
         // 128..=255 (non-ASCII)      | 1 |    *     |   *
         //
-        // Subtraction wraps bytes below the lower bound into the high half; adding 1
-        // turns 127 into 128. Bytes >=128 already have their high bit set.
-        // OR combines these three checks; * means that value is irrelevant.
+        // Subtracting `lower_bound` sets bit 7 for bytes below `zero`; adding 1
+        // turns 127 into 128 (setting bit 7); bytes >= 128 already have bit 7
+        // set. ORing all three flags every out-of-range byte (`*` = don't care).
         //
-        // Arithmetic acts on the whole word, so borrows/carries can cross
-        // byte boundaries toward more significant bytes. With little-endian
-        // packing, these are later input bytes. Bytes before the first
-        // invalid byte are valid and generate neither borrow nor carry,
-        // so the table applies up to and including that first invalid byte.
-        // Later valid bytes may also be flagged, but the lowest set bit of
-        // the masked result always belongs to the first invalid byte.
+        // Because arithmetic runs across the whole word, a borrow or carry from
+        // an invalid byte can spill into higher (later) bytes. Valid bytes
+        // before the first invalid byte never produce a borrow or carry, so the
+        // lowest set bit in `mask` always identifies the first invalid byte.
         let invalid = word | word.wrapping_sub(lower_bound) | word.wrapping_add(INCREMENT);
         let mask = invalid & HIGH_BITS;
         if mask != 0 {
-            // Markers occupy bit 7 of each byte: 7, 15, 23, 31, ... .
-            // Dividing the first marker's bit index by 8 gives its byte
-            // index. For b"III IIII", 31 / 8 = 3; no byte rescan is needed.
+            // High bits sit at bit positions 7, 15, 23, 31, ..., so
+            // `trailing_zeros() / 8` gives the byte index directly
+            // (e.g. for `b"III IIII"`, 31 / 8 = 3; no byte rescan needed).
             let in_block = (mask.trailing_zeros() / 8) as usize;
             return Some(block_index * WORD_BYTES + in_block);
         }
     }
 
-    // Full blocks passed; only the remaining short tail needs byte checks.
+    // All full words passed; scan the remaining short tail byte by byte.
     let offset = quality.len() - tail.len();
     check_quality_fallback(tail, zero).map(|index| offset + index)
 }

@@ -2,6 +2,11 @@ use std::io::{self, Write};
 
 use bytes::BufMut;
 
+// Shared FASTQ LF encoders used by `FastqEntry`, `FastqFields`, and `FastqParts`.
+// `FastqEntry` and `FastqFields` pass `(header, b"")` so no extra space is
+// inserted; `FastqParts` passes `(seqid, description)` and inserts a single
+// ASCII space only when `maybe_desc` is non-empty.
+
 #[inline]
 pub(super) fn write<W: Write + ?Sized>(
     maybe_seqid: &[u8],
@@ -35,7 +40,7 @@ pub(super) fn encode_into_vec(
     qual: &[u8],
     buf: &mut Vec<u8>,
 ) {
-    // '@', '+', and the four line endings take six bytes.
+    // '@', '+', and the four '\n' line endings add 6 fixed bytes.
     let record_len = 6
         + maybe_seqid.len()
         + if maybe_desc.is_empty() { 0 } else { 1 }

@@ -5,8 +5,9 @@ use super::FastaFields;
 use crate::FastaEntry;
 
 impl<T> FastaFields<T> {
-    /// Takes the full header and sequence, including its original line endings.
-    /// Vector fields are copied separately. Shared and mutable byte fields can
+    /// Extracts the full header and sequence (keeping original line endings) from a [`FastaEntry`].
+    ///
+    /// Converting to `Vec<u8>` copies each field into its own vector; [`Bytes`] and [`BytesMut`]
     /// reuse the entry buffer. Use [`FastaEntry::fields`] to borrow both fields.
     #[inline]
     pub fn from_entry<S>(entry: FastaEntry<S>) -> Self
@@ -25,11 +26,11 @@ impl<'a, T: AsBytes> From<&'a FastaEntry<T>> for FastaFields<&'a [u8]> {
 }
 
 impl<'a> From<FastaEntry<&'a [u8]>> for FastaFields<&'a [u8]> {
-    /// Consumes the record, borrowing from its original input slice.
+    /// Consumes the entry and borrows its header and sequence with the original slice lifetime.
     #[inline]
     fn from(entry: FastaEntry<&'a [u8]>) -> Self {
         let (buf, layout) = entry.into_parts();
-        // SAFETY: the header starts after '>', and both offsets came from this record.
+        // SAFETY: `FastaEntry::from_parsed` guarantees `1 <= layout.header_end <= layout.sequence_start <= buf.len()`.
         let (header, seq) = unsafe {
             (
                 buf.get_unchecked(1..layout.header_end),
@@ -48,7 +49,7 @@ impl<T: AsBytes> From<FastaEntry<T>> for FastaFields<Vec<u8>> {
 }
 
 impl From<&FastaEntry<Bytes>> for FastaFields<Bytes> {
-    /// Shares the header and wrapped sequence. Both fields can outlive the entry.
+    /// Shares the header and wrapped sequence as [`Bytes`] slices that can outlive the entry.
     fn from(entry: &FastaEntry<Bytes>) -> Self {
         let (buf, layout) = entry.as_ref().into_parts();
         Self::new(
@@ -62,11 +63,12 @@ impl<T> From<FastaEntry<T>> for FastaFields<Bytes>
 where
     FastaEntry<Bytes>: From<FastaEntry<T>>,
 {
-    /// Shares the header and sequence without copying their contents.
+    /// Shares the header and sequence as [`Bytes`] without copying their contents.
     fn from(entry: FastaEntry<T>) -> Self {
         let (mut buf, layout) = FastaEntry::<Bytes>::from(entry).into_parts();
         let header = buf.slice(1..layout.header_end);
-        // The sequence occupies the entire suffix. An empty sequence needs no backing storage.
+        // Reuse `buf` for the sequence suffix via `advance`; when the sequence is empty
+        // (`sequence_start == buf.len()`), return an empty `Bytes` so it does not keep the buffer alive.
         let seq = if layout.sequence_start == buf.len() {
             Bytes::new()
         } else {
@@ -81,10 +83,12 @@ impl<T> From<FastaEntry<T>> for FastaFields<BytesMut>
 where
     FastaEntry<BytesMut>: From<FastaEntry<T>>,
 {
-    /// Splits the mutable entry buffer into disjoint header and sequence regions.
-    /// Converting shared or static input to mutable storage copies it once.
+    /// Converts the entry into separate [`BytesMut`] header and sequence buffers without copying
+    /// uniquely owned storage; shared or static input is copied once.
     fn from(entry: FastaEntry<T>) -> Self {
         let (mut header, layout) = FastaEntry::<BytesMut>::from(entry).into_parts();
+        // Split off the sequence suffix first while offsets match the full buffer,
+        // then drop the header line ending (`truncate`) and leading '>' (`advance(1)`).
         let seq = header.split_off(layout.sequence_start);
         header.truncate(layout.header_end);
         header.advance(1);

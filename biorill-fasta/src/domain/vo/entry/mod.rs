@@ -12,30 +12,33 @@ use super::{encode, FastaFields, FastaParts, FastaSequence};
 use crate::error::FastaError;
 use crate::utils::{check, header};
 
-/// A complete FASTA record in one buffer.
+/// A complete FASTA record stored in a single buffer.
 ///
-/// Entries from a [`FastaReader`](crate::FastaReader) keep the input bytes, including
-/// header spacing, sequence wrapping, and line endings.
+/// Entries produced by [`FastaReader`](crate::FastaReader) preserve the raw input bytes,
+/// including the leading `>`, header spacing, sequence line wrapping, and line endings.
 ///
-/// Use [`Self::seq_lines`] to borrow individual lines or [`Self::fields`] to borrow
-/// the header and the complete sequence body.
+/// Use [`Self::seq_lines`] to iterate over sequence lines without line endings, or
+/// [`Self::fields`] / [`Self::parts`] to view the record as editable fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FastaEntry<T> {
     buf: T,
     layout: RecordLayout,
 }
 
-/// Byte offsets into the complete FASTA record, including its leading `>`.
+/// Byte offsets of a record's header and sequence within its raw buffer (including the leading `>`).
+///
+/// For example, in `b">read\r\nAC\n"`, `header_end` is `5` and `sequence_start` is `7`.
+/// In an unterminated header at EOF such as `b">read"`, both offsets equal `5`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordLayout {
-    /// Exclusive end of the header text, before its line ending.
+    /// Exclusive end offset of the header text, just before its line ending.
     pub header_end: usize,
-    /// Start of the sequence body. For a header ending at EOF, this equals `header_end`.
+    /// Start offset of the sequence body. Equals `header_end` when the header ends at EOF.
     pub sequence_start: usize,
 }
 
 impl<T> FastaEntry<T> {
-    /// Borrows the buffer and retains the record's field boundaries.
+    /// Borrows the underlying buffer while keeping the record's layout.
     #[inline]
     pub fn as_ref(&self) -> FastaEntry<&T> {
         FastaEntry {
@@ -44,8 +47,9 @@ impl<T> FastaEntry<T> {
         }
     }
 
-    /// Converts the complete record to copy-on-write storage, keeping its field boundaries.
-    /// Slices stay borrowed, and an owned `Vec<u8>` or `String` keeps its allocation.
+    /// Converts the buffer to copy-on-write storage while keeping the record's layout.
+    ///
+    /// Slices stay borrowed, and owned `Vec<u8>` or `String` buffers keep their allocation.
     ///
     /// ```
     /// use std::borrow::Cow;
@@ -74,7 +78,7 @@ impl<T> FastaEntry<T> {
         }
     }
 
-    /// Returns the original buffer and its field boundaries, consuming the record.
+    /// Consumes the entry and returns its raw buffer and [`RecordLayout`].
     ///
     /// ```
     /// use biorill_fasta::{FastaReader, RecordLayout};
@@ -91,13 +95,13 @@ impl<T> FastaEntry<T> {
         (self.buf, self.layout)
     }
 
-    /// Assembles the record from a parsed buffer.
+    /// Wraps a parsed buffer and its layout in a `FastaEntry`.
     ///
     /// # Safety
-    /// The buffer must contain the complete parsed FASTA record, beginning with `>`.
-    /// `header_end` must be the exclusive end of the header contents, and
-    /// `sequence_start` must follow the header's line ending. For an unterminated
-    /// header at EOF, both offsets must equal the buffer length.
+    /// `buf` must hold a complete parsed FASTA record starting with `b'>'`, with
+    /// `1 <= layout.header_end <= layout.sequence_start <= buf.len()`.
+    /// `layout.header_end..layout.sequence_start` must be the header's line ending
+    /// (empty for an unterminated header at EOF, where both offsets equal `buf.len()`).
     #[inline]
     pub(in crate::domain) unsafe fn from_parsed(buf: T, layout: RecordLayout) -> Self {
         Self { buf, layout }
@@ -120,23 +124,24 @@ impl<T: AsBytes> FastaEntry<T> {
     /// Borrows the header without the leading `>` or line ending.
     #[inline]
     pub fn header(&self) -> &[u8] {
-        // SAFETY: the record starts with '>' and header_end is within its buffer.
+        // SAFETY: `FastaEntry::from_parsed` guarantees `buf` starts with `b'>'`
+        // and `1 <= self.layout.header_end <= buf.len()`.
         unsafe { self.buf.as_bytes().get_unchecked(1..self.layout.header_end) }
     }
 
-    /// Splits the title at the first ASCII space, borrowing both components.
+    /// Splits the header at the first ASCII space into `(seqid, description)`.
     #[inline]
     pub fn header_components(&self) -> (&[u8], &[u8]) {
         header::components(self.header())
     }
 
-    /// Borrows the sequence ID up to the first ASCII space.
+    /// Borrows the sequence ID (the header text before the first ASCII space).
     #[inline]
     pub fn seqid(&self) -> &[u8] {
         header::components(self.header()).0
     }
 
-    /// Borrows the description, or an empty slice if absent.
+    /// Borrows the description (the header text after the first ASCII space), or an empty slice if absent.
     #[inline]
     pub fn desc(&self) -> &[u8] {
         header::components(self.header()).1
@@ -145,7 +150,8 @@ impl<T: AsBytes> FastaEntry<T> {
     /// Borrows the sequence body, including its line endings.
     #[inline]
     pub fn seq(&self) -> &[u8] {
-        // SAFETY: sequence_start is at or before the end of this record's buffer.
+        // SAFETY: `FastaEntry::from_parsed` guarantees `self.layout.sequence_start <= buf.len()`
+        // (equal when the record has no sequence body).
         unsafe {
             self.buf
                 .as_bytes()
@@ -153,41 +159,50 @@ impl<T: AsBytes> FastaEntry<T> {
         }
     }
 
-    /// Returns an iterator over the sequence lines.
+    /// Returns an iterator over the sequence lines without their LF or CRLF endings.
     #[inline]
     pub fn seq_lines(&self) -> FastaSequence<'_> {
         FastaSequence::new(self.seq())
     }
 
-    /// Checks the FASTA format, then checks the sequence for IUPAC nucleotides.
+    /// Validates the FASTA format, then checks that the sequence contains only IUPAC nucleotides.
+    ///
     /// Use [`Self::check_format`] alone for protein sequences.
+    ///
+    /// # Errors
+    /// Returns [`FastaError::Format`] on a format violation or [`FastaError::Sequence`]
+    /// on an invalid nucleotide byte.
     pub fn check(&self) -> Result<(), FastaError> {
         self.check_format()?;
         self.check_sequence()
     }
 
-    /// Checks the header and sequence body for a trailing carriage return.
-    /// LF and CRLF line endings are accepted. Use [`Self::check_sequence`]
-    /// to check the nucleotide alphabet.
+    /// Checks the header and sequence body for a stray trailing `\r`.
+    ///
+    /// LF and CRLF line endings are accepted. Use [`Self::check_sequence`] to
+    /// validate the nucleotide alphabet.
     pub fn check_format(&self) -> Result<(), FastaError> {
         self.check_header()?;
         self.check_seq()
     }
 
-    /// Rejects a carriage return at the end of the header contents.
+    /// Rejects a trailing `\r` in the header text (e.g. `b">r\r\r\n"` or `b">r\r"` at EOF).
     #[inline]
     pub fn check_header(&self) -> Result<(), FastaError> {
         check::check_trailing_cr("header", self.header()).map_err(FastaError::from)
     }
 
-    /// Rejects a carriage return at the end of the stored sequence body.
+    /// Rejects a bare trailing `\r` at the end of the sequence body (e.g. `b"AC\r"` at EOF).
     #[inline]
     pub fn check_seq(&self) -> Result<(), FastaError> {
         check::check_trailing_cr("seq", self.seq()).map_err(FastaError::from)
     }
 
-    /// Checks each sequence line for IUPAC nucleotides, ignoring ASCII case.
-    /// Reports the first invalid byte and its offset in [`Self::seq`].
+    /// Checks that every sequence line contains only IUPAC nucleotide bytes, ignoring ASCII case.
+    ///
+    /// # Errors
+    /// Returns [`FastaError::Sequence`] with the first invalid byte and its zero-based
+    /// offset in [`Self::seq`].
     pub fn check_sequence(&self) -> Result<(), FastaError> {
         check::check_sequence(self.seq())
     }
@@ -233,7 +248,10 @@ impl<T: AsBytes> FastaEntry<T> {
         }
     }
 
-    /// Borrows the complete record as UTF-8 after checking the buffer where needed.
+    /// Borrows the record buffer as UTF-8 text, validating UTF-8 if needed.
+    ///
+    /// # Errors
+    /// Returns [`Utf8Error`] if the record buffer is not valid UTF-8.
     pub fn try_str_entry(&self) -> Result<FastaEntry<&str>, Utf8Error> {
         Ok(FastaEntry {
             buf: self.buf.try_borrow_str()?,
@@ -241,7 +259,10 @@ impl<T: AsBytes> FastaEntry<T> {
         })
     }
 
-    /// Converts the complete buffer to a string, returning the original storage on a UTF-8 error.
+    /// Converts the record buffer into a `String`, validating UTF-8 if needed.
+    ///
+    /// # Errors
+    /// Returns [`FromUtf8Error`] containing the original buffer if it is not valid UTF-8.
     pub fn try_into_string_entry(self) -> Result<FastaEntry<String>, FromUtf8Error<T>> {
         Ok(FastaEntry {
             buf: self.buf.try_into_string()?,
@@ -249,26 +270,30 @@ impl<T: AsBytes> FastaEntry<T> {
         })
     }
 
-    /// Writes the header and each sequence line followed by LF, preserving empty lines.
+    /// Writes the record with LF (`\n`) endings after the header and each sequence line,
+    /// preserving empty lines.
     ///
     /// # Errors
     /// Returns the writer's error if writing fails. A prefix may already have been written.
     #[inline]
     pub fn write<W: Write + ?Sized>(&self, writer: &mut W) -> io::Result<()> {
+        // Fast path: write the raw buffer directly if it is already LF-normalized.
         if let Some(record) = self.lf_terminated_bytes() {
             return writer.write_all(record);
         }
         encode::write(self.header(), b"", self.seq_lines(), writer)
     }
 
-    /// Appends the encoded record to `buf`.
+    /// Appends the LF-normalized FASTA record to `buf`.
     ///
     /// # Panics
-    /// Panics if the buffer runs out of space. A prefix may have been written.
+    /// Panics if `buf` runs out of space. A prefix may already have been written.
     #[inline]
     pub fn encode_into_buf<B: BufMut + ?Sized>(&self, buf: &mut B) {
+        // Fast path: copy the raw buffer directly when it is already LF-normalized and fits.
         if let Some(record) = self.lf_terminated_bytes() {
-            // A short fixed buffer can still accept a prefix one field at a time.
+            // Fall back to field-by-field encoding if a fixed-capacity buffer cannot fit the
+            // whole record, so complete lines that fit are written before panicking.
             if buf.remaining_mut() >= record.len() {
                 buf.put_slice(record);
                 return;
@@ -277,9 +302,10 @@ impl<T: AsBytes> FastaEntry<T> {
         encode::encode_into_buf(self.header(), b"", self.seq_lines(), buf)
     }
 
-    /// Appends the FASTA output of [`Self::write`] to `buf`.
+    /// Appends the LF-normalized FASTA record (same output as [`Self::write`]) to `buf`.
     #[inline]
     pub fn encode_into_vec(&self, buf: &mut Vec<u8>) {
+        // Fast path: append the raw buffer directly if it is already LF-normalized.
         if let Some(record) = self.lf_terminated_bytes() {
             buf.extend_from_slice(record);
         } else {
@@ -290,17 +316,20 @@ impl<T: AsBytes> FastaEntry<T> {
     #[inline]
     fn lf_terminated_bytes(&self) -> Option<&[u8]> {
         let bytes = self.buf.as_bytes();
-        // The parser records the header ending. In the wrapped body, a CR may
-        // belong to CRLF, so let the line encoder handle it. A final LF means
-        // there is no unterminated line for the encoder to finish.
+        // Fast path: the raw buffer can be written verbatim when:
+        // 1. the header ended with a single '\n' (`sequence_start - header_end == 1`, not `\r\n` or EOF),
+        // 2. the whole record ends with '\n' (so no final line needs a '\n' appended, including `b">r\n"`), and
+        // 3. the sequence contains no '\r' (so no `\r\n` normalization is needed).
         (self.layout.sequence_start - self.layout.header_end == 1
             && bytes.ends_with(b"\n")
             && memchr(b'\r', self.seq()).is_none())
         .then_some(bytes)
     }
 
-    /// Borrows the header and the sequence body as returned by [`Self::seq`].
-    /// The fields can fail [`FastaFields::check_format`] even before editing.
+    /// Borrows the header and raw sequence body as [`FastaFields`].
+    ///
+    /// No validation is performed, so the returned view can fail [`FastaFields::check_format`]
+    /// even before editing (for example if the sequence ends with a bare `\r`).
     ///
     /// ```
     /// use biorill_fasta::FastaReader;
@@ -318,8 +347,10 @@ impl<T: AsBytes> FastaEntry<T> {
         FastaFields::new(self.header(), self.seq())
     }
 
-    /// Borrows the sequence ID, description and original sequence body.
-    /// Use [`FastaParts::check_format`] to validate the split header and sequence.
+    /// Borrows the sequence ID, description, and raw sequence body as [`FastaParts`].
+    ///
+    /// No validation is performed; call [`FastaParts::check_format`] to validate the
+    /// split header and sequence.
     #[inline]
     pub fn parts(&self) -> FastaParts<&[u8]> {
         let (seqid, description) = self.header_components();

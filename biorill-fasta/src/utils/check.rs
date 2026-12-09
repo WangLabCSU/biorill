@@ -29,8 +29,9 @@ pub(crate) fn check_trailing_cr(field: &'static str, bytes: &[u8]) -> Result<(),
 
 #[inline(always)]
 pub(crate) fn check_seqid(seqid: &[u8], description: &[u8]) -> Result<(), FormatError> {
+    // Scan for both forbidden bytes in one pass so we report whichever appears first.
     if let Some(index) = memchr2(b' ', b'\n', seqid) {
-        // SAFETY: memchr2 found a space or a line feed at this index.
+        // SAFETY: memchr2 found b' ' or b'\n' at `index`, so `index < seqid.len()`.
         if unsafe { *seqid.get_unchecked(index) } == b' ' {
             return Err(FormatError::UnexpectedSpace {
                 field: "seqid",
@@ -42,6 +43,8 @@ pub(crate) fn check_seqid(seqid: &[u8], description: &[u8]) -> Result<(), Format
             index,
         });
     }
+    // When description is empty, seqid ends the header line, so a trailing '\r' is invalid.
+    // With a nonempty description, a space follows seqid on output, so '\r' is not at line end.
     if description.is_empty() {
         return check_trailing_cr("seqid", seqid);
     }
@@ -61,18 +64,23 @@ pub(crate) fn check_seq(sequence: &[u8]) -> Result<(), FormatError> {
 
 #[inline(always)]
 fn find_header_marker(sequence: &[u8]) -> Option<usize> {
+    // Fast path: most valid sequences contain no '>' at all, so a single-byte scan exits early.
     let first = memchr(b'>', sequence)?;
-    // SAFETY: when first is nonzero, it has a preceding byte in sequence.
+    // A '>' at index 0 or right after '\n' starts a new header line.
+    // SAFETY: memchr found b'>' at `first`, so `first < sequence.len()`;
+    // when `first > 0`, `first - 1 < sequence.len()`.
     if first == 0 || unsafe { *sequence.get_unchecked(first - 1) } == b'\n' {
         return Some(first);
     }
 
-    // The first marker is inline. A later '>' starts a header only if it follows LF.
+    // The first '>' is mid-line (not at index 0 and not after '\n'). Any later '>'
+    // starts a header only if preceded by '\n' (e.g. `b"A>B\n>next"`).
     static LINE_MARKER: LazyLock<memmem::Finder<'static>> =
         LazyLock::new(|| memmem::Finder::new(b"\n>"));
     let start = first + 1;
-    // SAFETY: memchr found first in sequence, so start is at most its length.
+    // SAFETY: `first < sequence.len()`, so `start = first + 1 <= sequence.len()`.
     let tail = unsafe { sequence.get_unchecked(start..) };
+    // `pair` indexes the '\n' in `tail`, so `+ 1` points at the offending '>'.
     LINE_MARKER.find(tail).map(|pair| start + pair + 1)
 }
 
@@ -85,22 +93,28 @@ pub(crate) fn check_sequence(sequence: &[u8]) -> Result<(), FastaError> {
             .expect("IUPAC nucleotides and LF fit in Shufti's ASCII groups")
     });
 
+    // `IUPAC_WITH_LF` allows IUPAC bases and '\n' but not '\r'. On each mismatch,
+    // accept a `\r\n` pair and skip past it; reject a bare '\r' or any other byte.
     let matcher = &*IUPAC_WITH_LF;
     let mut offset = 0;
     loop {
-        // SAFETY: offset starts at zero and advances only past a CRLF in sequence.
+        // SAFETY: `offset` starts at 0 and only advances by `index + 2` after confirming
+        // `bytes[index..index + 2] == b"\r\n"`, so `offset <= sequence.len()`.
         let bytes = unsafe { sequence.get_unchecked(offset..) };
         let Some(index) = matcher.mismatch(bytes) else {
             return Ok(());
         };
+        // A mismatch is valid only if it begins a CRLF (`\r\n`) line ending;
+        // a bare '\r' (e.g. `b"AC\r"` or `b"AC\r\r\n"`) or any other byte fails.
         if bytes.get(index..index + 2) != Some(b"\r\n") {
-            // SAFETY: mismatch returned the index of a byte in this suffix.
+            // SAFETY: `matcher.mismatch` found a mismatched byte in `bytes`, so `index < bytes.len()`.
             let byte = unsafe { *bytes.get_unchecked(index) };
             return Err(FastaError::Sequence {
                 index: offset + index,
                 byte,
             });
         }
+        // Skip past the verified `\r\n` pair and resume scanning.
         offset += index + 2;
     }
 }

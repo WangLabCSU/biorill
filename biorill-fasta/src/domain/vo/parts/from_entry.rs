@@ -5,9 +5,10 @@ use super::FastaParts;
 use crate::{FastaEntry, FastaFields};
 
 impl<T> FastaParts<T> {
-    /// Consumes an entry and splits its header. Choosing `Vec<u8>` copies each
-    /// component into its own vector. Use [`FastaEntry::parts`] to borrow them.
-    /// For [`Bytes`] and [`BytesMut`], storage reuse follows [`FastaFields::from_entry`].
+    /// Consumes a [`FastaEntry`] and splits its header at the first ASCII space.
+    ///
+    /// Converting to `Vec<u8>` copies each field into its own vector; [`Bytes`] and [`BytesMut`]
+    /// reuse storage as in [`FastaFields::from_entry`]. Use [`FastaEntry::parts`] to borrow them.
     #[inline]
     pub fn from_entry<S>(entry: FastaEntry<S>) -> Self
     where
@@ -32,7 +33,7 @@ impl<'a, T: AsBytes> From<&'a FastaEntry<T>> for FastaParts<&'a [u8]> {
 }
 
 impl<'a> From<FastaEntry<&'a [u8]>> for FastaParts<&'a [u8]> {
-    /// Takes the three slices with the lifetime of the original buffer.
+    /// Splits the entry into three slices that keep the original buffer's lifetime.
     #[inline]
     fn from(entry: FastaEntry<&'a [u8]>) -> Self {
         Self::from_fields(FastaFields::<&[u8]>::from(entry))
@@ -40,8 +41,7 @@ impl<'a> From<FastaEntry<&'a [u8]>> for FastaParts<&'a [u8]> {
 }
 
 impl From<&FastaEntry<Bytes>> for FastaParts<Bytes> {
-    /// Shares the entry's three components, splitting the header at its first ASCII space.
-    /// The components can outlive the entry.
+    /// Shares the entry's sequence ID, description, and sequence as [`Bytes`] slices that can outlive the entry.
     fn from(entry: &FastaEntry<Bytes>) -> Self {
         FastaFields::<Bytes>::from(entry).into_parts()
     }
@@ -51,7 +51,7 @@ impl<T> From<FastaEntry<T>> for FastaParts<Bytes>
 where
     FastaEntry<Bytes>: From<FastaEntry<T>>,
 {
-    /// Shares the buffer as in [`FastaFields::<Bytes>::from_entry`] and splits the header.
+    /// Converts the entry into shared [`Bytes`] parts without copying, splitting the header at the first ASCII space.
     fn from(entry: FastaEntry<T>) -> Self {
         Self::from_fields(FastaFields::<Bytes>::from_entry(entry))
     }
@@ -61,7 +61,8 @@ impl<T> From<FastaEntry<T>> for FastaParts<BytesMut>
 where
     FastaEntry<BytesMut>: From<FastaEntry<T>>,
 {
-    /// Takes the buffer as in [`FastaFields::<BytesMut>::from_entry`] and splits the header.
+    /// Converts the entry into separate [`BytesMut`] parts, splitting the header at the first ASCII space
+    /// without copying uniquely owned storage.
     fn from(entry: FastaEntry<T>) -> Self {
         Self::from_fields(FastaFields::<BytesMut>::from_entry(entry))
     }

@@ -15,7 +15,7 @@ pub enum FastaReadError {
         #[from]
         source: FastaParseError,
     },
-    /// Consuming the next record or blank line would exceed the largest byte offset.
+    /// Consuming the next record or blank line would overflow `u64`.
     #[error("Reading further would exceed the maximum 64-bit byte offset.")]
     OffsetOverflow,
 }

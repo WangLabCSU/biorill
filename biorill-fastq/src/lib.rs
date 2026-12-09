@@ -7,8 +7,9 @@
 //! field bytes. To keep edits after advancing the reader, take owned fields or parts.
 //!
 //! To build a read by hand, start with [`FastqFields::new`] for a full header or
-//! [`FastqParts::new`] for a separate ID and description. Both accept the values
-//! as supplied. Entries, fields, and parts can all write FASTQ with LF endings.
+//! [`FastqParts::new`] for a separate ID and description. Both store the given
+//! values without validating them. Entries, fields, and parts can all write
+//! FASTQ with LF endings.
 //!
 //! [`FastqReader::borrowed_entry`], [`FastqReader::borrowed_fields`], and
 //! [`FastqReader::borrowed_parts`] borrow from the reader. To keep a read after
@@ -18,7 +19,7 @@
 //!
 //! Use [`FastqFields::try_str_fields`] to borrow byte fields as UTF-8.
 //! For text storage such as `String` or `Arc<String>`, [`FastqFields::as_str_fields`]
-//! borrows the text directly.
+//! borrows the text directly without re-checking UTF-8.
 //!
 //! # Examples
 //!
@@ -84,20 +85,19 @@
 //! # Ok::<(), biorill_fastq::error::FastqError>(())
 //! ```
 //!
-//! Splitting a full header uses its first ASCII space. For
-//! example, `b"r "` gives ID `b"r"` and an empty description, which writes
-//! back as `b"r"`. After splitting a header, [`FastqParts::check_format`]
-//! also checks whether the ID and description can be written separately.
+//! Splitting a full header breaks on its first ASCII space. For example,
+//! `b"r "` splits into ID `b"r"` and an empty description, which writes back as
+//! `b"r"`. When working with split parts, [`FastqParts::check_format`] also
+//! verifies that the ID contains no spaces and that the ID and description can
+//! be written cleanly.
 //!
 //! # Cargo features
 //!
 //! - `simdutf8` enables SIMD-accelerated UTF-8 checks during text conversions.
-//! - `nightly` uses `Read::read_buf` on nightly Rust. Reading owned `BytesMut` records
-//!   can be faster when the input source can fill fresh buffer space directly.
-//!   Borrowed and `Vec` reads normally reuse their buffer, even for large records.
-//!   Start with the default features for those reads and benchmark your own input
-//!   before enabling `nightly` for performance.
-//!   On supported 32-bit ARMv7 CPUs it also enables NEON quality checks.
+//! - `nightly` enables nightly-only optimizations that can speed up
+//!   [`FastqReader::bytes_mut_entry`] for some input sources, and enables
+//!   SIMD-accelerated quality checks on supported 32-bit ARMv7 CPUs. Benchmark
+//!   your workload before enabling `nightly`.
 
 #![deny(unnameable_types, unreachable_pub)]
 #![cfg_attr(

@@ -6,29 +6,32 @@ use stringbytes::AsBytes;
 use super::vo::{FastqEntry, RecordLayout};
 use crate::error::{FastqParseError, FastqParseErrorKind, FastqReadError};
 
-/// Locate four-line FASTQ records in buffered input.
-// The parser owns no input or progress. The reader supplies ReadingState and
-// keeps the bytes referred to by its ranges. Parsing only inspects those bytes;
-// ParsingStep tells the reader what it can consume or must retain next.
-// Keep state with the same pending record and retain all its bytes between
-// calls. An error leaves the record in place so the same input can be retried.
+/// Stateless parser that locates four-line FASTQ records in buffered input.
+// `FastqParser` owns no buffer or cursor. The caller holds `ReadingState` and
+// keeps the pending record's bytes in its buffer across calls. Each call
+// inspects those bytes and returns a `ParsingStep` telling the caller whether
+// to skip a blank line, read more bytes, emit a completed record, or stop at
+// EOF. Errors leave `ReadingState` unchanged so the caller can retry.
 #[derive(Default)]
 pub(crate) struct FastqParser;
 
-/// Progress saved by the reader between chunks and calls.
+/// Parsing progress kept by the reader across buffer refills and calls.
 pub(crate) struct ReadingState {
-    // Which lines are complete. Advancing this stage does not move their ranges.
+    // Last line that has finished; advancing this never shifts earlier ranges.
     state: RecordState,
-    // Only ranges for completed lines may be read. Later ranges can still
-    // describe a previous record; overwrite each when its line completes.
+    // Byte ranges of completed lines in the current record. Only ranges up to
+    // `state` are valid; later fields may still hold stale ranges from a
+    // previous record and are overwritten as each line finishes.
     ranges: RecordRanges,
-    // Beginning of the pending line, relative to the current record's bytes.
-    // Complete and Skip leave it at zero for the next record or blank line.
+    // Start offset of the line currently being scanned, relative to the start
+    // of the pending record's buffer. Reset to 0 after Complete or Skip.
     line_start: usize,
-    // End of the input already searched for LF. NeedMore saves input.len()
-    // here, so short reads do not repeatedly scan a long unfinished line.
+    // Number of bytes already searched for '\n' in the pending record.
+    // `NeedMore` sets this to `input.len()` so subsequent chunks only scan
+    // newly appended bytes instead of rescanning a long unfinished line.
     scanned: usize,
-    // Absolute byte offset of the first byte in the retained record.
+    // Zero-based byte offset in the input stream of the first byte of the
+    // pending record (or the next unread byte when no record is pending).
     offset: u64,
 }
 
@@ -60,17 +63,18 @@ impl ReadingState {
     }
 }
 
-/// The last completed record line.
-// Each variant names the LAST completed line, not the line being scanned:
+/// The last completed line of the pending record.
+// Each variant names the LAST finished line, not the line currently being scanned:
 //
-// State       Next line       Check when that line is complete
-// ----------  --------------  -----------------------------------------------
-// Empty       Header          Starts with '@', unless the whole line is blank
-// Header      Sequence        No character check; remember its byte range
-// Sequence    Separator       Starts with '+'
-// Separator   Quality         Remember its byte range and finish the record
+// State       Next line   Validation when that line's '\n' is found
+// ----------  ----------  --------------------------------------------------------
+// Empty       Header      Must start with '@', unless the whole line is whitespace
+// Header      Sequence    No content check; save its byte range
+// Sequence    Separator   Must start with '+'
+// Separator   Quality     Save its byte range and emit the complete record
 //
-// Quality completes the record immediately, so there is no Quality variant.
+// Finishing the quality line emits `ParsingStep::Complete` and resets to `Empty`,
+// so there is no `Quality` variant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum RecordState {
     Empty,
@@ -79,10 +83,10 @@ enum RecordState {
     Separator,
 }
 
-// Completed line contents in the retained input, excluding CRLF or LF.
-// Header and separator include '@' and '+' for diagnostics. Only the field
-// ranges returned in Complete remove those markers. RecordState determines
-// which ranges belong to the current record; Empty makes none accessible.
+// Line byte ranges inside the pending record buffer, excluding trailing LF/CRLF.
+// `header` and `sep` keep their leading '@' and '+' so error messages can show
+// the original lines; `RecordLayout` strips those markers when emitting a
+// completed record. `RecordState` tracks which ranges belong to the current record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RecordRanges {
     header: Range<usize>,
@@ -90,31 +94,31 @@ struct RecordRanges {
     sep: Range<usize>,
 }
 
-/// The reader's next action after one parser call.
-// These steps do not invoke another parser. The reader consumes bytes or
-// refills first, then calls parse again, or parse_eof when the source ends.
+/// Next action the reader should take after a parser call.
+// The reader consumes bytes or refills its buffer first, then calls `parse`
+// again (or `parse_eof` once the underlying source returns 0 bytes).
 pub(crate) enum ParsingStep {
-    /// Discard this complete whitespace-only line and continue reading.
-    // The next nonempty input starts a fresh record. If the source
-    // instead ends, the reader returns None at the offset following the skipped line.
+    /// Discard this complete whitespace-only line (`consumed` bytes) and keep reading.
+    // The next non-empty input starts a fresh record. If EOF follows immediately,
+    // the reader returns `None` at the offset after this skipped line.
     Skip { consumed: usize },
-    /// Retain this input and append more bytes before resuming the record.
-    // A successful refill resumes parsing; EOF calls parse_eof
-    // with the same retained bytes. An input error returns from the reader.
+    /// Keep the current buffer bytes and append more input before calling again.
+    // Call `parse` again after a successful refill, or `parse_eof` on EOF with
+    // the same buffered bytes.
     NeedMore,
-    /// Return this complete record after extracting its buffer.
-    // Its byte count includes the whole record, including previous fills.
-    // The next read starts a fresh record, without rescanning these bytes.
+    /// Extract the completed record (`record.len()` bytes) and return it.
+    // The byte count covers the whole record across any earlier refills.
+    // `ReadingState` is already reset for the next record.
     Complete(ParsedRecord),
-    /// Return None at EOF and retain any unfinished whitespace-only line.
-    // Only parse_eof produces this step. Resumed input may finish that line;
-    // a complete final record instead produces Complete before returning EOF.
+    /// Return `None` at EOF while keeping any unfinished whitespace-only tail.
+    // Produced only by `parse_eof`. If more bytes arrive later, that tail can
+    // still finish its blank line before the next record.
     Eof,
 }
 
-// Only the parser creates this result. It keeps the validated field ranges
-// together with the extent of their complete record; the reader only needs
-// that extent to choose borrowed, copied, or split storage.
+// Parser result bundling the validated field ranges with the total byte length
+// of the record. The reader uses `consumed` to slice, copy, or split the bytes
+// into its chosen buffer type, then wraps it with `into_entry`.
 pub(crate) struct ParsedRecord {
     layout: RecordLayout,
     consumed: usize,
@@ -126,8 +130,8 @@ impl FastqParser {
         Self
     }
 
-    // Select the fresh or resumed path from the saved parsing progress. The
-    // caller retains the pending record and appends input between calls.
+    // Dispatch based on `state.scanned`: 0 is the sentinel for a fresh record,
+    // while > 0 means an earlier chunk ended mid-record (or mid-blank-line).
     #[inline(always)]
     pub(crate) fn parse(
         &self,
@@ -135,24 +139,29 @@ impl FastqParser {
         state: &mut ReadingState,
     ) -> Result<ParsingStep, FastqReadError> {
         if state.scanned == 0 {
+            // Sentinel 0: no bytes are pending from a previous refill, so scan
+            // the whole record directly in this chunk.
             self.parse_chunk(input, state)
         } else {
+            // Resuming an unfinished line after a refill; skip bytes already
+            // scanned in `0..state.scanned`.
             self.parse_pending(input, state)
         }
     }
 
-    // Start a fresh record and locate its four lines directly in one buffer.
-    // parse selects this path only when no earlier input is pending.
-    // Local ranges become output without being saved to ReadingState first.
+    // Fast path for a fresh record (`state.scanned == 0`): locate all four
+    // lines in one buffer using local variables, touching `ReadingState` only
+    // if the record is incomplete or finishes.
     //
-    // If a line is incomplete, retain all bytes and save both its beginning
-    // (line_start) and the end already searched (scanned). For b"@r\nAC", these
-    // are 3 and 5: parse_pending will include "AC" in the eventual sequence
-    // but search only newly appended bytes for its LF.
+    // Example: if `chunk` is `b"@r\nAC"`, the header finishes at `0..2`, and
+    // the sequence line has no '\n' yet. We save `state = Header`,
+    // `line_start = 3`, and `scanned = 5` (`chunk.len()`). On the next refill,
+    // `parse_pending` searches for '\n' starting at index 5 while keeping
+    // `"AC"` (`3..`) as the start of the sequence line.
     //
-    // Commit progress only on successful returns. All-buffered errors leave
-    // state untouched, including ranges left by a previous completed record.
-    // A missing LF requests more input; only parse_eof interprets EOF tails.
+    // Any error returns without modifying `state`, so the caller can retry.
+    // A missing '\n' always returns `NeedMore`; only `parse_eof` handles an
+    // unterminated line at EOF.
     #[inline(always)]
     fn parse_chunk(
         &self,
@@ -168,13 +177,17 @@ impl FastqParser {
             return Ok(ParsingStep::NeedMore);
         };
         let header_end = header_range.end;
-        // SAFETY: LF bounds this range; trimming CR cannot cross its start.
+        // SAFETY: `scan_chunk_line` found '\n' at `lf < chunk.len()`, so
+        // `header_range.start <= header_range.end <= lf < chunk.len()`
+        // (stripping a trailing '\r' only shrinks `end` down to `start`).
         let header = unsafe { chunk.get_unchecked(header_range.clone()) };
-        // Check the normal marker first. Only other headers need the scan
-        // that distinguishes blank lines from an invalid record header.
-        // SAFETY: finding LF guarantees that chunk has a first byte. An '@'
-        // there also proves the header is nonempty, even after trimming CRLF.
+        // Check the common '@' marker first; only other lines need a full
+        // whitespace scan to tell a blank line apart from an invalid header.
+        // SAFETY: `scan_chunk_line` found '\n' in `chunk`, so `!chunk.is_empty()`
+        // and index `0 < chunk.len()`. A leading '@' also proves `header_end >= 1`
+        // (since '@' != '\r' and '@' != '\n'), making `1..header_end` valid below.
         if unsafe { *chunk.get_unchecked(0) } != b'@' {
+            // Whitespace-only lines between records are skipped rather than rejected.
             if header.iter().all(u8::is_ascii_whitespace) {
                 state.offset = state.offset_at(scanned)?;
                 return Ok(ParsingStep::Skip { consumed: scanned });
@@ -187,43 +200,49 @@ impl FastqParser {
             .into());
         }
 
-        // Empty sequence lines are data. A missing LF means the line needs
-        // more input, even when the current tail could form a valid field.
+        // An empty sequence line (just "\n" or "\r\n") is valid data. Without
+        // a '\n', always request more input.
         let Some(seq_range) = self.scan_chunk_line(chunk, &mut scanned) else {
             state.ranges.header = header_range;
             self.save_chunk(state, RecordState::Header, scanned, chunk.len());
             return Ok(ParsingStep::NeedMore);
         };
 
-        // Most FASTQ records use a bare '+' separator. Recognize its whole
-        // line directly, retaining the general search for separator contents.
-        // SAFETY: scanned is just past the sequence's LF in this same chunk.
+        // Fast path for the common bare '+' separator line ("+\n" or "+\r\n"),
+        // falling back to the general line scan when the separator has extra text.
+        // SAFETY: `scan_chunk_line` advanced `scanned` to `seq_lf + 1 <= chunk.len()`.
         let separator_tail = unsafe { chunk.get_unchecked(scanned..) };
         let sep_range = if separator_tail.starts_with(b"+\n") {
+            // Bare "+\n": 1-byte '+' marker plus LF (2 bytes total).
             let range = scanned..scanned + 1;
             scanned += 2;
             range
         } else if separator_tail.starts_with(b"+\r\n") {
+            // Bare "+\r\n": 1-byte '+' marker plus CRLF (3 bytes total).
             let range = scanned..scanned + 1;
             scanned += 3;
             range
         } else {
+            // Non-bare separator (extra text after '+', or incomplete/invalid):
+            // fall back to the general line scan.
             let Some(range) = self.scan_chunk_line(chunk, &mut scanned) else {
                 state.ranges.header = header_range;
                 state.ranges.seq = seq_range;
                 self.save_chunk(state, RecordState::Sequence, scanned, chunk.len());
                 return Ok(ParsingStep::NeedMore);
             };
-            // The two bare-separator cases above already checked '+'. Only
-            // this general case needs marker validation before reading quality.
-            // SAFETY: scan_chunk_line found this range in the unchanged chunk.
+            // The bare '+' branches above already verified the leading '+'.
+            // Only this general branch needs to check it before scanning quality.
+            // SAFETY: `scan_chunk_line` found '\n' at `lf < chunk.len()`, so
+            // `range.start <= range.end <= lf < chunk.len()`.
             let sep = unsafe { chunk.get_unchecked(range.clone()) };
-            // SAFETY: short-circuiting excludes an empty separator before byte zero.
+            // SAFETY: `!sep.is_empty()` guarantees index `0 < sep.len()`.
             if sep.is_empty() || unsafe { *sep.get_unchecked(0) } != b'+' {
                 return Err(FastqParseError::new(
                     FastqParseErrorKind::InvalidSeparator,
                     state.offset_at(range.start)?,
-                    // SAFETY: seq_range was located in this same chunk.
+                    // SAFETY: `seq_range` came from `scan_chunk_line` on this
+                    // same unchanged `chunk`, so `seq_range.start <= seq_range.end < chunk.len()`.
                     unsafe { display_separator(header, chunk.get_unchecked(seq_range), sep) },
                 )
                 .into());
@@ -231,6 +250,8 @@ impl FastqParser {
             range
         };
 
+        // Quality line is incomplete; save all three finished lines so
+        // `parse_pending` resumes directly on quality after the next refill.
         let Some(qual_range) = self.scan_chunk_line(chunk, &mut scanned) else {
             state.ranges = RecordRanges {
                 header: header_range,
@@ -241,9 +262,11 @@ impl FastqParser {
             return Ok(ParsingStep::NeedMore);
         };
 
+        // Strip the leading '+' from `sep_range` (and '@' at index 0 from header below).
         let sep = sep_range.start + 1..sep_range.end;
-        // All four lines are accepted together. No partial ranges were saved,
-        // so Empty and line_start = 0 already describe the next record's entry state.
+        // All four lines matched in this chunk. Nothing was written to
+        // `state.ranges` or `state.state`, so `Empty`, `line_start = 0`, and
+        // `scanned = 0` are already ready for the next record.
         state.offset = state.offset_at(scanned)?;
         Ok(ParsingStep::Complete(ParsedRecord {
             layout: RecordLayout {
@@ -256,8 +279,8 @@ impl FastqParser {
         }))
     }
 
-    // Ranges for completed lines have already been stored. Retain the record's
-    // absolute starting offset until it is consumed.
+    // Save the partial-record cursor after the caller has stored the completed
+    // ranges. `state.offset` stays at the record's start until the record finishes.
     #[inline(always)]
     fn save_chunk(
         &self,
@@ -271,74 +294,79 @@ impl FastqParser {
         state.scanned = scanned;
     }
 
-    // Locate one LF-terminated line. The returned range excludes CRLF or LF;
-    // scanned advances past the complete ending. Leave it unchanged when the
-    // chunk ends partway through a line, so it identifies the tail to retain.
+    // Find the next '\n' starting at `*scanned` and return the line's byte
+    // range without its trailing LF or CRLF. Advances `*scanned` past '\n' on
+    // success, or leaves it unchanged when no '\n' exists in the remainder.
     #[inline(always)]
     fn scan_chunk_line(&self, chunk: &[u8], scanned: &mut usize) -> Option<Range<usize>> {
         debug_assert!(*scanned <= chunk.len());
         let line_start = *scanned;
-        // SAFETY: scanned starts at zero. Each successful call advances it
-        // just past an LF in this same chunk, so it cannot exceed chunk.len().
-        // The slice remains unchanged between calls.
+        // SAFETY: `line_start == *scanned <= chunk.len()` (starts at 0 and only
+        // advances to `lf + 1 <= chunk.len()` after each `memchr` match on `chunk`).
         let buf = unsafe { chunk.get_unchecked(line_start..) };
         let pos = memchr(b'\n', buf)?;
         let mut line_end = line_start + pos;
         *scanned = line_end + 1;
-        // For an empty line after another LF, the preceding byte is that LF,
-        // so it cannot be mistaken for CR. Only an LF at chunk[0] has no
-        // preceding byte.
-        // SAFETY: line_end is the LF index in chunk. The check for zero
-        // excludes the only LF with no preceding byte.
+        // Strip a preceding '\r' for CRLF. An empty line immediately after
+        // another '\n' has `chunk[line_end - 1] == b'\n'`, so it is never
+        // mistaken for '\r'. Only a '\n' at index 0 has no preceding byte.
+        // SAFETY: `0 < line_end == line_start + pos < chunk.len()`, so
+        // `line_end - 1 < chunk.len()`.
         if line_end > 0 && unsafe { *chunk.get_unchecked(line_end - 1) } == b'\r' {
             line_end -= 1;
         }
         Some(line_start..line_end)
     }
 
-    // Resume the first unfinished record after appending input. state.line_start
-    // marks the pending line's beginning; state.scanned is the end searched on
-    // the last call, excluding the byte at that position.
-    // Earlier bytes cannot contain an LF for this line, even after a short read.
-    // Keep both parsing paths visible to the optimizer so it can pass completed
-    // field ranges to the record without materializing a shared result slot.
+    // Slow path for a record split across refills (`state.scanned > 0`).
+    // `state.line_start` marks the start of the unfinished line, and
+    // `state.scanned` marks where the previous search stopped—no '\n' exists
+    // in `state.line_start..state.scanned`, so we only search `input[state.scanned..]`.
+    // Inlining both `parse_chunk` and `parse_pending` into `parse` lets the
+    // optimizer pass the finished `RecordLayout` directly to the reader.
     #[inline(always)]
     fn parse_pending(
         &self,
         input: &[u8],
         state: &mut ReadingState,
     ) -> Result<ParsingStep, FastqReadError> {
-        // SAFETY: NeedMore saved scanned at the previous input's end. The
-        // reader retained those bytes and appended without changing offsets.
+        // SAFETY: `NeedMore` saved `state.scanned == prev_input.len()`, and the
+        // caller kept those bytes and only appended to them, so
+        // `state.scanned <= input.len()`.
         let buffer = unsafe { input.get_unchecked(state.scanned..) };
         let Some(first_lf) = memchr(b'\n', buffer) else {
+            // Still no '\n' in the newly appended bytes; advance `state.scanned`
+            // so the next refill skips everything already checked.
             state.scanned = input.len();
             return Ok(ParsingStep::NeedMore);
         };
-        // The local cursor points at the current LF; consumed below includes
-        // that LF. On NeedMore, state.scanned instead saves input.len(), the
-        // exclusive end of all bytes searched so far.
+        // Inside this loop, `scanned` points AT the current '\n' (so
+        // `consumed = scanned + 1` includes it). By contrast, `state.scanned`
+        // stores the exclusive end of all bytes searched so far (`input.len()`
+        // when returning `NeedMore`).
         let mut scanned = state.scanned + first_lf;
         let mut line_start = state.line_start;
         let mut stage = state.state.clone();
         let mut ranges = state.ranges.clone();
 
-        // Keep progress local until a successful return. An invalid line must
-        // leave every saved coordinate unchanged for retry.
+        // Work on local copies so returning an error leaves `state` untouched
+        // for retry.
         loop {
             let mut line_end = scanned;
-            // SAFETY: scanned identifies an LF found in input. The first
-            // condition excludes an empty line before examining its last byte.
+            // SAFETY: `line_start < line_end == scanned < input.len()`, so
+            // `line_end - 1 < input.len()`.
             if line_end > line_start && unsafe { *input.get_unchecked(line_end - 1) } == b'\r' {
                 line_end -= 1;
             }
             let range = line_start..line_end;
-            // SAFETY: line_start is at or before this line's LF, and trimming
-            // CR cannot cross line_start. Both bounds refer to the same input.
+            // SAFETY: `line_start <= line_end <= scanned < input.len()`
+            // (stripping a trailing '\r' only shrinks `line_end` down to `line_start`).
             let line = unsafe { input.get_unchecked(range.clone()) };
             let consumed = scanned + 1;
             stage = match stage {
                 RecordState::Empty => {
+                    // Finished line 1: must start with '@' unless it is a
+                    // whitespace-only line between records (which we skip).
                     if line.first() != Some(&b'@') {
                         if line.iter().all(u8::is_ascii_whitespace) {
                             state.offset = state.offset_at(consumed)?;
@@ -357,16 +385,19 @@ impl FastqParser {
                     RecordState::Header
                 }
                 RecordState::Header => {
+                    // Finished line 2 (sequence); content validation is deferred.
                     ranges.seq = range;
                     RecordState::Sequence
                 }
                 RecordState::Sequence => {
+                    // Finished line 3 (separator); must begin with '+'.
                     if line.first() != Some(&b'+') {
                         return Err(FastqParseError::new(
                             FastqParseErrorKind::InvalidSeparator,
                             state.offset_at(line_start)?,
-                            // SAFETY: the completed header and sequence precede
-                            // this separator and were retained in the same input.
+                            // SAFETY: `ranges.header` and `ranges.seq` came from
+                            // earlier lines in this same retained `input`, so both
+                            // satisfy `start <= end < line_start < input.len()`.
                             unsafe {
                                 display_separator(
                                     input.get_unchecked(ranges.header.clone()),
@@ -381,6 +412,8 @@ impl FastqParser {
                     RecordState::Separator
                 }
                 RecordState::Separator => {
+                    // Finished line 4 (quality): strip '@' and '+' markers,
+                    // reset `ReadingState` to `Empty` (`scanned = 0`), and emit.
                     let RecordRanges { header, seq, sep } = &ranges;
                     let record = ParsedRecord {
                         layout: RecordLayout {
@@ -399,9 +432,12 @@ impl FastqParser {
                 }
             };
             line_start = consumed;
-            // SAFETY: line_start is consumed, just past an LF inside input.
+            // SAFETY: `line_start == consumed == scanned + 1 <= input.len()`
+            // because `scanned` is the index of a '\n' in `input`.
             let tail = unsafe { input.get_unchecked(line_start..) };
             let Some(pos) = memchr(b'\n', tail) else {
+                // No '\n' for the next line yet; commit local progress so the
+                // next refill resumes from `input.len()`.
                 state.state = stage;
                 state.ranges = ranges;
                 state.line_start = line_start;
@@ -412,9 +448,7 @@ impl FastqParser {
         }
     }
 
-    // The source returned zero bytes with a nonempty read destination. Earlier
-    // calls processed every LF; input still contains the whole pending record.
-    // Only a nonempty final quality can complete it without another LF.
+    /// Finishes parsing the remaining buffered bytes after a refill returns 0 bytes (EOF).
     #[cold]
     #[inline(never)]
     pub(crate) fn parse_eof(
@@ -422,20 +456,24 @@ impl FastqParser {
         input: &[u8],
         state: &mut ReadingState,
     ) -> Result<ParsingStep, FastqReadError> {
-        // Error returns leave the entire entry state unchanged for retry.
-        // A final quality line may complete the record without a terminating LF.
+        // Earlier `parse` calls already processed every '\n', so `input` holds the current
+        // pending record and `input[state.line_start..]` contains no '\n'.
+        // Error returns leave `state` unchanged so the caller can retry.
         let range = state.line_start..input.len();
-        // SAFETY: NeedMore retained input and saved line_start no later than
-        // its end. Repeated EOF calls keep the same bytes and saved position.
+        // SAFETY: `state.line_start <= state.scanned <= input.len()` because
+        // the caller kept the pending buffer intact since `NeedMore`.
         let line = unsafe { input.get_unchecked(range.clone()) };
 
         match state.state {
             RecordState::Empty => {
+                // Still expecting line 1 (header). Both an empty buffer (`all` is true
+                // on empty slices) and a whitespace-only tail at EOF return `Eof` without
+                // consuming those bytes, so any data appended later can still be read.
                 if line.iter().all(u8::is_ascii_whitespace) {
-                    // Keep the unfinished line for a later refill.
                     return Ok(ParsingStep::Eof);
                 }
-                // SAFETY: the empty tail returned Eof above, so byte zero exists.
+                // SAFETY: `line.iter().all(...)` is true for an empty slice, so
+                // reaching here guarantees `!line.is_empty()` and index `0 < line.len()`.
                 if unsafe { *line.get_unchecked(0) } != b'@' {
                     return Err(FastqParseError::new(
                         FastqParseErrorKind::InvalidHeader,
@@ -444,13 +482,17 @@ impl FastqParser {
                     )
                     .into());
                 }
+                // Starts with '@' but ended before '\n', so the sequence line is missing.
                 Err(missing_sequence(line, state.offset_at(input.len())?).into())
             }
             RecordState::Header => {
-                // Report the partial sequence in the diagnostic without
-                // accepting it or advancing the saved record state.
-                // SAFETY: this completed header was saved before NeedMore,
-                // which retained all bytes addressed by its range in input.
+                // Line 1 (header) is complete; expecting line 2 (sequence).
+                // An empty tail means EOF hit right after the header's newline
+                // (`MissingSequence`); a non-empty tail is an unterminated
+                // sequence line (`MissingSeparator`), included in diagnostics
+                // without mutating `state`.
+                // SAFETY: `state.ranges.header` finished before `NeedMore` in
+                // this same retained `input`, so `header.start <= header.end < state.line_start <= input.len()`.
                 let header = unsafe { input.get_unchecked(state.ranges.header.clone()) };
                 if line.is_empty() {
                     Err(missing_sequence(header, state.offset_at(input.len())?).into())
@@ -459,12 +501,15 @@ impl FastqParser {
                 }
             }
             RecordState::Sequence => {
-                // A nonempty tail is the separator text. Keep it in the error
-                // for the missing quality line, even if its marker is invalid.
-                // SAFETY: both lines completed before NeedMore retained them;
-                // their saved ranges remain within the same input bytes.
+                // Lines 1–2 (header, sequence) are complete; expecting line 3 (separator).
+                // An empty tail means the separator line itself is missing (`MissingSeparator`).
+                // A non-empty tail is an unterminated line 3 at EOF; because it never reached
+                // a newline to begin line 4, report `MissingQuality` (even if it lacks '+').
+                // SAFETY: `state.ranges.header` finished before `NeedMore` in
+                // this same retained `input`, so `header.start <= header.end < state.line_start <= input.len()`.
                 let header = unsafe { input.get_unchecked(state.ranges.header.clone()) };
-                // SAFETY: NeedMore also retained the complete sequence at its saved range.
+                // SAFETY: `state.ranges.seq` finished before `NeedMore` in
+                // this same retained `input`, so `seq.start <= seq.end < state.line_start <= input.len()`.
                 let seq = unsafe { input.get_unchecked(state.ranges.seq.clone()) };
                 if line.is_empty() {
                     Err(missing_separator(header, seq, state.offset_at(input.len())?).into())
@@ -473,12 +518,15 @@ impl FastqParser {
                 }
             }
             RecordState::Separator => {
+                // Lines 1–3 are complete; expecting line 4 (quality).
                 let RecordRanges { header, seq, sep } = &state.ranges;
-                // EOF cannot supply an empty quality line. A nonempty quality
-                // tail is field data, including any trailing bare CR.
+                // An empty quality line requires its own '\n', so EOF here means
+                // quality is missing. A non-empty tail at EOF is accepted
+                // verbatim as quality data, including any trailing bare '\r'.
                 if line.is_empty() {
-                    // SAFETY: these completed lines were retained together
-                    // after NeedMore; all three ranges address input.
+                    // SAFETY: `header`, `seq`, and `sep` all finished before
+                    // `NeedMore` in this same retained `input`, so each satisfies
+                    // `start <= end < state.line_start <= input.len()`.
                     return Err(unsafe {
                         missing_quality(
                             input.get_unchecked(header.clone()),
@@ -489,7 +537,7 @@ impl FastqParser {
                     }
                     .into());
                 }
-                // A nonempty final quality line completes the record without LF.
+                // A non-empty final quality line completes the record without a '\n'.
                 state.offset = state.offset_at(input.len())?;
                 let record = ParsedRecord {
                     layout: RecordLayout {
@@ -503,8 +551,8 @@ impl FastqParser {
                 state.state = RecordState::Empty;
                 state.line_start = 0;
                 state.scanned = 0;
-                // Include every byte of this final record. The reader must
-                // return it without requesting input again in the same call.
+                // Return this final record immediately without reading again
+                // in the same call.
                 Ok(ParsingStep::Complete(record))
             }
         }
@@ -517,15 +565,17 @@ impl ParsedRecord {
         self.consumed
     }
 
-    /// Attaches the parsed record's buffer without copying or revalidating it.
+    /// Wraps the parsed record's buffer in a [`FastqEntry`] without copying or revalidating.
     ///
     /// # Safety
-    /// `buf` must contain exactly the first `self.len()` bytes of the input
-    /// that produced this result, in the same order.
+    /// `buf.as_bytes()` must equal `&input[..self.len()]` from the buffer that
+    /// produced this `ParsedRecord` (same bytes, same order).
     #[inline]
     pub(crate) unsafe fn into_entry<T: AsBytes>(self, buf: T) -> FastqEntry<T> {
-        // SAFETY: the parser located each field within this record and excluded
-        // markers and line endings. The caller supplies exactly those record bytes.
+        // SAFETY: `FastqParser` proved every range in `self.layout` satisfies
+        // `start <= end <= self.consumed == buf.as_bytes().len()`, in FASTQ
+        // order without overlap, and the caller guarantees `buf` holds those
+        // exact bytes.
         unsafe { FastqEntry::from_parsed(buf, self.layout) }
     }
 }
@@ -557,8 +607,8 @@ fn missing_quality(header: &[u8], seq: &[u8], sep: &[u8], offset: u64) -> FastqP
     )
 }
 
-// The reader retains the whole record across refills. Each argument is a
-// contiguous slice, including an unterminated final line in an EOF diagnostic.
+// Because the reader keeps the entire pending record in one contiguous buffer
+// across refills, every diagnostic slice (even an unterminated EOF line) is contiguous.
 #[cold]
 fn display_header(header: &[u8]) -> String {
     String::from_utf8_lossy(header).into_owned()
@@ -695,7 +745,7 @@ mod tests {
         assert_eq!(consumed, first.len());
         assert_eq!(state.offset, first.len() as u64);
         assert_eq!(state.state, RecordState::Empty);
-        // SAFETY: this slice contains exactly the bytes accepted above.
+        // SAFETY: `&input[..consumed]` is the exact `0..record.len()` prefix parsed above.
         let record = unsafe { record.into_entry(&input[..consumed]) };
         assert_eq!(record.seq(), b"A\xff");
         let (buf, parts) = record.into_parts();

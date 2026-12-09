@@ -11,11 +11,12 @@ use crate::{FastqEntry, FastqFields, FastqParts};
 
 /// A buffered reader for four-line FASTQ records.
 ///
-/// Handles LF and CRLF and skips whitespace-only lines between records.
-/// The sequence and quality each occupy one line. A nonempty final quality
-/// line may omit its newline. An empty quality line needs a line ending of its
-/// own. Entries preserve the original bytes.
-/// See [Validation](crate#validation) for the checks available after reading.
+/// Handles both LF and CRLF line endings and skips whitespace-only lines
+/// between records. Sequence and quality each occupy a single line; a
+/// non-empty quality line at EOF may omit its trailing newline, while an empty
+/// quality line must end with a newline. Returned entries preserve the original
+/// bytes verbatim. See [Validation](crate#validation) for the checks available
+/// after reading.
 ///
 /// Use [`Self::borrowed_entry`] to borrow records, or [`Self::owned_entry`] to copy
 /// them into owned storage that can outlive the reader.
@@ -24,8 +25,10 @@ use crate::{FastqEntry, FastqFields, FastqParts};
 /// To keep the header whole, use [`Self::borrowed_fields`] or [`Self::owned_fields`].
 /// To get the sequence ID and description separately, use [`Self::borrowed_parts`]
 /// or [`Self::owned_parts`].
-/// Reading again after a parse error retries the same input. Input may resume
-/// with a new record after EOF; the byte offset continues.
+///
+/// Calling a read method again after a parse error retries the same input
+/// without skipping it. If more bytes arrive after EOF, reading can resume
+/// with a new record and the byte offset keeps advancing.
 ///
 /// ```
 /// use biorill_fastq::FastqReader;
@@ -52,8 +55,9 @@ impl<R: Read> FastqReader<R> {
     }
 
     /// Creates a reader with a buffer of at least `capacity` bytes.
+    ///
     /// With a capacity of zero, the buffer is allocated on the first read.
-    /// Records may exceed this size.
+    /// Individual records may exceed `capacity`.
     pub fn with_capacity(capacity: usize, source: R) -> Self {
         Self {
             reader: BytesReader::with_capacity(capacity, source),
@@ -73,23 +77,24 @@ impl<R: Read> FastqReader<R> {
         self.state.offset()
     }
 
-    /// Borrows the next record from the reader.
-    /// Returns `None` at EOF. The record must be released before reading again.
+    /// Borrows the next record from the reader, returning `None` at EOF.
     ///
-    /// Reading may allocate and copy data.
+    /// The returned entry borrows from the reader and must be dropped
+    /// before reading again.
     ///
     /// # Errors
-    /// Returns input errors, including interruptions, or a parse error for an
-    /// invalid or incomplete record. A parse error leaves the input available
-    /// for retry without skipping the record. Returns [`FastqReadError::OffsetOverflow`]
-    /// if an input position would exceed `u64::MAX`.
+    /// Returns an I/O error (including `ErrorKind::Interrupted`), a parse error
+    /// for an invalid or incomplete record, or [`FastqReadError::OffsetOverflow`]
+    /// if an input position would exceed `u64::MAX`. A parse error leaves the
+    /// input at the rejected record so the caller can retry without skipping it.
     #[inline]
     pub fn borrowed_entry(&mut self) -> Result<Option<FastqEntry<&[u8]>>, FastqReadError> {
         self.read_with(|reader, consumed| reader.take_view(..consumed, None))
     }
 
-    /// Copies the next record into its own vector.
-    /// The record can outlive the reader. Returns `None` at EOF.
+    /// Copies the next record into its own `Vec<u8>`, returning `None` at EOF.
+    ///
+    /// The returned entry can outlive the reader.
     ///
     /// # Errors
     /// Returns the same errors as [`Self::borrowed_entry`].
@@ -98,11 +103,10 @@ impl<R: Read> FastqReader<R> {
         self.read_with(|reader, consumed| reader.take_view(..consumed, None).to_vec())
     }
 
-    /// Reads the next record into an owned [`BytesMut`].
-    /// The record can outlive the reader. Returns `None` at EOF.
+    /// Reads the next record into an owned [`BytesMut`] without copying its bytes,
+    /// returning `None` at EOF.
     ///
-    /// Taking the completed record does not copy its bytes, but may allocate.
-    /// Reading may allocate and copy data.
+    /// The returned entry can outlive the reader.
     ///
     /// # Errors
     /// Returns the same errors as [`Self::borrowed_entry`].
@@ -121,11 +125,10 @@ impl<R: Read> FastqReader<R> {
         self.read_with(|reader, consumed| reader.take_bytes(..consumed, None))
     }
 
-    /// Borrows the next record's fields as byte slices.
-    /// Fields exclude FASTQ markers and line endings. Returns `None` at EOF.
-    /// The fields must be released before reading again.
+    /// Borrows the next record's fields as byte slices, returning `None` at EOF.
     ///
-    /// Reading may allocate and copy data; borrowing the completed fields does not.
+    /// Fields exclude FASTQ markers (`@`, `+`) and line endings. The returned
+    /// view borrows from the reader and must be dropped before reading again.
     ///
     /// # Errors
     /// Returns the same errors as [`Self::borrowed_entry`].
@@ -144,9 +147,10 @@ impl<R: Read> FastqReader<R> {
         Ok(self.borrowed_entry()?.map(FastqFields::from))
     }
 
-    /// Reads the next record into separate vectors for the full header, sequence, separator, and quality.
-    /// Fields exclude FASTQ markers and line endings. Returns `None` at EOF.
-    /// The fields can outlive the reader.
+    /// Copies the next record into separate `Vec<u8>` fields, returning `None` at EOF.
+    ///
+    /// Fields exclude FASTQ markers (`@`, `+`) and line endings, and can
+    /// outlive the reader.
     ///
     /// # Errors
     /// Returns the same errors as [`Self::borrowed_entry`].
@@ -169,9 +173,11 @@ impl<R: Read> FastqReader<R> {
             .map(FastqFields::into_byte_vec_fields))
     }
 
-    /// Borrows the next record's five components. The first ASCII space in the
-    /// header separates the sequence ID from the description.
-    /// The slices borrow the reader's buffer. Returns `None` at EOF.
+    /// Borrows the next record's five split components, returning `None` at EOF.
+    ///
+    /// The first ASCII space in the header separates the sequence ID from the
+    /// description. The slices borrow from the reader and must be dropped
+    /// before reading again.
     ///
     /// # Errors
     /// Returns the same errors as [`Self::borrowed_entry`].
@@ -180,8 +186,10 @@ impl<R: Read> FastqReader<R> {
         Ok(self.borrowed_entry()?.map(FastqParts::from))
     }
 
-    /// Copies the five components returned by [`Self::borrowed_parts`] into
-    /// independent vectors. They can outlive the reader. Returns `None` at EOF.
+    /// Copies the next record's five split components into separate `Vec<u8>` buffers, returning `None` at EOF.
+    ///
+    /// Splits the header at its first ASCII space like [`Self::borrowed_parts`].
+    /// The returned parts can outlive the reader.
     ///
     /// # Errors
     /// Returns the same errors as [`Self::borrowed_entry`].
@@ -190,9 +198,9 @@ impl<R: Read> FastqReader<R> {
         Ok(self.borrowed_entry()?.map(FastqParts::from))
     }
 
-    // Retain incomplete input, refill on request, and consume skipped lines.
-    // The parser locates the four lines and constructs the entry.
-    // Each caller selects how to take exactly the completed record's bytes.
+    // Drive the parser loop: consume skipped blank lines, refill the buffer
+    // when a record is incomplete, and call `take` with the record's total
+    // byte length once all four lines are found.
     #[inline(always)]
     fn read_with<'a, T: AsBytes>(
         &'a mut self,
@@ -200,14 +208,17 @@ impl<R: Read> FastqReader<R> {
     ) -> Result<Option<FastqEntry<T>>, FastqReadError> {
         let finish = |reader: &'a mut BytesReader<R, DefaultPolicy>, record: ParsedRecord| {
             let buf = take(reader, record.len());
-            // SAFETY: each caller extracts exactly this many bytes from the same
-            // buffer passed to the parser, preserving their contents and order.
+            // SAFETY: `take` extracts the first `record.len()` bytes
+            // (`0..record.len()`) from the same buffer passed to `self.parser`,
+            // preserving their exact bytes and order so all layout ranges stay
+            // in bounds.
             unsafe { record.into_entry(buf) }
         };
         let state = &mut self.state;
         loop {
             let buf = self.reader.fill_buf()?;
             if buf.is_empty() {
+                // Underlying source reached EOF with no buffered bytes left.
                 return Ok(None);
             }
             match self.parser.parse(buf, state)? {
@@ -215,7 +226,11 @@ impl<R: Read> FastqReader<R> {
                     return Ok(Some(finish(&mut self.reader, record)));
                 }
                 ParsingStep::NeedMore => {
+                    // Record (or blank line) is incomplete; pull more bytes into
+                    // the buffer while keeping the pending prefix intact.
                     if self.reader.read_more()? == 0 {
+                        // Source reached EOF with bytes still pending: let `parse_eof`
+                        // classify them as a final record, trailing whitespace, or truncation.
                         match self.parser.parse_eof(self.reader.buffer(), state)? {
                             ParsingStep::Complete(record) => {
                                 return Ok(Some(finish(&mut self.reader, record)));
@@ -225,6 +240,7 @@ impl<R: Read> FastqReader<R> {
                         }
                     }
                 }
+                // Discard a completed whitespace-only line between records and keep scanning.
                 ParsingStep::Skip { consumed } => self.reader.consume(consumed),
                 ParsingStep::Eof => return Ok(None),
             }

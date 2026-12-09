@@ -4,6 +4,10 @@ use bytes::BufMut;
 
 use super::FastaSequence;
 
+// Shared FASTA encoders. Callers with an unsplit header (`FastaEntry`, `FastaFields`)
+// pass `(header, b"")`; `FastaParts` passes `(seqid, description)` so a single space
+// is emitted only when `maybe_desc` is nonempty.
+
 #[inline]
 pub(super) fn write<W: Write + ?Sized>(
     maybe_seqid: &[u8],
@@ -18,6 +22,7 @@ pub(super) fn write<W: Write + ?Sized>(
         writer.write_all(maybe_desc)?;
     }
     writer.write_all(b"\n")?;
+    // Fast path: write already LF-normalized sequence bytes in one call.
     if let Some(body) = seq.lf_terminated_bytes() {
         return writer.write_all(body);
     }
@@ -36,8 +41,9 @@ pub(super) fn encode_into_vec(
     buf: &mut Vec<u8>,
 ) {
     let body = seq.lf_terminated_bytes();
-    // The marker and header LF take two bytes. Finishing an unterminated
-    // sequence can add one more, while converting CRLF can only shorten it.
+    // Reserve an upper bound: 2 bytes for '>' and the header '\n', optional ' ' before a
+    // nonempty description, `seq.len()`, plus 1 byte if a nonempty sequence lacks a trailing
+    // '\n' (e.g. `b"AC"` -> `b"AC\n"`). Normalizing `\r\n` to `\n` only shortens the output.
     let extra_lf = if body.is_none() && !seq.is_empty() {
         1
     } else {
@@ -57,6 +63,7 @@ pub(super) fn encode_into_vec(
         buf.extend_from_slice(maybe_desc);
     }
     buf.push(b'\n');
+    // Fast path: copy already LF-normalized sequence bytes in one slice append.
     if let Some(body) = body {
         buf.extend_from_slice(body);
         return;
@@ -82,7 +89,8 @@ pub(super) fn encode_into_buf<B: BufMut + ?Sized>(
     }
     buf.put_slice(b"\n");
     if let Some(body) = seq.lf_terminated_bytes() {
-        // A short fixed buffer can still hold complete lines before it fills.
+        // Fall back to line-by-line writes if a fixed-capacity buffer cannot fit the whole
+        // sequence at once, so every line that fits is written before panicking.
         if buf.remaining_mut() >= body.len() {
             buf.put_slice(body);
             return;

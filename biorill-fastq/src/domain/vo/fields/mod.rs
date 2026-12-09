@@ -50,9 +50,10 @@ pub struct FastqFields<T> {
 }
 
 impl<T> FastqFields<T> {
-    /// Takes the four fields as supplied. `header` is the text after `@`,
-    /// `seq` the sequence, `sep` the separator text after `+`, and `qual` the
-    /// quality scores.
+    /// Creates a `FastqFields` from raw field values without validating them.
+    ///
+    /// `header` is the text after `@`, `seq` is the sequence, `sep` is the text
+    /// after `+` (empty for a bare `+` line), and `qual` is the quality string.
     #[inline]
     pub fn new(header: T, seq: T, sep: T, qual: T) -> Self {
         Self {
@@ -112,7 +113,7 @@ impl<T> FastqFields<T> {
     #[inline(always)]
     fn map_fields<U>(self, map: impl Fn(T) -> U) -> FastqFields<U> {
         FastqFields {
-            // Allocate the sequence and quality buffers consecutively when copying to Vec.
+            // Map `seq` and `qual` first so converting to `Vec` allocates them back-to-back.
             seq: map(self.seq),
             qual: map(self.qual),
             header: map(self.header),
@@ -251,8 +252,13 @@ impl<T: AsBytes> FastqFields<T> {
         self.check_quality(QualityEncoding::Phred33)
     }
 
-    /// Checks for Phred+64 quality bytes (`@` through `~`).
-    /// Reports the first invalid byte and its zero-based offset in the quality field.
+    /// Checks that quality bytes are in the Phred+64 range `@` through `~` (64–126).
+    ///
+    /// Scans the quality scores without allocating. Empty quality scores are accepted.
+    ///
+    /// # Errors
+    /// Returns [`FastqError::Quality`] with the first invalid byte and its
+    /// zero-based position in the quality scores.
     #[inline]
     pub fn check_quality_phred64(&self) -> Result<(), FastqError> {
         self.check_quality(QualityEncoding::Phred64)
@@ -379,8 +385,8 @@ impl<T: AsBytes> FastqFields<T> {
     /// ```
     #[inline]
     pub fn into_bytes_mut_fields(self) -> FastqFields<BytesMut> {
-        // Bytes takes ownership of the vector; converting that unique Bytes
-        // into BytesMut transfers the allocation without copying its data.
+        // Convert via `Bytes` so a uniquely owned `Vec<u8>` transfers its
+        // allocation into `BytesMut` without copying.
         self.map_fields(|value| BytesMut::from(Bytes::from(value.into_bytes())))
     }
 
@@ -421,7 +427,6 @@ impl<T: AsBytes> FastqFields<T> {
 
     /// Converts all fields to owned strings, consuming `self` and checking UTF-8 where needed.
     /// Reuses storage where possible and copies otherwise.
-    /// See [`AsBytes::try_into_string`] for the costs of each storage type.
     ///
     /// # Errors
     /// Returns [`FieldFromUtf8Error`] for the first invalid field,

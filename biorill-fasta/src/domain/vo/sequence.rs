@@ -4,8 +4,9 @@ use memchr::memchr;
 
 /// An iterator over the lines of a FASTA sequence.
 ///
-/// Each item borrows a line without its LF or CRLF terminator. Blank lines yield
-/// empty slices. A final terminator adds no extra line.
+/// Each item borrows a line without its trailing LF (`\n`) or CRLF (`\r\n`).
+/// Blank lines yield empty slices, and a trailing line ending adds no extra item
+/// (for example, `b"AC\n\r\n"` yields `b"AC"` and `b""`).
 ///
 /// ```
 /// use biorill_fasta::FastaFields;
@@ -27,14 +28,14 @@ impl<'a> FastaSequence<'a> {
         Self { buf }
     }
 
-    // With a final LF and no CR, the remaining bytes already contain every
-    // line and its output terminator, including any empty lines.
+    // Fast path for encoders: if the sequence ends with '\n' and contains no '\r'
+    // (e.g. `b"AC\n\nGT\n"`), its bytes are already LF-normalized and can be copied verbatim.
     #[inline]
     pub(super) fn lf_terminated_bytes(&self) -> Option<&'a [u8]> {
         (self.buf.ends_with(b"\n") && memchr(b'\r', self.buf).is_none()).then_some(self.buf)
     }
 
-    /// Returns the number of source bytes remaining, including line endings.
+    /// Returns the number of remaining sequence bytes, including line endings.
     ///
     /// ```
     /// use biorill_fasta::FastaFields;
@@ -50,7 +51,7 @@ impl<'a> FastaSequence<'a> {
         self.buf.len()
     }
 
-    /// Returns `true` when there are no more lines to yield.
+    /// Returns `true` when no sequence bytes remain to yield.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.buf.is_empty()
@@ -66,19 +67,24 @@ impl<'a> Iterator for FastaSequence<'a> {
         if buf.is_empty() {
             return None;
         }
+        // Final line has no trailing '\n' (ends at EOF): yield the remaining bytes and stop.
         let Some(lf) = memchr(b'\n', buf) else {
             self.buf = &[];
             return Some(buf);
         };
-        // For an empty line, this points at LF itself, so the CR check is false.
+        // Strip '\r' for CRLF (`\r\n`). For an empty line (`lf == 0`, e.g. `b"\nAC"`),
+        // `previous` saturates to 0 (pointing at '\n'), so the `== b'\r'` check is false
+        // and `end` stays 0.
         let previous = lf.saturating_sub(1);
-        // SAFETY: previous <= lf, and memchr found LF at lf in buf.
+        // SAFETY: memchr found b'\n' at `lf`, so `previous <= lf < buf.len()`.
         let end = if unsafe { *buf.get_unchecked(previous) } == b'\r' {
             previous
         } else {
             lf
         };
-        // SAFETY: end <= lf < buf.len(), so both slices are in bounds.
+        // Advance past '\n' (`lf + 1..`); if '\n' was the final byte, `rest` is empty so
+        // the trailing newline does not yield an extra empty line.
+        // SAFETY: `end <= lf < buf.len()`, so `..end` and `lf + 1..` (`lf + 1 <= buf.len()`) are in bounds.
         let (line, rest) = unsafe { (buf.get_unchecked(..end), buf.get_unchecked(lf + 1..)) };
         self.buf = rest;
         Some(line)

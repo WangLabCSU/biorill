@@ -18,7 +18,7 @@ macro_rules! impl_cow_conversions {
             }
 
             impl<'a> From<$record<std::borrow::Cow<'a, $slice>>> for $record<$owned> {
-                /// Takes owned storage as-is and copies borrowed data into owned storage.
+                /// Keeps owned storage as-is and copies borrowed data into owned storage.
                 #[inline]
                 fn from($value: $record<std::borrow::Cow<'a, $slice>>) -> Self {
                     $into_owned

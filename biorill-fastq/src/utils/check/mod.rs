@@ -12,6 +12,8 @@ const IUPAC_NUCLEOBASES: &[u8] = b"ACGTURYSWKMBDHVN";
 
 #[inline(always)]
 pub(crate) fn check_single_line(field: &'static str, bytes: &[u8]) -> Result<(), FormatError> {
+    // Reject embedded '\n' first, then a trailing '\r' (which would merge with
+    // the emitted '\n' into a CRLF line ending when written and re-read).
     if let Some(index) = memchr(b'\n', bytes) {
         return Err(FormatError::UnexpectedLineFeed { field, index });
     }
@@ -32,8 +34,9 @@ pub(crate) fn check_trailing_cr(field: &'static str, bytes: &[u8]) -> Result<(),
 
 #[inline(always)]
 pub(crate) fn check_seqid(seqid: &[u8], description: &[u8]) -> Result<(), FormatError> {
+    // A space in `seqid` would split the ID on write; '\n' would break the header line.
     if let Some(index) = memchr2(b' ', b'\n', seqid) {
-        // SAFETY: memchr2 found a space or a line feed at this index.
+        // SAFETY: `memchr2` matched a byte inside `seqid`, so `index < seqid.len()`.
         if unsafe { *seqid.get_unchecked(index) } == b' ' {
             return Err(FormatError::UnexpectedSpace {
                 field: "seqid",
@@ -45,6 +48,8 @@ pub(crate) fn check_seqid(seqid: &[u8], description: &[u8]) -> Result<(), Format
             index,
         });
     }
+    // Check for trailing '\r' only when `description` is empty; otherwise a
+    // space and the description follow `seqid`, keeping any '\r' interior.
     if description.is_empty() {
         return check_trailing_cr("seqid", seqid);
     }
@@ -53,12 +58,14 @@ pub(crate) fn check_seqid(seqid: &[u8], description: &[u8]) -> Result<(), Format
 
 #[inline(always)]
 pub(crate) fn check_sequence(sequence: &[u8]) -> Result<(), FastqError> {
+    // Build the case-insensitive SIMD Shufti lookup table for IUPAC bases once.
     static IUPAC_SHUFTI: LazyLock<Shufti> = LazyLock::new(|| {
         Shufti::with_case(true, IUPAC_NUCLEOBASES)
             .expect("IUPAC alphabet fits in Shufti's ASCII groups")
     });
     if let Some(index) = IUPAC_SHUFTI.mismatch(sequence) {
-        // SAFETY: mismatch returned the index of a byte in this slice.
+        // SAFETY: `Shufti::mismatch` returned the index of a non-matching byte
+        // in `sequence`, so `index < sequence.len()`.
         let byte = unsafe { *sequence.get_unchecked(index) };
         return Err(FastqError::Sequence { index, byte });
     }
@@ -68,7 +75,8 @@ pub(crate) fn check_sequence(sequence: &[u8]) -> Result<(), FastqError> {
 #[inline(always)]
 pub(crate) fn check_quality(quality: &[u8], encoding: &QualityEncoding) -> Result<(), FastqError> {
     if let Some(index) = quality::check_quality(quality, encoding.zero()) {
-        // SAFETY: the scan returned the index of a byte in this slice.
+        // SAFETY: `quality::check_quality` returned the index of an invalid byte
+        // in `quality`, so `index < quality.len()`.
         let byte = unsafe { *quality.get_unchecked(index) };
         return Err(FastqError::Quality { index, byte });
     }

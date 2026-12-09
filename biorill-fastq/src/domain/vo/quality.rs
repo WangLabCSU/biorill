@@ -4,9 +4,9 @@ use crate::utils::check::check_quality;
 /// The ASCII encoding of Phred scores in a FASTQ quality field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QualityEncoding {
-    /// Phred+33, where `!` represents a score of zero.
+    /// Phred+33: `!` (33) encodes score 0, valid bytes `!`..=`~` (scores 0–93).
     Phred33,
-    /// Phred+64, where `@` represents a score of zero.
+    /// Phred+64: `@` (64) encodes score 0, valid bytes `@`..=`~` (scores 0–62).
     Phred64,
 }
 
@@ -66,6 +66,7 @@ impl<'a> Quality<'a> {
     #[inline]
     pub fn scores(&self) -> impl DoubleEndedIterator<Item = u8> + ExactSizeIterator + 'a {
         let zero = self.encoding.zero();
+        // `Quality::new` verified every byte is in `zero..=b'~'`, so `*byte - zero` cannot underflow.
         self.bytes.iter().map(move |byte| *byte - zero)
     }
 }

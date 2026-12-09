@@ -54,7 +54,7 @@ impl fmt::Display for FieldUtf8Error {
 pub struct FieldFromUtf8Error<T> {
     /// The name of the field containing invalid UTF-8.
     pub field: &'static str,
-    /// The UTF-8 error and the field's original storage.
+    /// The UTF-8 error together with the field's original storage.
     pub source: FromUtf8Error<T>,
 }
 
@@ -81,7 +81,8 @@ impl<T> fmt::Display for FieldFromUtf8Error<T> {
 
 impl<T: AsBytes> std::error::Error for FieldFromUtf8Error<T> {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        // The field may borrow local data. The UTF-8 failure itself is always 'static.
+        // `T` may borrow local data, so delegate to `FromUtf8Error::source`,
+        // which returns the underlying `'static` `Utf8Error`.
         std::error::Error::source(&self.source)
     }
 }

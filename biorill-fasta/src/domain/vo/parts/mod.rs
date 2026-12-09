@@ -14,21 +14,22 @@ use super::{encode, FastaSequence};
 use crate::error::{FastaError, FieldFromUtf8Error, FieldUtf8Error};
 use crate::utils::check;
 
-/// An editable FASTA sequence ID, description and sequence.
-/// Writing adds one space before a nonempty description. Use
-/// [`crate::FastaFields`] to preserve the full title verbatim.
+/// An editable FASTA record split into sequence ID, description, and sequence.
+///
+/// Writing inserts a single ASCII space before a nonempty description.
+/// Use [`crate::FastaFields`] instead if you need to preserve the exact header spacing.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FastaParts<T> {
-    /// Sequence ID without the leading marker.
+    /// Sequence ID (without the leading `>`).
     pub seqid: T,
-    /// Description after the first space.
+    /// Description after the first ASCII space, or empty if absent.
     pub description: T,
-    /// Sequence contents, optionally wrapped with LF or CRLF.
+    /// Sequence body as stored, optionally wrapped with LF or CRLF.
     pub seq: T,
 }
 
 impl<T> FastaParts<T> {
-    /// Takes the sequence ID, description and sequence as supplied.
+    /// Creates a `FastaParts` from a sequence ID, description, and sequence without validating them.
     #[inline]
     pub fn new(seqid: T, description: T, seq: T) -> Self {
         Self {
@@ -74,46 +75,49 @@ impl<T> FastaParts<T> {
 }
 
 impl<T: AsBytes> FastaParts<T> {
-    /// Borrows each sequence line without its LF or CRLF ending.
+    /// Returns an iterator over the sequence lines without their LF or CRLF endings.
     #[inline]
     pub fn seq_lines(&self) -> FastaSequence<'_> {
         FastaSequence::new(self.seq.as_bytes())
     }
 
-    /// Checks the FASTA format, then checks the sequence for IUPAC nucleotides.
+    /// Validates the FASTA format, then checks that the sequence contains only IUPAC nucleotides.
+    ///
     /// Use [`Self::check_format`] alone for protein sequences.
     pub fn check(&self) -> Result<(), FastaError> {
         self.check_format()?;
         self.check_sequence()
     }
 
-    /// Checks the ID and description, then the structure and ending of the sequence field.
+    /// Checks `seqid`, `description`, and `seq` for structural FASTA format errors.
     pub fn check_format(&self) -> Result<(), FastaError> {
         self.check_seqid()?;
         self.check_desc()?;
         self.check_seq()
     }
 
-    /// Rejects a space or line feed in the sequence ID. An ID with no description
-    /// also ends the header, so it cannot end in a carriage return.
+    /// Rejects an ASCII space or line feed (`\n`) in `seqid`.
+    ///
+    /// When `description` is empty, `seqid` ends the header line, so a trailing `\r` is also rejected.
     pub fn check_seqid(&self) -> Result<(), FastaError> {
         check::check_seqid(self.seqid.as_bytes(), self.description.as_bytes())
             .map_err(FastaError::from)
     }
 
-    /// Rejects a line feed or trailing carriage return in the description.
+    /// Rejects a line feed (`\n`) or trailing carriage return (`\r`) in `description`.
     pub fn check_desc(&self) -> Result<(), FastaError> {
         check::check_single_line("description", self.description.as_bytes())
             .map_err(FastaError::from)
     }
 
-    /// Rejects a line starting with `>` or a sequence field ending in `\r`.
+    /// Rejects any sequence line starting with `>` or a sequence ending in a bare `\r`.
+    ///
     /// LF and CRLF line endings are accepted.
     pub fn check_seq(&self) -> Result<(), FastaError> {
         check::check_seq(self.seq.as_bytes()).map_err(FastaError::from)
     }
 
-    /// Checks all sequence lines for IUPAC nucleotide symbols, ignoring ASCII case.
+    /// Checks that every sequence line contains only IUPAC nucleotide bytes, ignoring ASCII case.
     pub fn check_sequence(&self) -> Result<(), FastaError> {
         check::check_sequence(self.seq.as_bytes())
     }
@@ -164,9 +168,11 @@ impl<T: AsBytes> FastaParts<T> {
         })
     }
 
-    /// Converts each field to a string, reusing storage where
-    /// [`AsBytes::try_into_string`] allows it. On failure, the error retains
-    /// the first invalid field's name and original storage.
+    /// Converts each field into a `String`, reusing storage where possible.
+    ///
+    /// # Errors
+    /// Returns [`FieldFromUtf8Error`] with the name and original storage of the first
+    /// invalid field (checking `seqid`, `description`, then `seq`).
     pub fn try_into_string_parts(self) -> Result<FastaParts<String>, FieldFromUtf8Error<T>> {
         self.try_map_fields(|field, value| {
             value
@@ -186,9 +192,10 @@ impl<T: AsBytes> FastaParts<T> {
         })
     }
 
-    /// Writes the supplied fields with one space before a nonempty description.
-    /// Writes LF after the header and each sequence line. Use
-    /// [`Self::check_format`] to validate the supplied fields before writing.
+    /// Writes the record with one space before a nonempty description and LF (`\n`)
+    /// after the header and each sequence line.
+    ///
+    /// Call [`Self::check_format`] first if the fields may contain invalid bytes.
     ///
     /// # Errors
     /// Returns the writer's error if writing fails. A prefix may already have been written.
@@ -202,7 +209,7 @@ impl<T: AsBytes> FastaParts<T> {
         )
     }
 
-    /// Appends the FASTA output of [`Self::write`] to the vector.
+    /// Appends the LF-normalized FASTA record (same output as [`Self::write`]) to `buf`.
     #[inline]
     pub fn encode_into_vec(&self, buf: &mut Vec<u8>) {
         encode::encode_into_vec(
@@ -213,10 +220,10 @@ impl<T: AsBytes> FastaParts<T> {
         )
     }
 
-    /// Appends the same FASTA output as [`Self::write`] to a byte buffer.
+    /// Appends the LF-normalized FASTA record (same output as [`Self::write`]) to `buf`.
     ///
     /// # Panics
-    /// Panics if the buffer cannot hold the output. A prefix may already be written.
+    /// Panics if `buf` runs out of space. A prefix may already have been written.
     #[inline]
     pub fn encode_into_buf<B: BufMut + ?Sized>(&self, buf: &mut B) {
         encode::encode_into_buf(
@@ -244,7 +251,7 @@ impl<T: AsStr> FastaParts<T> {
 }
 
 impl<T: AsBytes + fmt::Display> fmt::Display for FastaParts<T> {
-    /// Formats the title and sequence on separate lines, adding a space before a nonempty description.
+    /// Formats the header and sequence on separate lines, inserting a space before a nonempty description and adding a trailing `\n`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, ">{}", self.seqid)?;
         if !self.description.as_bytes().is_empty() {

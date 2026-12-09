@@ -81,13 +81,14 @@ impl<'a> From<FastqFields<&'a str>> for FastqParts<&'a str> {
 }
 
 impl From<FastqFields<Vec<u8>>> for FastqParts<Vec<u8>> {
-    /// Splits the header into owned fields. The sequence ID keeps the original
-    /// vector, and a nonempty description is copied into a new vector. Other fields
-    /// keep their allocations.
+    /// Splits the header at its first ASCII space, reusing the header `Vec<u8>`
+    /// for `seqid` and copying a non-empty description into a new `Vec<u8>`.
+    /// Other fields keep their allocations.
     fn from(fields: FastqFields<Vec<u8>>) -> Self {
         let mut seqid = fields.header;
         let description = match memchr(b' ', &seqid) {
             Some(space) => {
+                // Move bytes after the first space into `description`, then drop the space.
                 let description = seqid.split_off(space + 1);
                 seqid.truncate(space);
                 description
@@ -99,12 +100,14 @@ impl From<FastqFields<Vec<u8>>> for FastqParts<Vec<u8>> {
 }
 
 impl From<FastqFields<String>> for FastqParts<String> {
-    /// Keeps the header allocation for the sequence ID and copies a nonempty
-    /// description into its own string. The other fields keep their allocations.
+    /// Splits the header at its first ASCII space, reusing the header `String`
+    /// for `seqid` and copying a non-empty description into a new `String`.
+    /// Other fields keep their allocations.
     fn from(fields: FastqFields<String>) -> Self {
         let mut seqid = fields.header;
         let description = match memchr(b' ', seqid.as_bytes()) {
             Some(space) => {
+                // Move bytes after the first space into `description`, then drop the space.
                 let description = seqid.split_off(space + 1);
                 seqid.truncate(space);
                 description
@@ -121,6 +124,7 @@ impl From<FastqFields<BytesMut>> for FastqParts<BytesMut> {
         let mut seqid = fields.header;
         let description = match memchr(b' ', &seqid) {
             Some(space) => {
+                // Split at the space and advance past it so neither slice copies bytes.
                 let mut description = seqid.split_off(space);
                 description.advance(1);
                 description
@@ -137,6 +141,7 @@ impl From<FastqFields<Bytes>> for FastqParts<Bytes> {
         let mut seqid = fields.header;
         let description = match memchr(b' ', &seqid) {
             Some(space) => {
+                // Split at the space and advance past it so neither slice copies bytes.
                 let mut description = seqid.split_off(space);
                 description.advance(1);
                 description

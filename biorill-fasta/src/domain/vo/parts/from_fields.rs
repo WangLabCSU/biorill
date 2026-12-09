@@ -7,8 +7,9 @@ use crate::utils::header;
 use crate::FastaFields;
 
 impl<T> FastaFields<T> {
-    /// Splits the header at its first ASCII space and moves the fields into
-    /// [`FastaParts`]. Storage reuse follows [`FastaParts::from_fields`].
+    /// Splits the header at the first ASCII space and converts `self` into [`FastaParts`].
+    ///
+    /// Storage reuse follows [`FastaParts::from_fields`].
     ///
     /// ```
     /// use biorill_fasta::FastaReader;
@@ -30,12 +31,12 @@ impl<T> FastaFields<T> {
 }
 
 impl<T> FastaParts<T> {
-    /// Takes the fields and splits the header at its first ASCII space.
-    /// The sequence keeps its storage and original wrapping.
-    /// For an owned vector or string, a nonempty description is copied into
-    /// its own allocation.
+    /// Splits a [`FastaFields`] header at the first ASCII space to produce [`FastaParts`].
     ///
-    /// To borrow the components instead, use `FastaParts::from(&fields)`.
+    /// The sequence keeps its storage and original line wrapping. For `Vec<u8>` and `String`,
+    /// a nonempty description is copied into its own allocation.
+    ///
+    /// To borrow the parts instead, use `FastaParts::from(&fields)`.
     ///
     /// ```
     /// use biorill_fasta::{FastaFields, FastaParts};
@@ -55,7 +56,7 @@ impl<T> FastaParts<T> {
 }
 
 impl<'a, T: AsBytes> From<&'a FastaFields<T>> for FastaParts<&'a [u8]> {
-    /// Borrows all three components, splitting the header at its first ASCII space.
+    /// Borrows the sequence ID, description, and sequence, splitting the header at its first ASCII space.
     #[inline]
     fn from(fields: &'a FastaFields<T>) -> Self {
         Self::from_fields(fields.as_byte_slice_fields())
@@ -63,7 +64,7 @@ impl<'a, T: AsBytes> From<&'a FastaFields<T>> for FastaParts<&'a [u8]> {
 }
 
 impl<'a> From<FastaFields<&'a [u8]>> for FastaParts<&'a [u8]> {
-    /// Splits the header without copying. The parts borrow the original slices.
+    /// Splits the header at its first ASCII space without copying, borrowing the original slices.
     #[inline]
     fn from(fields: FastaFields<&'a [u8]>) -> Self {
         let (seqid, description) = header::components(fields.header);
@@ -72,7 +73,7 @@ impl<'a> From<FastaFields<&'a [u8]>> for FastaParts<&'a [u8]> {
 }
 
 impl<'a> From<FastaFields<&'a str>> for FastaParts<&'a str> {
-    /// Splits the header at its first ASCII space, borrowing the original text.
+    /// Splits the header at its first ASCII space without copying, borrowing the original string slices.
     #[inline]
     fn from(fields: FastaFields<&'a str>) -> Self {
         let (seqid, description) = fields.header.split_once(' ').unwrap_or((fields.header, ""));
@@ -81,12 +82,12 @@ impl<'a> From<FastaFields<&'a str>> for FastaParts<&'a str> {
 }
 
 impl From<FastaFields<Vec<u8>>> for FastaParts<Vec<u8>> {
-    /// Keeps the original header allocation for the sequence ID and moves the sequence.
-    /// A nonempty description is copied into its own vector.
+    /// Reuses the header's `Vec<u8>` for `seqid`, moves `seq`, and copies a nonempty description into a new `Vec<u8>`.
     fn from(fields: FastaFields<Vec<u8>>) -> Self {
         let mut seqid = fields.header;
         let description = match memchr(b' ', &seqid) {
             Some(space) => {
+                // Copy the bytes after the space into a new `Vec<u8>`, then drop the space from `seqid`.
                 let description = seqid.split_off(space + 1);
                 seqid.truncate(space);
                 description
@@ -98,12 +99,12 @@ impl From<FastaFields<Vec<u8>>> for FastaParts<Vec<u8>> {
 }
 
 impl From<FastaFields<String>> for FastaParts<String> {
-    /// Keeps the header allocation for the sequence ID and copies a nonempty
-    /// description into its own string. The sequence keeps its allocation.
+    /// Reuses the header's `String` for `seqid`, moves `seq`, and copies a nonempty description into a new `String`.
     fn from(fields: FastaFields<String>) -> Self {
         let mut seqid = fields.header;
         let description = match memchr(b' ', seqid.as_bytes()) {
             Some(space) => {
+                // Copy the text after the space into a new `String`, then drop the space from `seqid`.
                 let description = seqid.split_off(space + 1);
                 seqid.truncate(space);
                 description
@@ -115,11 +116,12 @@ impl From<FastaFields<String>> for FastaParts<String> {
 }
 
 impl From<FastaFields<BytesMut>> for FastaParts<BytesMut> {
-    /// Splits the header at the first ASCII space without copying field bytes.
+    /// Splits the header at its first ASCII space in place without copying bytes.
     fn from(fields: FastaFields<BytesMut>) -> Self {
         let mut seqid = fields.header;
         let description = match memchr(b' ', &seqid) {
             Some(space) => {
+                // Split in place right before the space, then skip the space in `description`.
                 let mut description = seqid.split_off(space);
                 description.advance(1);
                 description
@@ -131,11 +133,12 @@ impl From<FastaFields<BytesMut>> for FastaParts<BytesMut> {
 }
 
 impl From<FastaFields<Bytes>> for FastaParts<Bytes> {
-    /// Splits the header at the first ASCII space without copying field bytes.
+    /// Splits the header at its first ASCII space without copying bytes.
     fn from(fields: FastaFields<Bytes>) -> Self {
         let mut seqid = fields.header;
         let description = match memchr(b' ', &seqid) {
             Some(space) => {
+                // Split without copying right before the space, then skip the space in `description`.
                 let mut description = seqid.split_off(space);
                 description.advance(1);
                 description

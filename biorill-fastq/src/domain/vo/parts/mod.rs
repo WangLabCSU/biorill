@@ -14,13 +14,15 @@ use super::{encode, Quality, QualityEncoding};
 use crate::error::{FastqError, FieldFromUtf8Error, FieldUtf8Error};
 use crate::utils::check;
 
-/// FASTQ fields with a separate sequence ID and description.
-/// Use [`Self::from_fields`] to split a complete
-/// header, or borrow the components with `FastqParts::from(&fields)`.
-/// A title of `"read "` has an empty description and is written as `"read"`.
-/// Keep the full header when the original spacing matters. Use
-/// [`Self::as_byte_slice_parts`] or [`Self::try_str_parts`] to borrow all five fields.
-/// Writing places a space before a nonempty description.
+/// A FASTQ record whose header is split into a sequence ID and description.
+///
+/// Use [`Self::from_fields`] to split a full header, or `FastqParts::from(&fields)`
+/// to borrow the split components. When writing, a single ASCII space is inserted
+/// before a non-empty description; a header like `"read "` splits into ID `"read"`
+/// and an empty description, so it writes back as `"read"`. Use [`crate::FastqFields`]
+/// instead if you need to preserve exact trailing header spaces.
+///
+/// Use [`Self::as_byte_slice_parts`] or [`Self::try_str_parts`] to borrow all five fields.
 ///
 /// ```
 /// use biorill_fastq::{FastqFields, FastqParts};
@@ -48,7 +50,7 @@ pub struct FastqParts<T> {
 }
 
 impl<T> FastqParts<T> {
-    /// Takes the five fields as supplied.
+    /// Creates a `FastqParts` from raw field values without validating them.
     #[inline]
     pub fn new(seqid: T, description: T, seq: T, sep: T, qual: T) -> Self {
         Self {
@@ -172,13 +174,14 @@ impl<T: AsBytes> FastqParts<T> {
         check::check_sequence(self.seq.as_bytes())
     }
 
-    /// Checks the quality scores for printable Phred+33 bytes.
+    /// Checks that quality bytes are in the Phred+33 range `!` through `~` (33–126).
+    /// Reports the first invalid byte and its zero-based offset in the quality field.
     #[inline]
     pub fn check_quality_phred33(&self) -> Result<(), FastqError> {
         self.check_quality(QualityEncoding::Phred33)
     }
 
-    /// Checks for Phred+64 quality bytes (`@` through `~`).
+    /// Checks that quality bytes are in the Phred+64 range `@` through `~` (64–126).
     /// Reports the first invalid byte and its zero-based offset in the quality field.
     #[inline]
     pub fn check_quality_phred64(&self) -> Result<(), FastqError> {
@@ -238,9 +241,8 @@ impl<T: AsBytes> FastqParts<T> {
         })
     }
 
-    /// Converts each field to a string, reusing storage where
-    /// [`AsBytes::try_into_string`] allows it. On failure, the error retains
-    /// the first invalid field's name and original storage.
+    /// Converts each field to a string, reusing storage where possible.
+    /// On failure, the error retains the first invalid field's name and original storage.
     pub fn try_into_string_parts(self) -> Result<FastqParts<String>, FieldFromUtf8Error<T>> {
         self.try_map_fields(|field, value| {
             value

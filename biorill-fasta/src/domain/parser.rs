@@ -8,12 +8,12 @@ use crate::error::{FastaParseError, FastaReadError};
 
 pub(crate) struct FastaParser;
 
-/// Input position and progress within the record retained across refills.
+/// Tracks the input offset and scan progress across buffer refills for the current record.
 #[derive(Default)]
 pub(crate) struct ReadingState {
-    // First byte not yet scanned in the retained buffer.
+    // Index of the first unscanned byte in the reader's buffer (`0 <= scanned <= buf.len()`).
     scanned: usize,
-    // Absolute input offset of the first byte in the retained buffer.
+    // Zero-based byte offset in the input stream where the current buffered data begins.
     offset: u64,
     record: RecordState,
 }
@@ -24,7 +24,7 @@ impl ReadingState {
         self.offset
     }
 
-    /// Consume a complete record or blank line and start scanning the next one.
+    /// Advances the input offset by `len` bytes and resets scan state for the next record or line.
     pub(crate) fn consume(&mut self, len: usize) -> Result<(), FastaReadError> {
         self.offset = self
             .offset
@@ -36,11 +36,13 @@ impl ReadingState {
     }
 }
 
-// Once the header is complete, its line ending occupies header_end..sequence_start.
+// Byte offsets of the current record's header line once its '\n' has been found.
+// For example, in `b">r\r\nAC"`, `header_end == 2` and `sequence_start == 4`
+// (the line ending occupies `header_end..sequence_start`).
 #[derive(Default)]
 struct RecordState {
     header_end: usize,
-    // Zero until the header's LF is found; even an empty title starts with '>'.
+    // 0 until the header's '\n' is found; afterward >= 2 because even `b">\n"` has '\n' at index 1.
     sequence_start: usize,
 }
 
@@ -51,16 +53,17 @@ pub(crate) enum ParsingStep {
     Complete(ParsedRecord),
 }
 
-// Only the parser creates this result. Keep field boundaries and the complete
-// record's extent together until the reader supplies its chosen storage.
+// A record located by `FastaParser` before the reader wraps it in the chosen buffer type.
+// Keeps the total byte length of the record (`consumed`) paired with its `RecordLayout`.
 pub(crate) struct ParsedRecord {
     consumed: usize,
     layout: RecordLayout,
 }
 
 impl FastaParser {
-    // Before the first header, the buffer can also start with a blank or invalid
-    // line. Refills retain that prefix and append at the saved scan position.
+    // Scans `buf` from `state.scanned` for a complete record, skipping leading blank lines.
+    // When `NeedMore` is returned, the caller must keep the unread bytes in `buf` and append
+    // new input at the end before calling `parse` again.
     pub(crate) fn parse(
         &self,
         buf: &[u8],
@@ -68,11 +71,16 @@ impl FastaParser {
     ) -> Result<ParsingStep, FastaParseError> {
         debug_assert!(state.scanned <= buf.len(), "pending buffer was shortened");
 
+        // `sequence_start == 0` is a sentinel meaning we are still looking for the end of
+        // the header line (once a header's '\n' is found, even `b">\n"` sets `sequence_start >= 2`).
+        // Nonzero means the header is already parsed, so resume scanning the sequence body.
         if state.record.sequence_start != 0 {
-            // Only a '>' in the new bytes can start another record. Leave its
-            // preceding byte for parse_sequence to check, even when the refill
-            // splits the LF from the '>'.
-            // SAFETY: the reader retains the scanned prefix across refills.
+            // Fast path across refills: skip chunks with no '>' via single-byte `memchr`.
+            // Leave `state.scanned` at the found '>' so `parse_sequence` can inspect the
+            // preceding byte (`state.scanned - 1`) for '\n', even when a refill splits `\n>`
+            // across reads (e.g. `b">r\nAC\n"` followed by `b">next\n"`).
+            // SAFETY: `state.scanned <= buf.len()` because the reader keeps all pending bytes
+            // across refills (asserted above).
             let tail = unsafe { buf.get_unchecked(state.scanned..) };
             let Some(pos) = memchr(b'>', tail) else {
                 state.scanned = buf.len();
@@ -82,10 +90,12 @@ impl FastaParser {
             return Ok(self.parse_sequence(buf, state));
         }
 
+        // Header phase (`sequence_start == 0`): scan for the first '\n' to complete the line,
+        // which may be a '>' header, a leading blank line, or an invalid line.
         debug_assert_eq!(state.record.header_end, 0);
         debug_assert_eq!(state.record.sequence_start, 0);
-        // SAFETY: scanned starts at zero. After NeedMore, the reader retains
-        // the scanned prefix, including across a failed refill.
+        // SAFETY: `state.scanned <= buf.len()` (starts at 0 and the reader keeps the unread
+        // bytes across refills and retryable read errors, asserted above).
         let tail = unsafe { buf.get_unchecked(state.scanned..) };
         let Some(pos) = memchr(b'\n', tail) else {
             state.scanned = buf.len();
@@ -93,7 +103,10 @@ impl FastaParser {
         };
         let lf = state.scanned + pos;
 
-        // SAFETY: lf is in buf, and a leading LF has no preceding byte.
+        // Strip a preceding '\r' for CRLF line endings so `header_end..sequence_start`
+        // covers the full terminator (1 byte for `\n`, 2 bytes for `\r\n`).
+        // SAFETY: memchr found b'\n' at `pos` in `buf[state.scanned..]`, so `lf < buf.len()`;
+        // checking `lf > 0` guarantees `lf - 1 < buf.len()`.
         let header_end = if lf > 0 && unsafe { *buf.get_unchecked(lf - 1) } == b'\r' {
             lf - 1
         } else {
@@ -101,9 +114,11 @@ impl FastaParser {
         };
         let sequence_start = lf + 1;
 
-        // SAFETY: finding LF guarantees that buf contains at least one byte.
+        // Before the first record, skip whitespace-only blank lines; any other line
+        // that does not start with '>' is a parse error.
+        // SAFETY: `lf < buf.len()`, so `buf.len() >= 1` and index 0 is in bounds.
         if unsafe { *buf.get_unchecked(0) } != b'>' {
-            // SAFETY: header_end is at or before the LF found in buf.
+            // SAFETY: `header_end <= lf < buf.len()`, so `..header_end` is in bounds.
             let header = unsafe { buf.get_unchecked(..header_end) };
             if header.iter().all(u8::is_ascii_whitespace) {
                 return Ok(ParsingStep::Skip(sequence_start));
@@ -113,7 +128,7 @@ impl FastaParser {
                 String::from_utf8_lossy(header).into_owned(),
             ));
         }
-        // Header validation is complete. An error above leaves the entry state intact.
+        // Header is valid; save its bounds only now so an error above leaves `state` unchanged for retries.
         state.record = RecordState {
             header_end,
             sequence_start,
@@ -126,13 +141,16 @@ impl FastaParser {
         static NEXT_HEADER: LazyLock<memmem::Finder<'static>> =
             LazyLock::new(|| memmem::Finder::new(b"\n>"));
 
-        // Include the preceding byte: the header's LF can end an empty record,
-        // and a refill can split the LF from the next header's '>'.
+        // Step back one byte so `NEXT_HEADER` (`b"\n>"`) can match when:
+        // - the record has an empty sequence right after the header's '\n' (e.g. `b">a\n>b\n"`), or
+        // - a refill splits `b"\n>"` across reads (`b">a\nAC\n"` then `b">b\n"`).
         let start = state.scanned - 1;
-        // SAFETY: scanned is at least one byte past the header's LF index
-        // and at most the length of the retained buffer.
+        // SAFETY: `state.scanned` is at least `sequence_start` (>= 2) and at most `buf.len()`,
+        // so `1 <= start < buf.len()`.
         let tail = unsafe { buf.get_unchecked(start..) };
         if let Some(lf) = NEXT_HEADER.find(tail) {
+            // `start + lf` is the '\n' right before the next record's '>'. Include that '\n'
+            // in this record (`+ 1`) and leave the next '>' at byte 0 of the unread buffer.
             return ParsingStep::Complete(ParsedRecord {
                 consumed: start + lf + 1,
                 layout: RecordLayout {
@@ -141,32 +159,46 @@ impl FastaParser {
                 },
             });
         }
+        // No `\n>` in the buffered sequence yet; resume after the current bytes on refill.
         state.scanned = buf.len();
         ParsingStep::NeedMore
     }
 
-    /// Finish the retained input after a refill reaches EOF.
+    /// Finishes parsing the remaining buffered bytes after the underlying reader hits EOF.
     pub(crate) fn parse_eof(
         &self,
         buf: &[u8],
         state: &ReadingState,
     ) -> Result<ParsingStep, FastaParseError> {
+        // Called only after `parse` returned `NeedMore` and a refill returned 0 bytes, so `buf`
+        // contains no `\n>` boundary to a later record.
         let (header_end, sequence_start) = if state.record.sequence_start == 0 {
-            // SAFETY: short-circuiting excludes an empty buffer before byte zero.
+            // Still in the header phase (`sequence_start == 0`): EOF arrived before any '\n'.
+            // SAFETY: `!buf.is_empty()` guarantees `0 < buf.len()`.
             if buf.is_empty() || unsafe { *buf.get_unchecked(0) } != b'>' {
+                // Both an empty buffer (`all` is true on empty slices) and a trailing
+                // whitespace-only line at EOF return `Eof` without consuming those bytes,
+                // so any data appended to the stream later can still be read cleanly.
                 if buf.iter().all(u8::is_ascii_whitespace) {
                     return Ok(ParsingStep::Eof);
                 }
+                // Non-whitespace bytes at EOF that do not start with '>' are an invalid header.
                 return Err(FastaParseError::new(
                     state.offset,
                     String::from_utf8_lossy(buf).into_owned(),
                 ));
             }
-            // An unterminated header at EOF has an empty sequence.
+            // Valid unterminated header at EOF (e.g. `b">last"` or `b">last\r"`):
+            // the sequence body is empty (`sequence_start == buf.len()`). A bare trailing '\r'
+            // is kept in the header because there is no '\n' to form CRLF (`check_format` flags it).
             (buf.len(), buf.len())
         } else {
+            // Header was already parsed (`sequence_start != 0`); every remaining byte in `buf`
+            // belongs to this final record's sequence body.
             (state.record.header_end, state.record.sequence_start)
         };
+        // Earlier `parse` calls already stopped at any `\n>`, so all `buf.len()` bytes belong
+        // to this single final record.
         Ok(ParsingStep::Complete(ParsedRecord {
             consumed: buf.len(),
             layout: RecordLayout {
@@ -183,15 +215,16 @@ impl ParsedRecord {
         self.consumed
     }
 
-    /// Attaches the parsed record's buffer without copying or revalidating it.
+    /// Wraps `buf` in a [`FastaEntry`] using the byte offsets found by the parser.
     ///
     /// # Safety
-    /// `buf` must contain exactly the first `self.len()` bytes of the input
-    /// that produced this result, in the same order.
+    /// `buf.as_bytes()` must equal the exact `0..self.len()` byte prefix from which
+    /// this `ParsedRecord` was parsed.
     #[inline]
     pub(crate) unsafe fn into_entry<T: AsBytes>(self, buf: T) -> FastaEntry<T> {
-        // SAFETY: the parser located the header and sequence within this record.
-        // The caller supplies exactly those record bytes.
+        // SAFETY: `FastaParser` confirmed `buf[0] == b'>'` and
+        // `1 <= layout.header_end <= layout.sequence_start <= self.len()`,
+        // and the caller guarantees `buf.as_bytes()` holds those exact `self.len()` bytes.
         unsafe { FastaEntry::from_parsed(buf, self.layout) }
     }
 }

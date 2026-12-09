@@ -29,7 +29,7 @@ impl_cow_conversions!(
 );
 
 impl From<FastaFields<BytesMut>> for FastaFields<Bytes> {
-    /// Takes each mutable field as shared bytes without copying its contents.
+    /// Converts each field to shared [`Bytes`] without copying.
     ///
     /// ```
     /// use biorill_fasta::{FastaFields, FastaReader};
@@ -51,8 +51,7 @@ macro_rules! impl_vec_fields_from {
     ($($storage:ty),+ $(,)?) => {
         $(
             impl From<FastaFields<$storage>> for FastaFields<Vec<u8>> {
-                /// Converts each field with [`Vec::from`]. Strings and boxed slices
-                /// transfer their allocation. Shared or static bytes are copied.
+                /// Converts each field into a `Vec<u8>`, reusing owned allocations where possible.
                 #[inline]
                 fn from(fields: FastaFields<$storage>) -> Self {
                     fields.map_fields(Vec::from)
@@ -68,7 +67,7 @@ macro_rules! impl_bytes_fields_from {
     ($($storage:ty),+ $(,)?) => {
         $(
             impl From<FastaFields<$storage>> for FastaFields<Bytes> {
-                /// Takes each field as shared bytes without copying.
+                /// Converts each field to shared [`Bytes`] without copying.
                 #[inline]
                 fn from(fields: FastaFields<$storage>) -> Self {
                     fields.map_fields(Bytes::from)
@@ -76,7 +75,7 @@ macro_rules! impl_bytes_fields_from {
             }
 
             impl From<FastaFields<$storage>> for FastaFields<BytesMut> {
-                /// Takes each field as mutable bytes without copying.
+                /// Converts each field to mutable [`BytesMut`] without copying.
                 #[inline]
                 fn from(fields: FastaFields<$storage>) -> Self {
                     fields.map_fields(|value| BytesMut::from(Bytes::from(value)))
@@ -89,7 +88,7 @@ macro_rules! impl_bytes_fields_from {
 impl_bytes_fields_from!(Vec<u8>, Box<[u8]>, String);
 
 impl From<FastaFields<Bytes>> for FastaFields<BytesMut> {
-    /// Reuses uniquely owned mutable storage. Shared or static bytes are copied.
+    /// Reuses uniquely owned storage; shared or static [`Bytes`] are copied.
     #[inline]
     fn from(fields: FastaFields<Bytes>) -> Self {
         fields.map_fields(BytesMut::from)
@@ -102,7 +101,7 @@ macro_rules! try_string_from {
             impl TryFrom<FastaFields<$source>> for FastaFields<String> {
                 type Error = FieldFromUtf8Error<$source>;
 
-                /// Checks each field for UTF-8. An error retains the first invalid field.
+                /// Converts each field to a `String`, returning the first invalid field's original storage on a UTF-8 error.
                 #[inline]
                 fn try_from(fields: FastaFields<$source>) -> Result<Self, Self::Error> {
                     fields.try_into_string_fields()

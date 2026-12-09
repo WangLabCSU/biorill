@@ -32,7 +32,7 @@ impl<'a, T: AsBytes> From<&'a FastqEntry<T>> for FastqParts<&'a [u8]> {
 }
 
 impl<'a> From<FastqEntry<&'a [u8]>> for FastqParts<&'a [u8]> {
-    /// Takes the five slices with the lifetime of the original buffer.
+    /// Borrows the five slices directly from the entry's input buffer with lifetime `'a`.
     #[inline]
     fn from(entry: FastqEntry<&'a [u8]>) -> Self {
         Self::from_fields(FastqFields::<&[u8]>::from(entry))
@@ -51,7 +51,7 @@ impl<T> From<FastqEntry<T>> for FastqParts<Bytes>
 where
     FastqEntry<Bytes>: From<FastqEntry<T>>,
 {
-    /// Shares the buffer as in [`FastqFields::<Bytes>::from_entry`] and splits the header.
+    /// Converts the entry into shared [`Bytes`] parts without copying, splitting the header at the first ASCII space.
     fn from(entry: FastqEntry<T>) -> Self {
         Self::from_fields(FastqFields::<Bytes>::from_entry(entry))
     }
@@ -61,7 +61,8 @@ impl<T> From<FastqEntry<T>> for FastqParts<BytesMut>
 where
     FastqEntry<BytesMut>: From<FastqEntry<T>>,
 {
-    /// Takes the buffer as in [`FastqFields::<BytesMut>::from_entry`] and splits the header.
+    /// Converts the entry into separate [`BytesMut`] parts, splitting the header at the first ASCII space
+    /// without copying uniquely owned storage.
     fn from(entry: FastqEntry<T>) -> Self {
         Self::from_fields(FastqFields::<BytesMut>::from_entry(entry))
     }

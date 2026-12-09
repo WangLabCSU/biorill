@@ -31,10 +31,10 @@ pub enum FastaError {
     /// The record violates a FASTA format rule.
     #[error("{0}")]
     Format(#[from] FormatError),
-    /// A sequence byte falls outside the allowed alphabet.
+    /// A sequence byte is not in the allowed alphabet.
     #[error("The FASTA sequence contains an unexpected '{}' at byte offset {index}.", escape_default(*.byte))]
     Sequence {
-        /// Zero-based offset in the stored sequence, including line endings.
+        /// Zero-based byte offset in the stored sequence, including line endings.
         index: usize,
         /// The rejected byte.
         byte: u8,
