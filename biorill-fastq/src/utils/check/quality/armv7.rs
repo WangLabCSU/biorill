@@ -76,23 +76,31 @@ pub(super) unsafe fn neon(quality: &[u8], zero: u8) -> Option<usize> {
         return Some(if index < 8 { index } else { last + (index - 8) });
     }
 
-    // 16+ bytes: scan full 16-byte chunks before `last = len - 16`, leaving
-    // the tail for an overlapping final load ending at `len`.
+    // 16+ bytes: check the initial 16-byte block, then advance to the next
+    // 16-byte boundary so interior loads stay aligned to 16-byte boundaries.
+    // SAFETY: `len >= 16`, so `ptr..ptr.add(16)` is inside `quality`;
+    // `vld1q_u8` allows byte alignment, and NEON is enabled.
+    let bytes = unsafe { vld1q_u8(ptr) };
+    if let Some(index) = classify(bytes, lower, max) {
+        return Some(index);
+    }
+    if len == 16 {
+        return None;
+    }
+
     let last = len - 16;
-    let mut start = 0;
+    let mut start = 16 - (ptr as usize & 15);
     while start < last {
-        // SAFETY: `start < last == len - 16`, so `start + 16 < len` and all 16
-        // bytes at `ptr.add(start)..ptr.add(start + 16)` are inside `quality`;
-        // `vld1q_u8` allows byte alignment, and NEON is enabled.
+        // SAFETY: `start < last == len - 16`, so `ptr.add(start)..ptr.add(start + 16)`
+        // is inside `quality`; `vld1q_u8` allows byte alignment, and NEON is enabled.
         let bytes = unsafe { vld1q_u8(ptr.add(start)) };
         if let Some(index) = classify(bytes, lower, max) {
             return Some(start + index);
         }
         start += 16;
     }
-    // Final overlapping load ending at `len` (e.g. for len = 21, after 0..16
-    // passes, this checks 5..21). Inputs of exactly 16 bytes skip the loop above.
-    // SAFETY: `len >= 16` and `last == len - 16`, so `ptr.add(last)..ptr.add(len)`
+    // Final overlapping load ending at `len`. Earlier overlap bytes already passed.
+    // SAFETY: `len > 16` and `last == len - 16`, so `ptr.add(last)..ptr.add(len)`
     // is 16 bytes inside `quality`; `vld1q_u8` allows byte alignment, and NEON is enabled.
     let bytes = unsafe { vld1q_u8(ptr.add(last)) };
     classify(bytes, lower, max).map(|index| last + index)
