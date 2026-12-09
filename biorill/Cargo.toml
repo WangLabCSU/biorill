@@ -13,8 +13,8 @@ fasta = ["dep:biorill-fasta"]
 fastq = ["dep:biorill-fastq"]
 kraken-report = ["dep:biorill-kraken-report"]
 kraken-output = ["dep:biorill-kraken-output"]
-nightly = ["biorill-fasta?/nightly", "biorill-fastq?/nightly"]
-simdutf8 = ["biorill-fasta?/simdutf8", "biorill-fastq?/simdutf8"]
+nightly = ["biorill-fasta?/nightly", "biorill-fastq?/nightly", "biorill-kraken-output?/nightly"]
+simdutf8 = ["biorill-fasta?/simdutf8", "biorill-fastq?/simdutf8", "biorill-kraken-output?/simdutf8"]
 
 [dependencies]
 biorill-fasta = { version = "0.0.1", path = "../biorill-fasta", optional = true }

@@ -1,46 +1,49 @@
-use std::ops::Range;
+use memchr::{memchr, memchr_iter};
+use stringbytes::AsBytes;
 
-use memchr::{memchr, memchr_iter, memmem};
-
-use super::vo::{RecordLayout, SequenceEnds, Status};
+use super::vo::{KrakenOutputEntry, RecordLayout};
 use crate::error::{KrakenOutputParseError, KrakenOutputReadError};
 
-const TAXID_MARKER: &[u8] = b"(taxid ";
-
-/// Locate and validate one Kraken output line in the retained input.
+/// Locates the five columns of a Kraken output line.
 pub(crate) struct KrakenOutputParser;
 
 /// Input position and scan progress retained by the reader between refills.
 #[derive(Default)]
 pub(crate) struct ReadingState {
-    // Number of consumed lines, including skipped blank lines.
-    offset: usize,
+    // Absolute byte offset of the first byte in the retained buffer.
+    offset: u64,
     // Length of the retained prefix already searched for LF.
     scanned: usize,
 }
 
 impl ReadingState {
     #[inline]
-    pub(crate) fn offset(&self) -> usize {
+    pub(crate) fn offset(&self) -> u64 {
         self.offset
     }
 
-    pub(crate) fn finish_line(&mut self) {
-        self.offset += 1;
-        self.scanned = 0;
+    pub(crate) fn advanced(&self, len: usize) -> Result<Self, KrakenOutputReadError> {
+        let offset = self
+            .offset
+            .checked_add(len as u64)
+            .ok_or(KrakenOutputReadError::OffsetOverflow)?;
+        Ok(Self { offset, scanned: 0 })
     }
 }
 
 pub(crate) enum ParsingStep {
-    // The reader commits a complete line after it accepts the requested representation.
-    // consumed includes the line ending when one is present.
-    Complete {
-        consumed: usize,
-        layout: RecordLayout,
-    },
+    Complete(ParsedRecord),
     NeedMore,
     Skip(usize),
     Eof,
+}
+
+// Only the parser creates this result. The reader can choose storage without
+// reconstructing column boundaries or separating them from their record extent.
+pub(crate) struct ParsedRecord {
+    // Includes the line ending when one is present.
+    consumed: usize,
+    layout: RecordLayout,
 }
 
 impl KrakenOutputParser {
@@ -48,7 +51,7 @@ impl KrakenOutputParser {
         &self,
         buf: &[u8],
         state: &mut ReadingState,
-    ) -> Result<ParsingStep, KrakenOutputReadError> {
+    ) -> Result<ParsingStep, KrakenOutputParseError> {
         debug_assert!(state.scanned <= buf.len(), "pending buffer was shortened");
         // SAFETY: scanned is the length of the previous prefix, which the reader
         // retained across refills. The assertion checks it against this buffer.
@@ -58,52 +61,49 @@ impl KrakenOutputParser {
             return Ok(ParsingStep::NeedMore);
         };
         let lf = state.scanned + pos;
-        // SAFETY: memchr found LF in buf, and a nonzero index has a predecessor.
+        let consumed = lf + 1;
+        // SAFETY: memchr found LF at lf in buf. When lf > 0 its preceding byte
+        // is in bounds, even when CR and LF arrived in different refills.
         let end = if lf > 0 && unsafe { *buf.get_unchecked(lf - 1) } == b'\r' {
             lf - 1
         } else {
             lf
         };
-        let consumed = lf + 1;
-        // SAFETY: end is the index of LF or of the CR immediately before it.
+        // SAFETY: end is at or before the LF found in buf.
         let line = unsafe { buf.get_unchecked(..end) };
         if line.iter().all(u8::is_ascii_whitespace) {
-            state.finish_line();
             return Ok(ParsingStep::Skip(consumed));
         }
         self.parse_line(line, consumed, state)
+            .map(ParsingStep::Complete)
     }
 
     // Finish the retained line when a refill reaches EOF.
     pub(crate) fn parse_eof(
         &self,
         buf: &[u8],
-        state: &mut ReadingState,
-    ) -> Result<ParsingStep, KrakenOutputReadError> {
+        state: &ReadingState,
+    ) -> Result<ParsingStep, KrakenOutputParseError> {
         // Keep an unterminated blank tail in case more input completes the line.
         if buf.iter().all(u8::is_ascii_whitespace) {
             return Ok(ParsingStep::Eof);
         }
-        // Without LF, a trailing CR belongs to the hit list.
         self.parse_line(buf, buf.len(), state)
+            .map(ParsingStep::Complete)
     }
 
     fn parse_line(
         &self,
         line: &[u8],
         consumed: usize,
-        state: &mut ReadingState,
-    ) -> Result<ParsingStep, KrakenOutputReadError> {
-        let layout = Self::parse_layout(line).map_err(|source| KrakenOutputReadError::Parse {
-            line: state.offset + 1,
-            source,
-        })?;
-        Ok(ParsingStep::Complete { consumed, layout })
+        state: &ReadingState,
+    ) -> Result<ParsedRecord, KrakenOutputParseError> {
+        let layout = Self::parse_layout(line)
+            .ok_or_else(|| KrakenOutputParseError::new(state.offset, line))?;
+        Ok(ParsedRecord { consumed, layout })
     }
 
-    fn parse_layout(line: &[u8]) -> Result<RecordLayout, KrakenOutputParseError> {
-        use KrakenOutputParseError::FieldCount;
-
+    fn parse_layout(line: &[u8]) -> Option<RecordLayout> {
         // Kraken writes five tab-separated columns for each read or read pair.
         // 1. Status: C for classified, U for unclassified.
         // 2. Sequence ID from the input FASTA or FASTQ header.
@@ -113,30 +113,13 @@ impl KrakenOutputParser {
         //    is 98 bp long and the second mate is 94 bp long.
         // 5. Space-separated k-mer mappings in sequence order.
         let mut tabs = memchr_iter(b'\t', line);
-        let status_end = tabs.next().ok_or(FieldCount)?;
-        let seqid_end = tabs.next().ok_or(FieldCount)?;
-        let taxon_end = tabs.next().ok_or(FieldCount)?;
-        let length_end = tabs.next().ok_or(FieldCount)?;
+        let status_end = tabs.next()?;
+        let seqid_end = tabs.next()?;
+        let taxon_end = tabs.next()?;
+        let length_end = tabs.next()?;
         if tabs.next().is_some() {
-            return Err(FieldCount);
+            return None;
         }
-        let taxon_start = seqid_end + 1;
-        // SAFETY: the four tab positions came from this line in strictly increasing
-        // order. Even adjacent tabs give an in-bounds empty column.
-        let (status, taxon, length) = unsafe {
-            (
-                line.get_unchecked(..status_end),
-                line.get_unchecked(taxon_start..taxon_end),
-                line.get_unchecked(taxon_end + 1..length_end),
-            )
-        };
-        let status = match status {
-            b"C" => Status::Classified,
-            b"U" => Status::Unclassified,
-            _ => return Err(KrakenOutputParseError::InvalidStatus),
-        };
-        let (taxid, term_end) = parse_taxon(&status, taxon)?;
-        let read_length = SequenceEnds::parse(length)?;
         // Each count gives the number of consecutive k-mers with the same mapping.
         // Read the hit list "562:13 561:4 A:31 0:1 562:3" from left to right:
         //
@@ -155,56 +138,39 @@ impl KrakenOutputParser {
         // https://github.com/DerrickWood/kraken2/wiki/Manual#standard-kraken-output-format
         // Retain this column as written. Splitting mates and decoding individual
         // runs are separate operations requested by the caller.
-        Ok(RecordLayout {
-            status,
+        Some(RecordLayout {
+            status_end,
             seqid_end,
-            taxid: taxon_start + taxid.start..taxon_start + taxid.end,
-            term: term_end.map(|end| taxon_start..taxon_start + end),
-            read_length,
-            hits: length_end + 1..line.len(),
+            taxon_end,
+            length_end,
+            hitlist_end: line.len(),
         })
     }
 }
 
-fn parse_taxon(
-    status: &Status,
-    taxon: &[u8],
-) -> Result<(Range<usize>, Option<usize>), KrakenOutputParseError> {
-    use KrakenOutputParseError::{InconsistentTaxid, InvalidTaxid};
-    // A scientific name can itself contain parentheses or "(taxid ".
-    let (range, term_end) = if let Some(named) = taxon.strip_suffix(b")") {
-        let marker = memmem::rfind(named, TAXID_MARKER).ok_or(InvalidTaxid)?;
-        // SAFETY: marker is a match in named. A nonzero marker has a preceding byte.
-        let end = if marker > 0 && unsafe { *named.get_unchecked(marker - 1) } == b' ' {
-            marker - 1
-        } else {
-            marker
-        };
-        (marker + TAXID_MARKER.len()..named.len(), Some(end))
-    } else {
-        (0..taxon.len(), None)
-    };
-    // SAFETY: rfind matched the entire marker inside named, a prefix of taxon.
-    // The numeric form uses the entire taxon slice.
-    let digits = unsafe { taxon.get_unchecked(range.clone()) };
-    if digits.is_empty()
-        // SAFETY: a multi-digit ID has a first byte.
-        || (digits.len() > 1 && unsafe { *digits.get_unchecked(0) } == b'0')
-        || !digits.iter().all(u8::is_ascii_digit)
-    {
-        return Err(InvalidTaxid);
+impl ParsedRecord {
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.consumed
     }
-    if (status == &Status::Classified) != (digits != b"0") {
-        return Err(InconsistentTaxid);
+
+    /// Attaches the parsed line's buffer without copying or revalidating it.
+    ///
+    /// # Safety
+    /// `buf` must contain exactly the first `self.len()` bytes of the input
+    /// that produced this result, in the same order.
+    #[inline]
+    pub(crate) unsafe fn into_entry<T: AsBytes>(self, buf: T) -> KrakenOutputEntry<T> {
+        // SAFETY: the parser located all five columns in this line and excluded
+        // its line ending. The caller supplies exactly those record bytes.
+        unsafe { KrakenOutputEntry::from_parsed(buf, self.layout) }
     }
-    Ok((range, term_end))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        KrakenOutputParseError, KrakenOutputParser, KrakenOutputReadError, ParsingStep,
-        ReadingState, SequenceEnds,
+        KrakenOutputParser, KrakenOutputReadError, ParsedRecord, ParsingStep, ReadingState,
     };
 
     #[test]
@@ -217,12 +183,14 @@ mod tests {
             Ok(ParsingStep::NeedMore)
         ));
         assert_eq!(state.offset(), 0);
-        let ParsingStep::Complete { consumed, layout } = parser.parse(buf, &mut state).unwrap()
+        let ParsingStep::Complete(ParsedRecord { consumed, layout }) =
+            parser.parse(buf, &mut state).unwrap()
         else {
             panic!("expected a complete record");
         };
         assert_eq!(consumed, 13);
-        assert_eq!(layout.hits, 8..11);
+        assert_eq!(layout.length_end, 7);
+        assert_eq!(layout.hitlist_end, 11);
         assert_eq!(state.offset(), 0);
     }
 
@@ -237,13 +205,11 @@ mod tests {
                 Ok(ParsingStep::NeedMore)
             ));
             for _ in 0..2 {
-                assert!(matches!(
-                    parser.parse(buf, &mut state),
-                    Err(KrakenOutputReadError::Parse {
-                        line: 1,
-                        source: KrakenOutputParseError::FieldCount
-                    })
-                ));
+                let Err(error) = parser.parse(buf, &mut state) else {
+                    panic!("expected a column-count error");
+                };
+                assert_eq!(error.record(), "bad");
+                assert_eq!(error.offset(), 0);
                 assert_eq!(state.scanned, split);
                 assert_eq!(state.offset(), 0);
             }
@@ -251,10 +217,10 @@ mod tests {
     }
 
     #[test]
-    fn empty_eof_does_not_count_a_line() {
-        let mut state = ReadingState::default();
+    fn empty_eof_does_not_advance_the_offset() {
+        let state = ReadingState::default();
         assert!(matches!(
-            KrakenOutputParser.parse_eof(b"", &mut state),
+            KrakenOutputParser.parse_eof(b"", &state),
             Ok(ParsingStep::Eof)
         ));
         assert_eq!(state.offset(), 0);
@@ -269,44 +235,62 @@ mod tests {
                 KrakenOutputParser.parse(&line[..split], &mut state),
                 Ok(ParsingStep::NeedMore)
             ));
-            let ParsingStep::Complete { consumed, layout } =
+            let ParsingStep::Complete(ParsedRecord { consumed, layout }) =
                 KrakenOutputParser.parse(line, &mut state).unwrap()
             else {
                 panic!("expected a complete record at split {split}");
             };
             assert_eq!(consumed, line.len());
-            assert_eq!(&line[2..layout.seqid_end], b"r\xff");
-            assert_eq!(&line[layout.taxid], b"562");
-            assert_eq!(&line[layout.term.unwrap()], b"name (taxid 1)");
-            assert_eq!(layout.read_length, SequenceEnds::Paired(7, u64::MAX));
-            assert_eq!(&line[layout.hits], b"0:Q");
+            assert_eq!(&line[..layout.status_end], b"C");
+            assert_eq!(&line[layout.status_end + 1..layout.seqid_end], b"r\xff");
+            assert_eq!(
+                &line[layout.seqid_end + 1..layout.taxon_end],
+                b"name (taxid 1) (taxid 562)"
+            );
+            assert_eq!(
+                &line[layout.taxon_end + 1..layout.length_end],
+                b"007|18446744073709551615"
+            );
+            assert_eq!(&line[layout.length_end + 1..layout.hitlist_end], b"0:Q");
+            assert_eq!(&line[layout.hitlist_end..consumed], b"\r\n");
         }
     }
 
     #[test]
-    fn malformed_columns_report_the_reason() {
-        use KrakenOutputParseError::*;
-        for (line, expected) in [
-            (b"C\tr\t2\t12".as_slice(), FieldCount),
-            (b"C\tr\t2\t12\t2:1\textra", FieldCount),
-            (b"?\tr\t2\t12\t2:1", InvalidStatus),
-            (b"C\tr\tname (taxid 2x)\t12\t2:1", InvalidTaxid),
-            (b"U\tr\t2\t12\t2:1", InconsistentTaxid),
-            (b"C\tr\t0\t12\t0:1", InconsistentTaxid),
-            (b"C\tr\t2\t12|\t2:1", InvalidLength),
-            (b"C\tr\t2\t12|1|2\t2:1", InvalidLength),
-            (b"C\tr\t2\t18446744073709551616\t2:1", InvalidLength),
-        ] {
-            let mut state = ReadingState::default();
-            let Err(KrakenOutputReadError::Parse {
-                line: number,
-                source,
-            }) = KrakenOutputParser.parse_eof(line, &mut state)
-            else {
-                panic!("expected an invalid record");
+    fn missing_and_extra_columns_report_the_unterminated_record() {
+        for record in ["C\tr\t2\t12", "C\tr\t2\t12\t2:1\textra\r"] {
+            let state = ReadingState::default();
+            let Err(error) = KrakenOutputParser.parse_eof(record.as_bytes(), &state) else {
+                panic!("expected a column-count error");
             };
-            assert_eq!(source, expected);
-            assert_eq!(number, 1);
+            assert_eq!(error.record(), record);
+            assert_eq!(error.offset(), 0);
+        }
+    }
+
+    #[test]
+    fn offset_overflow_keeps_the_scan_position_for_retry() {
+        let mut state = ReadingState {
+            offset: u64::MAX - 1,
+            scanned: 0,
+        };
+        state = state.advanced(1).unwrap();
+        let input = b"U\tr\t0\t1\t0:Q";
+        assert!(matches!(
+            KrakenOutputParser.parse(input, &mut state),
+            Ok(ParsingStep::NeedMore)
+        ));
+        for _ in 0..2 {
+            let Ok(ParsingStep::Complete(ParsedRecord { consumed, .. })) =
+                KrakenOutputParser.parse_eof(input, &state)
+            else {
+                panic!("expected a complete record");
+            };
+            assert!(matches!(
+                state.advanced(consumed),
+                Err(KrakenOutputReadError::OffsetOverflow)
+            ));
+            assert_eq!((state.offset(), state.scanned), (u64::MAX, input.len()));
         }
     }
 }

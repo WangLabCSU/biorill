@@ -1,87 +1,162 @@
+use std::fmt;
 use std::iter;
+use std::ops::Deref;
 
-use memchr::memmem;
+use super::Lca;
+use crate::error::HitListError;
 
-use super::Lcas;
-
-/// A borrowed list of k-mer mappings for one read.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct LcaList<'a> {
-    hits: &'a [u8],
+/// The decoded k-mer runs of one read, in input order.
+/// Index or iterate the slice directly, or use [`Self::frames`] for translated reads.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LcaList {
+    runs: Vec<Lca>,
+    // Each "-:-" ends a frame at the current run count. Consecutive markers
+    // have the same end and represent empty frames.
+    frame_ends: Vec<usize>,
 }
 
-impl<'a> LcaList<'a> {
-    /// Borrows the hit list for one read. Mappings are parsed during iteration.
-    pub fn new(hits: &'a [u8]) -> Self {
-        Self { hits }
-    }
-
-    /// Returns the bytes of this read's hit list, including any frame separators.
+impl LcaList {
+    /// Creates an empty hit list representing a read with zero k-mers.
     #[inline]
-    pub fn as_bytes(&self) -> &'a [u8] {
-        self.hits
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    /// Yields one mapping per run of consecutive k-mers across all reading frames.
-    /// A malformed run yields an error at its byte offset in this read's list.
-    pub fn lcas(&self) -> Lcas<'a> {
-        Lcas::new(self.hits, 0)
+    /// Collects the ordered k-mer runs of one read without reading-frame separators.
+    pub fn from_runs(runs: impl IntoIterator<Item = Lca>) -> Self {
+        Self {
+            runs: runs.into_iter().collect(),
+            frame_ends: Vec::new(),
+        }
     }
 
-    /// Yields the mappings of each reading frame in order, including empty frames.
-    /// Without frame separators, the whole list forms one frame.
-    pub fn frames(&self) -> impl Iterator<Item = Lcas<'a>> + 'a {
-        let hits = self.hits;
+    /// Collects the k-mer runs of each reading frame, preserving empty frames.
+    pub fn from_frames<F: IntoIterator<Item = Lca>>(frames: impl IntoIterator<Item = F>) -> Self {
+        let mut list = Self::default();
+        let mut frames = frames.into_iter();
+        if let Some(first) = frames.next() {
+            list.runs.extend(first);
+        }
+        for frame in frames {
+            list.frame_ends.push(list.runs.len());
+            list.runs.extend(frame);
+        }
+        list
+    }
+
+    /// Borrows the runs of each reading frame, including empty frames.
+    /// A list without frame separators yields one frame.
+    pub fn frames(&self) -> impl Iterator<Item = &[Lca]> {
         let mut start = 0;
-        token_offsets(hits, b"-:-")
-            .chain(iter::once(hits.len()))
+        self.frame_ends
+            .iter()
+            .copied()
+            .chain(iter::once(self.runs.len()))
             .map(move |end| {
-                // SAFETY: end is the next standalone frame marker or the column end.
-                // The preceding marker ended at start, so start <= end <= hits.len().
-                let frame = unsafe { hits.get_unchecked(start..end) };
-                let lcas = Lcas::new(frame, start);
-                if end < hits.len() {
-                    start = end + 3;
-                }
-                lcas
+                // SAFETY: frame ends are successive run counts recorded during
+                // construction. Each lies between the previous end and runs.len().
+                let frame = unsafe { self.runs.get_unchecked(start..end) };
+                start = end;
+                frame
             })
     }
+
+    /// Returns whether this hit list contains translated reading-frame separators (`-:-`).
+    #[inline]
+    pub fn is_translated(&self) -> bool {
+        !self.frame_ends.is_empty()
+    }
+
+    pub(super) fn parse(hits: &[u8]) -> Result<Self, HitListError> {
+        if is_zero_kmer_mate(hits) {
+            return Ok(Self::default());
+        }
+        let mut list = Self::default();
+        let mut offset = 0;
+        for token in hits.split(|&b| b == b' ') {
+            match token {
+                b"" => {}
+                b"-:-" => list.frame_ends.push(list.runs.len()),
+                _ => list
+                    .runs
+                    .push(Lca::parse(token).ok_or(HitListError::InvalidLca { offset })?),
+            }
+            offset += token.len() + 1;
+        }
+        Ok(list)
+    }
 }
 
-pub(super) fn token_offsets<'a>(
-    hits: &'a [u8],
-    marker: &'static [u8; 3],
-) -> impl Iterator<Item = usize> + 'a {
-    memmem::find_iter(hits, marker).filter(move |&pos| {
-        // SAFETY: the three marker bytes are in hits. At either endpoint,
-        // short-circuiting excludes the neighboring byte before it is read.
-        unsafe {
-            (pos == 0 || *hits.get_unchecked(pos - 1) == b' ')
-                && (pos + 3 == hits.len() || *hits.get_unchecked(pos + 3) == b' ')
+impl Deref for LcaList {
+    type Target = [Lca];
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.runs
+    }
+}
+
+impl fmt::Display for LcaList {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.runs.is_empty() && self.frame_ends.is_empty() {
+            return f.write_str("0:0");
         }
-    })
+        let mut need_space = false;
+        for (frame_index, frame) in self.frames().enumerate() {
+            if frame_index > 0 {
+                if need_space {
+                    f.write_str(" ")?;
+                }
+                f.write_str("-:-")?;
+                need_space = true;
+            }
+            for run in frame {
+                if need_space {
+                    f.write_str(" ")?;
+                }
+                write!(f, "{run}")?;
+                need_space = true;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn is_zero_kmer_mate(hits: &[u8]) -> bool {
+    let mut non_empty = hits.split(|&b| b == b' ').filter(|token| !token.is_empty());
+    matches!((non_empty.next(), non_empty.next()), (Some(b"0:0"), None))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::LcaList;
+    use super::{Lca, LcaList};
     use crate::error::HitListError;
 
     #[test]
-    fn frame_iteration_preserves_empty_frames_and_mate_relative_error_offsets() {
-        let hits = LcaList::new(b"-:- 562:3 -:- -:- 562:x -:-");
-        let mut frames = hits.frames();
-        assert_eq!(frames.next().unwrap().next(), None);
+    fn parsed_frames_keep_empty_frames_and_run_order() {
+        let hits = LcaList::parse(b"-:- 562:3 -:- -:- A:4 -:-").unwrap();
+        let expected = [Lca::taxon(562, 3).unwrap(), Lca::ambiguous(4).unwrap()];
+        assert_eq!(&hits[..], &expected);
         assert_eq!(
-            frames.next().unwrap().next().unwrap().unwrap().kmer_count(),
-            3
+            hits.frames().collect::<Vec<_>>(),
+            [&[][..], &expected[..1], &[], &expected[1..], &[]]
         );
-        assert_eq!(frames.next().unwrap().next(), None);
+        assert_eq!(hits.to_string(), "-:- 562:3 -:- -:- A:4 -:-");
+    }
+
+    #[test]
+    fn standalone_zero_zero_parses_as_an_empty_list_and_formats_back() {
+        let hits = LcaList::parse(b"0:0").unwrap();
+        assert!(hits.is_empty());
+        assert!(!hits.is_translated());
+        assert_eq!(hits.to_string(), "0:0");
+    }
+
+    #[test]
+    fn invalid_run_offset_counts_spaces_and_frame_markers() {
         assert_eq!(
-            frames.next().unwrap().next(),
-            Some(Err(HitListError::InvalidLca { offset: 18 }))
+            LcaList::parse(b"-:- 562:3 -:- -:- 562:x"),
+            Err(HitListError::InvalidLca { offset: 18 })
         );
-        assert_eq!(frames.next().unwrap().next(), None);
-        assert!(frames.next().is_none());
     }
 }

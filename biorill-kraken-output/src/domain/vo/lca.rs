@@ -1,187 +1,183 @@
-use std::iter::FusedIterator;
-use std::str;
+use std::fmt;
+use std::num::NonZeroU64;
 
 use memchr::memchr;
 
-use crate::error::HitListError;
+use super::parse_positive_u64;
 
 /// The mapping shared by a run of consecutive k-mers.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Mapping<'a> {
-    /// A taxonomy ID in decimal notation.
-    Taxon(&'a str),
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Mapping {
+    /// The taxonomy ID reported for these k-mers.
+    Taxon(u64),
     /// The k-mers contain an ambiguous nucleotide (`A`).
     Ambiguous,
     /// The k-mers have no database hit (`0`).
     NoHit,
 }
 
-/// A run of consecutive k-mers with the same mapping.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Lca<'a> {
-    mapping: Mapping<'a>,
-    kmer_count: u64,
-    marked_unique: bool,
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum LcaMapping {
+    Taxon {
+        taxid: NonZeroU64,
+        marked_unique: bool,
+    },
+    Ambiguous,
+    NoHit,
 }
 
-impl<'a> Lca<'a> {
-    /// The mapping Kraken reported for these k-mers.
-    pub fn mapping(&self) -> &Mapping<'a> {
-        &self.mapping
+/// A nonempty run of consecutive k-mers with the same mapping.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Lca {
+    mapping: LcaMapping,
+    kmer_count: NonZeroU64,
+}
+
+impl Lca {
+    /// Creates a taxon run. Both `taxid` and `kmer_count` must be nonzero.
+    #[inline]
+    pub fn taxon(taxid: u64, kmer_count: u64) -> Option<Self> {
+        Some(Self {
+            mapping: LcaMapping::Taxon {
+                taxid: NonZeroU64::new(taxid)?,
+                marked_unique: false,
+            },
+            kmer_count: NonZeroU64::new(kmer_count)?,
+        })
     }
 
-    /// The number of k-mers in the run.
-    pub fn kmer_count(&self) -> u64 {
-        self.kmer_count
+    /// Creates a taxon run carrying Kraken's unique-minimizer marker (`*`).
+    /// Both `taxid` and `kmer_count` must be nonzero.
+    #[inline]
+    pub fn marked_taxon(taxid: u64, kmer_count: u64) -> Option<Self> {
+        Some(Self {
+            mapping: LcaMapping::Taxon {
+                taxid: NonZeroU64::new(taxid)?,
+                marked_unique: true,
+            },
+            kmer_count: NonZeroU64::new(kmer_count)?,
+        })
     }
 
-    /// Whether Kraken prefixed the taxonomy ID with its unique-minimizer marker (`*`).
-    pub fn is_marked_unique(&self) -> bool {
-        self.marked_unique
+    /// Creates a run of k-mers containing ambiguous nucleotides. `kmer_count` must be nonzero.
+    #[inline]
+    pub fn ambiguous(kmer_count: u64) -> Option<Self> {
+        Some(Self {
+            mapping: LcaMapping::Ambiguous,
+            kmer_count: NonZeroU64::new(kmer_count)?,
+        })
     }
 
-    fn parse(token: &'a [u8]) -> Option<Self> {
+    /// Creates a run of k-mers with no database hit. `kmer_count` must be nonzero.
+    #[inline]
+    pub fn no_hit(kmer_count: u64) -> Option<Self> {
+        Some(Self {
+            mapping: LcaMapping::NoHit,
+            kmer_count: NonZeroU64::new(kmer_count)?,
+        })
+    }
+
+    /// Returns the mapping Kraken reported for these k-mers.
+    #[inline]
+    pub const fn mapping(&self) -> Mapping {
+        match self.mapping {
+            LcaMapping::Taxon { taxid, .. } => Mapping::Taxon(taxid.get()),
+            LcaMapping::Ambiguous => Mapping::Ambiguous,
+            LcaMapping::NoHit => Mapping::NoHit,
+        }
+    }
+
+    /// Returns the positive number of k-mers in the run.
+    #[inline]
+    pub const fn kmer_count(&self) -> u64 {
+        self.kmer_count.get()
+    }
+
+    /// Returns whether Kraken prefixed the taxonomy ID with its unique-minimizer marker.
+    #[inline]
+    pub const fn is_marked_unique(&self) -> bool {
+        matches!(
+            self.mapping,
+            LcaMapping::Taxon {
+                marked_unique: true,
+                ..
+            }
+        )
+    }
+
+    pub(super) fn parse(token: &[u8]) -> Option<Self> {
         let colon = memchr(b':', token)?;
-        // SAFETY: memchr found the colon in token, so both sides lie in token.
+        // SAFETY: memchr found the colon in token, so both slices are in bounds.
         let (label, count) = unsafe {
             (
                 token.get_unchecked(..colon),
                 token.get_unchecked(colon + 1..),
             )
         };
-        let (mapping, marked_unique) = match label {
-            b"A" => (Mapping::Ambiguous, false),
-            b"0" => (Mapping::NoHit, false),
-            _ => {
-                let (id, marked) = match label {
-                    [b'*', id @ ..] => (id, true),
-                    id => (id, false),
-                };
-                if !matches!(id.first(), Some(b'1'..=b'9')) || !id.iter().all(u8::is_ascii_digit) {
-                    return None;
-                }
-                // SAFETY: the ID is nonempty and each byte is an ASCII digit.
-                (
-                    Mapping::Taxon(unsafe { str::from_utf8_unchecked(id) }),
-                    marked,
-                )
-            }
-        };
-        if count.is_empty() {
-            return None;
+        let count = parse_positive_u64(count)?;
+        match label {
+            b"A" => Self::ambiguous(count),
+            b"0" => Self::no_hit(count),
+            [b'*', id @ ..] => Self::marked_taxon(parse_positive_u64(id)?, count),
+            id => Self::taxon(parse_positive_u64(id)?, count),
         }
-        let mut kmer_count = 0u64;
-        for &byte in count {
-            if !byte.is_ascii_digit() {
-                return None;
-            }
-            kmer_count = kmer_count
-                .checked_mul(10)?
-                .checked_add(u64::from(byte - b'0'))?;
-        }
-        Some(Self {
-            mapping,
-            kmer_count,
-            marked_unique,
-        })
     }
 }
 
-/// An iterator over the k-mer mappings of a read or reading frame.
-pub struct Lcas<'a> {
-    remaining: &'a [u8],
-    offset: usize,
-}
-
-impl<'a> Lcas<'a> {
-    pub(super) fn new(remaining: &'a [u8], offset: usize) -> Self {
-        Self { remaining, offset }
-    }
-}
-
-impl<'a> Iterator for Lcas<'a> {
-    type Item = Result<Lca<'a>, HitListError>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        while !self.remaining.is_empty() {
-            let bytes = self.remaining;
-            let offset = self.offset;
-            let token = if let Some(space) = memchr(b' ', bytes) {
-                // SAFETY: memchr found an in-bounds delimiter. Consume it and
-                // keep the remainder for the next call, including after errors.
-                unsafe {
-                    self.remaining = bytes.get_unchecked(space + 1..);
-                    self.offset += space + 1;
-                    bytes.get_unchecked(..space)
-                }
-            } else {
-                self.remaining = &[];
-                bytes
-            };
-            if !token.is_empty() && token != b"-:-" {
-                return Some(Lca::parse(token).ok_or(HitListError::InvalidLca { offset }));
-            }
+impl fmt::Display for Lca {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.mapping {
+            LcaMapping::Taxon {
+                taxid,
+                marked_unique: true,
+            } => write!(f, "*{taxid}:{}", self.kmer_count),
+            LcaMapping::Taxon {
+                taxid,
+                marked_unique: false,
+            } => write!(f, "{taxid}:{}", self.kmer_count),
+            LcaMapping::Ambiguous => write!(f, "A:{}", self.kmer_count),
+            LcaMapping::NoHit => write!(f, "0:{}", self.kmer_count),
         }
-        None
     }
 }
-
-impl FusedIterator for Lcas<'_> {}
 
 #[cfg(test)]
 mod tests {
-    use super::{Lcas, Mapping};
-    use crate::error::HitListError;
+    use super::{Lca, Mapping};
 
     #[test]
-    fn the_example_hit_list_decodes_to_five_runs() {
-        let runs = Lcas::new(b"562:13 561:4 A:31 0:1 562:3", 0)
-            .map(|run| {
-                let run = run.unwrap();
-                (run.mapping, run.kmer_count)
-            })
-            .collect::<Vec<_>>();
+    fn parses_the_largest_taxid_and_count_with_a_unique_marker() {
+        let run = Lca::parse(b"*18446744073709551615:18446744073709551615").unwrap();
+        assert_eq!(run.mapping(), Mapping::Taxon(u64::MAX));
+        assert_eq!(run.kmer_count(), u64::MAX);
+        assert!(run.is_marked_unique());
         assert_eq!(
-            runs,
-            [
-                (Mapping::Taxon("562"), 13),
-                (Mapping::Taxon("561"), 4),
-                (Mapping::Ambiguous, 31),
-                (Mapping::NoHit, 1),
-                (Mapping::Taxon("562"), 3)
-            ]
+            run.to_string(),
+            "*18446744073709551615:18446744073709551615"
         );
     }
 
     #[test]
-    fn invalid_counts_and_mappings_fail_at_the_current_token() {
-        for invalid in [
-            "562:x",
-            "562:+1",
-            "562:",
-            ":1",
-            "562:18446744073709551616",
-            "bad:3",
-            "562:3:1",
+    fn invalid_ids_and_zero_or_non_canonical_counts_are_rejected() {
+        for input in [
+            b"02:1".as_slice(),
+            b"*0:1",
+            b"0:0",
+            b"2:0",
+            b"A:0",
+            b"2:01",
+            b"0:+1",
+            b":2",
+            b"A:",
+            b"1:2:3",
+            b"18446744073709551616:1",
+            b"A:18446744073709551616",
         ] {
-            let text = format!("2:1 {invalid} A:4");
-            let mut it = Lcas::new(text.as_bytes(), 0);
-            assert_eq!(it.next().unwrap().unwrap().kmer_count(), 1);
-            assert_eq!(it.next(), Some(Err(HitListError::InvalidLca { offset: 4 })));
-            assert_eq!(it.next().unwrap().unwrap().mapping(), &Mapping::Ambiguous);
+            assert_eq!(Lca::parse(input), None, "input {input:?}");
         }
-    }
-
-    #[test]
-    fn marked_taxon_borrows_its_decimal_id() {
-        let input = b"*562:18446744073709551615";
-        let run = Lcas::new(input, 0).next().unwrap().unwrap();
-        assert!(run.is_marked_unique());
-        let Mapping::Taxon(id) = run.mapping() else {
-            panic!("expected a taxon")
-        };
-        assert_eq!(*id, "562");
-        assert_eq!(id.as_ptr(), input[1..].as_ptr());
-        assert_eq!(run.kmer_count(), u64::MAX);
+        assert_eq!(Lca::taxon(0, 1), None);
+        assert_eq!(Lca::taxon(1, 0), None);
+        assert_eq!(Lca::ambiguous(0), None);
+        assert_eq!(Lca::no_hit(0), None);
     }
 }

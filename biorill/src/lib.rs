@@ -51,7 +51,7 @@ pub use biorill_kraken_report as kraken_report;
 ///
 /// let mut reader = KrakenOutputReader::new(b"U\tr1\t0\t42\t0:8\n".as_slice());
 /// let fields = reader.borrowed_fields()?.unwrap();
-/// assert_eq!(fields.try_str_fields()?.seqid(), "r1");
+/// assert_eq!(fields.seqid, b"r1");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub use biorill_kraken_output as kraken_output;
