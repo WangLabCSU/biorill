@@ -29,8 +29,12 @@ impl ReadingState {
             .offset
             .checked_add(len as u64)
             .ok_or(FastaReadError::OffsetOverflow)?;
-        self.scanned = 0;
-        self.record = RecordState::default();
+        if self.scanned != 0 {
+            self.scanned = 0;
+            self.record = RecordState::default();
+        }
+        debug_assert_eq!(self.record.header_end, 0);
+        debug_assert_eq!(self.record.sequence_start, 0);
         Ok(())
     }
 }
@@ -71,25 +75,30 @@ impl FastaParser {
     ) -> Result<ParsingStep, FastaParseError> {
         debug_assert!(state.scanned <= buf.len(), "pending buffer was shortened");
 
-        // `sequence_start == 0` is a sentinel meaning we are still looking for the end of
-        // the header line (once a header's '\n' is found, even `b">\n"` sets `sequence_start >= 2`).
-        // Nonzero means the header is already parsed, so resume scanning the sequence body.
-        if state.record.sequence_start != 0 {
-            return Ok(self.parse_sequence(buf, state));
-        }
-
-        // Header phase (`sequence_start == 0`): scan for the first '\n' to complete the line,
-        // which may be a '>' header, a leading blank line, or an invalid line.
-        debug_assert_eq!(state.record.header_end, 0);
-        debug_assert_eq!(state.record.sequence_start, 0);
-        // SAFETY: `state.scanned <= buf.len()` (starts at 0 and the reader keeps the pending
-        // bytes across refills and retryable read errors, asserted above).
-        let tail = unsafe { buf.get_unchecked(state.scanned..) };
-        let Some(pos) = memchr(b'\n', tail) else {
-            state.scanned = buf.len();
-            return Ok(ParsingStep::NeedMore);
+        // Fast path: `scanned == 0` implies no refill happened for this record yet,
+        // so `record` is also zeroed and we can scan directly from index 0.
+        let lf = if state.scanned == 0 {
+            debug_assert_eq!(state.record.header_end, 0);
+            debug_assert_eq!(state.record.sequence_start, 0);
+            let Some(lf) = memchr(b'\n', buf) else {
+                state.scanned = buf.len();
+                return Ok(ParsingStep::NeedMore);
+            };
+            lf
+        } else {
+            if state.record.sequence_start != 0 {
+                return Ok(self.parse_sequence(buf, state));
+            }
+            debug_assert_eq!(state.record.header_end, 0);
+            // SAFETY: `state.scanned <= buf.len()` (starts at 0 and the reader keeps the pending
+            // bytes across refills and retryable read errors, asserted above).
+            let tail = unsafe { buf.get_unchecked(state.scanned..) };
+            let Some(pos) = memchr(b'\n', tail) else {
+                state.scanned = buf.len();
+                return Ok(ParsingStep::NeedMore);
+            };
+            state.scanned + pos
         };
-        let lf = state.scanned + pos;
 
         // Strip a preceding '\r' for CRLF line endings so `header_end..sequence_start`
         // covers the full terminator (1 byte for `\n`, 2 bytes for `\r\n`).
