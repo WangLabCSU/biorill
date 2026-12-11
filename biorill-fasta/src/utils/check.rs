@@ -1,7 +1,7 @@
 use std::sync::LazyLock;
 
 use bytesetscan::shufti::Shufti;
-use memchr::{memchr, memchr2, memmem};
+use memchr::{memchr, memchr2};
 
 use crate::error::{FastaError, FormatError};
 
@@ -65,23 +65,17 @@ pub(crate) fn check_seq(sequence: &[u8]) -> Result<(), FormatError> {
 #[inline(always)]
 fn find_header_marker(sequence: &[u8]) -> Option<usize> {
     // Fast path: most valid sequences contain no '>' at all, so a single-byte scan exits early.
-    let first = memchr(b'>', sequence)?;
-    // A '>' at index 0 or right after '\n' starts a new header line.
-    // SAFETY: memchr found b'>' at `first`, so `first < sequence.len()`;
-    // when `first > 0`, `first - 1 < sequence.len()`.
-    if first == 0 || unsafe { *sequence.get_unchecked(first - 1) } == b'\n' {
-        return Some(first);
+    let mut cursor = 0;
+    while let Some(pos) = memchr(b'>', unsafe { sequence.get_unchecked(cursor..) }) {
+        let gt = cursor + pos;
+        // A '>' at index 0 or right after '\n' starts a new header line.
+        // SAFETY: `memchr` found `b'>'` at `gt < sequence.len()`; when `gt > 0`, `gt - 1 < sequence.len()`.
+        if gt == 0 || unsafe { *sequence.get_unchecked(gt - 1) } == b'\n' {
+            return Some(gt);
+        }
+        cursor = gt + 1;
     }
-
-    // The first '>' is mid-line (not at index 0 and not after '\n'). Any later '>'
-    // starts a header only if preceded by '\n' (e.g. `b"A>B\n>next"`).
-    static LINE_MARKER: LazyLock<memmem::Finder<'static>> =
-        LazyLock::new(|| memmem::Finder::new(b"\n>"));
-    let start = first + 1;
-    // SAFETY: `first < sequence.len()`, so `start = first + 1 <= sequence.len()`.
-    let tail = unsafe { sequence.get_unchecked(start..) };
-    // `pair` indexes the '\n' in `tail`, so `+ 1` points at the offending '>'.
-    LINE_MARKER.find(tail).map(|pair| start + pair + 1)
+    None
 }
 
 #[inline(always)]

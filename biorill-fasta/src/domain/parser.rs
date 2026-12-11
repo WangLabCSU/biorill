@@ -1,6 +1,4 @@
-use std::sync::LazyLock;
-
-use memchr::{memchr, memmem};
+use memchr::memchr;
 use stringbytes::AsBytes;
 
 use super::vo::{FastaEntry, RecordLayout};
@@ -25,6 +23,7 @@ impl ReadingState {
     }
 
     /// Advances the input offset by `len` bytes and resets scan state for the next record or line.
+    #[inline(always)]
     pub(crate) fn consume(&mut self, len: usize) -> Result<(), FastaReadError> {
         self.offset = self
             .offset
@@ -62,8 +61,9 @@ pub(crate) struct ParsedRecord {
 
 impl FastaParser {
     // Scans `buf` from `state.scanned` for a complete record, skipping leading blank lines.
-    // When `NeedMore` is returned, the caller must keep the unread bytes in `buf` and append
+    // When `NeedMore` is returned, the caller must keep the pending bytes in `buf` and append
     // new input at the end before calling `parse` again.
+    #[inline(always)]
     pub(crate) fn parse(
         &self,
         buf: &[u8],
@@ -75,18 +75,6 @@ impl FastaParser {
         // the header line (once a header's '\n' is found, even `b">\n"` sets `sequence_start >= 2`).
         // Nonzero means the header is already parsed, so resume scanning the sequence body.
         if state.record.sequence_start != 0 {
-            // Fast path across refills: skip chunks with no '>' via single-byte `memchr`.
-            // Leave `state.scanned` at the found '>' so `parse_sequence` can inspect the
-            // preceding byte (`state.scanned - 1`) for '\n', even when a refill splits `\n>`
-            // across reads (e.g. `b">r\nAC\n"` followed by `b">next\n"`).
-            // SAFETY: `state.scanned <= buf.len()` because the reader keeps all pending bytes
-            // across refills (asserted above).
-            let tail = unsafe { buf.get_unchecked(state.scanned..) };
-            let Some(pos) = memchr(b'>', tail) else {
-                state.scanned = buf.len();
-                return Ok(ParsingStep::NeedMore);
-            };
-            state.scanned += pos;
             return Ok(self.parse_sequence(buf, state));
         }
 
@@ -94,7 +82,7 @@ impl FastaParser {
         // which may be a '>' header, a leading blank line, or an invalid line.
         debug_assert_eq!(state.record.header_end, 0);
         debug_assert_eq!(state.record.sequence_start, 0);
-        // SAFETY: `state.scanned <= buf.len()` (starts at 0 and the reader keeps the unread
+        // SAFETY: `state.scanned <= buf.len()` (starts at 0 and the reader keeps the pending
         // bytes across refills and retryable read errors, asserted above).
         let tail = unsafe { buf.get_unchecked(state.scanned..) };
         let Some(pos) = memchr(b'\n', tail) else {
@@ -128,31 +116,32 @@ impl FastaParser {
                 String::from_utf8_lossy(header).into_owned(),
             ));
         }
-        // Header is valid; save its bounds only now so an error above leaves `state` unchanged for retries.
+
+        // Fast path: scan directly from `sequence_start` without touching `state.record`
+        // unless the record spans a refill.
+        if let Some(consumed) = find_next_record_start(buf, sequence_start) {
+            return Ok(ParsingStep::Complete(ParsedRecord {
+                consumed,
+                layout: RecordLayout {
+                    header_end,
+                    sequence_start,
+                },
+            }));
+        }
+
+        // Sequence continues past `buf`: save header bounds so refills resume scanning the body.
         state.record = RecordState {
             header_end,
             sequence_start,
         };
-        state.scanned = sequence_start;
-        Ok(self.parse_sequence(buf, state))
+        state.scanned = buf.len();
+        Ok(ParsingStep::NeedMore)
     }
 
     fn parse_sequence(&self, buf: &[u8], state: &mut ReadingState) -> ParsingStep {
-        static NEXT_HEADER: LazyLock<memmem::Finder<'static>> =
-            LazyLock::new(|| memmem::Finder::new(b"\n>"));
-
-        // Step back one byte so `NEXT_HEADER` (`b"\n>"`) can match when:
-        // - the record has an empty sequence right after the header's '\n' (e.g. `b">a\n>b\n"`), or
-        // - a refill splits `b"\n>"` across reads (`b">a\nAC\n"` then `b">b\n"`).
-        let start = state.scanned - 1;
-        // SAFETY: `state.scanned` is at least `sequence_start` (>= 2) and at most `buf.len()`,
-        // so `1 <= start < buf.len()`.
-        let tail = unsafe { buf.get_unchecked(start..) };
-        if let Some(lf) = NEXT_HEADER.find(tail) {
-            // `start + lf` is the '\n' right before the next record's '>'. Include that '\n'
-            // in this record (`+ 1`) and leave the next '>' at byte 0 of the unread buffer.
+        if let Some(consumed) = find_next_record_start(buf, state.scanned) {
             return ParsingStep::Complete(ParsedRecord {
-                consumed: start + lf + 1,
+                consumed,
                 layout: RecordLayout {
                     header_end: state.record.header_end,
                     sequence_start: state.record.sequence_start,
@@ -165,6 +154,8 @@ impl FastaParser {
     }
 
     /// Finishes parsing the remaining buffered bytes after the underlying reader hits EOF.
+    #[cold]
+    #[inline(never)]
     pub(crate) fn parse_eof(
         &self,
         buf: &[u8],
@@ -227,6 +218,36 @@ impl ParsedRecord {
         // and the caller guarantees `buf.as_bytes()` holds those exact `self.len()` bytes.
         unsafe { FastaEntry::from_parsed(buf, self.layout) }
     }
+}
+
+// Finds the byte offset of the next `'>'` that begins a line (`buf[gt - 1] == b'\n'`)
+// starting at `cursor >= 2`. Because `'>'` almost never appears inside sequence data,
+// single-byte `memchr(b'>')` hits the next record boundary on the first match.
+#[inline(always)]
+fn find_next_record_start(buf: &[u8], cursor: usize) -> Option<usize> {
+    debug_assert!(cursor >= 2 && cursor <= buf.len());
+    // SAFETY: `cursor <= buf.len()`, and `memchr` returns `pos < buf.len() - cursor`,
+    // so `gt = cursor + pos` satisfies `2 <= gt < buf.len()` and `gt - 1` is in bounds.
+    let pos = memchr(b'>', unsafe { buf.get_unchecked(cursor..) })?;
+    let gt = cursor + pos;
+    if unsafe { *buf.get_unchecked(gt - 1) } == b'\n' {
+        return Some(gt);
+    }
+    find_next_record_start_cold(buf, gt + 1)
+}
+
+#[cold]
+#[inline(never)]
+fn find_next_record_start_cold(buf: &[u8], mut cursor: usize) -> Option<usize> {
+    while let Some(pos) = memchr(b'>', unsafe { buf.get_unchecked(cursor..) }) {
+        let gt = cursor + pos;
+        // SAFETY: `cursor >= 3` and `gt < buf.len()`, so `gt - 1` is in bounds.
+        if unsafe { *buf.get_unchecked(gt - 1) } == b'\n' {
+            return Some(gt);
+        }
+        cursor = gt + 1;
+    }
+    None
 }
 
 #[cfg(test)]
