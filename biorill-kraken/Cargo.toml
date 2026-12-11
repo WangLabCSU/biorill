@@ -9,16 +9,16 @@ description = "Read, edit, and write Kraken taxonomic reports and per-read class
 
 [features]
 default = ["report", "output"]
-report = ["dep:leftover", "dep:memchr", "dep:rustc-hash", "dep:stringbytes"]
-output = ["dep:bytes", "dep:bytesreader", "dep:memchr", "dep:stringbytes", "stringbytes/bytes"]
+report = ["dep:leftover", "dep:memchr", "dep:rustc-hash"]
+output = ["dep:bytes", "dep:bytesreader", "dep:memchr", "stringbytes/bytes"]
 nightly = ["bytesreader?/nightly"]
-simdutf8 = ["stringbytes?/simd"]
+simdutf8 = ["stringbytes/simd"]
 
 [dependencies]
 thiserror.workspace = true
+stringbytes.workspace = true
 memchr = { workspace = true, optional = true }
 leftover = { version = "0.0.3", optional = true }
 rustc-hash = { version = "2.1.*", optional = true }
 bytesreader = { workspace = true, optional = true }
 bytes = { workspace = true, optional = true }
-stringbytes = { workspace = true, optional = true }

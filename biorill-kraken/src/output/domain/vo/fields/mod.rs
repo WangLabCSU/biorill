@@ -19,8 +19,8 @@ use crate::output::error::{FieldFromUtf8Error, FieldUtf8Error, KrakenOutputError
 /// `status`, `taxon`'s numeric ID, and read length(s) inside [`Hits`] are stored directly as
 /// typed values so single/paired parity is upheld by construction and lightweight columns can
 /// be inspected or edited without formatting or reparsing text. Only the variable-length text
-/// payloads (`seqid`, any `--use-names` taxon name, and unparsed hits in [`Hits::Raw`]) are
-/// parameterized over storage `T`.
+/// payloads (`seqid`, any `--use-names` [`TaxonTerm`](crate::TaxonTerm), and unparsed hits in
+/// [`Hits::Raw`]) are parameterized over storage `T`.
 ///
 /// Obtain editable fields from a [`KrakenOutputEntry`](crate::output::KrakenOutputEntry) via
 /// [`KrakenOutputEntry::try_fields`](crate::output::KrakenOutputEntry::try_fields) or
@@ -93,7 +93,12 @@ impl<T> KrakenOutputFields<T> {
     where
         T: Deref,
     {
-        self.as_ref().map_fields(Deref::deref)
+        KrakenOutputFields {
+            status: self.status,
+            seqid: self.seqid.deref(),
+            taxon: self.taxon.as_deref(),
+            hits: self.hits.as_deref(),
+        }
     }
 
     /// Converts the text payloads to copy-on-write storage without copying decoded hit lists.
@@ -103,15 +108,25 @@ impl<T> KrakenOutputFields<T> {
     where
         T: IntoCow + 'a,
     {
-        self.map_fields(IntoCow::into_cow)
+        KrakenOutputFields {
+            status: self.status,
+            seqid: self.seqid.into_cow(),
+            taxon: self.taxon.into_cow(),
+            hits: self.hits.into_cow(),
+        }
     }
 
+    /// Maps the underlying storage of every text payload without re-validating `taxon`'s term.
+    ///
+    /// # Safety
+    /// `map` must preserve the exact underlying byte sequence of each payload.
     #[inline]
-    fn map_fields<U>(self, map: impl Fn(T) -> U) -> KrakenOutputFields<U> {
+    unsafe fn map_fields<U>(self, map: impl Fn(T) -> U) -> KrakenOutputFields<U> {
         KrakenOutputFields {
             status: self.status,
             seqid: map(self.seqid),
-            taxon: self.taxon.map_term(&map),
+            // SAFETY: The caller guarantees `map` preserves the term's byte sequence.
+            taxon: unsafe { self.taxon.map_term(&map) },
             hits: self.hits.map_raw(map),
         }
     }
@@ -129,15 +144,17 @@ impl<T: AsBytes> KrakenOutputFields<T> {
         self.check_consistency()
     }
 
-    /// Checks that all text payloads satisfy Kraken output TSV framing (no tabs or line feeds,
-    /// nonempty taxon name if present, and no trailing carriage return in a raw hit list).
+    /// Checks that all text payloads satisfy Kraken output TSV framing (no tabs or line feeds
+    /// in `seqid`, any taxon name, or a raw hit list, and no trailing carriage return in a raw
+    /// hit list).
     ///
     /// # Errors
-    /// Returns [`KrakenOutputError::Format`] or [`KrakenOutputError::EmptyTerm`]
-    /// for the first formatting violation.
+    /// Returns [`KrakenOutputError::Format`] for the first formatting violation.
     pub fn check_format(&self) -> Result<(), KrakenOutputError> {
         check::check_column("seqid", self.seqid.as_bytes())?;
-        self.taxon.check_format()?;
+        if let Some(term) = self.taxon.term() {
+            check::check_column("term", term.as_bytes())?;
+        }
         if let Some(raw) = self.hits.as_raw() {
             check::check_last_column("hitlist", raw.as_bytes())?;
         }
@@ -196,31 +213,36 @@ impl<T: AsBytes> KrakenOutputFields<T> {
     /// Decoded [`Hits::Single`] and [`Hits::Paired`] lists are cloned.
     #[inline]
     pub fn as_byte_slice_fields(&self) -> KrakenOutputFields<&[u8]> {
-        self.as_ref().map_fields(T::as_bytes)
+        // SAFETY: `T::as_bytes` borrows the exact underlying bytes.
+        unsafe { self.as_ref().map_fields(T::as_bytes) }
     }
 
     /// Converts the text payloads to owned byte vectors, reusing allocations where possible.
     #[inline]
     pub fn into_byte_vec_fields(self) -> KrakenOutputFields<Vec<u8>> {
-        self.map_fields(AsBytes::into_bytes)
+        // SAFETY: `AsBytes::into_bytes` preserves the exact underlying bytes.
+        unsafe { self.map_fields(AsBytes::into_bytes) }
     }
 
     /// Converts the text payloads to boxed byte slices. Excess capacity may be released.
     #[inline]
     pub fn into_boxed_slice_fields(self) -> KrakenOutputFields<Box<[u8]>> {
-        self.map_fields(|value| value.into_bytes().into_boxed_slice())
+        // SAFETY: Converting to `Box<[u8]>` preserves the exact underlying bytes.
+        unsafe { self.map_fields(|value| value.into_bytes().into_boxed_slice()) }
     }
 
     /// Converts the text payloads to shared [`Bytes`].
     #[inline]
     pub fn into_bytes_fields(self) -> KrakenOutputFields<Bytes> {
-        self.map_fields(|value| Bytes::from(value.into_bytes()))
+        // SAFETY: Converting to `Bytes` preserves the exact underlying bytes.
+        unsafe { self.map_fields(|value| Bytes::from(value.into_bytes())) }
     }
 
     /// Converts the text payloads to owned mutable [`BytesMut`].
     #[inline]
     pub fn into_bytes_mut_fields(self) -> KrakenOutputFields<BytesMut> {
-        self.map_fields(|value| BytesMut::from(Bytes::from(value.into_bytes())))
+        // SAFETY: Converting to `BytesMut` preserves the exact underlying bytes.
+        unsafe { self.map_fields(|value| BytesMut::from(Bytes::from(value.into_bytes()))) }
     }
 
     /// Borrows the text payloads as UTF-8 text.
@@ -231,11 +253,14 @@ impl<T: AsBytes> KrakenOutputFields<T> {
     /// Returns [`FieldUtf8Error`] for the first invalid text field.
     #[inline]
     pub fn try_str_fields(&self) -> Result<KrakenOutputFields<&str>, FieldUtf8Error> {
-        self.as_ref().try_map_fields(|field, value| {
-            value
-                .try_borrow_str()
-                .map_err(|source| FieldUtf8Error { field, source })
-        })
+        // SAFETY: `try_borrow_str` borrows the exact underlying bytes as `&str`.
+        unsafe {
+            self.as_ref().try_map_fields(|field, value| {
+                value
+                    .try_borrow_str()
+                    .map_err(|source| FieldUtf8Error { field, source })
+            })
+        }
     }
 
     /// Converts the text payloads to owned strings, reusing allocations where possible.
@@ -247,21 +272,30 @@ impl<T: AsBytes> KrakenOutputFields<T> {
     pub fn try_into_string_fields(
         self,
     ) -> Result<KrakenOutputFields<String>, FieldFromUtf8Error<T>> {
-        self.try_map_fields(|field, value| {
-            value
-                .try_into_string()
-                .map_err(|source| FieldFromUtf8Error { field, source })
-        })
+        // SAFETY: `try_into_string` preserves the exact underlying bytes as `String`.
+        unsafe {
+            self.try_map_fields(|field, value| {
+                value
+                    .try_into_string()
+                    .map_err(|source| FieldFromUtf8Error { field, source })
+            })
+        }
     }
 
-    fn try_map_fields<U, E>(
+    /// Fallibly maps the underlying storage of every text payload without re-validating
+    /// `taxon`'s term.
+    ///
+    /// # Safety
+    /// On `Ok`, `map` must preserve the exact underlying byte sequence of each payload.
+    unsafe fn try_map_fields<U, E>(
         self,
         map: impl Fn(&'static str, T) -> Result<U, E>,
     ) -> Result<KrakenOutputFields<U>, E> {
         Ok(KrakenOutputFields {
             status: self.status,
             seqid: map("seqid", self.seqid)?,
-            taxon: self.taxon.try_map_term(|term| map("term", term))?,
+            // SAFETY: The caller guarantees `map` preserves the term's byte sequence.
+            taxon: unsafe { self.taxon.try_map_term(|term| map("term", term)) }?,
             hits: self.hits.try_map_raw(|raw| map("hitlist", raw))?,
         })
     }
@@ -272,13 +306,15 @@ impl<T: AsStr> KrakenOutputFields<T> {
     /// Decoded [`Hits::Single`] and [`Hits::Paired`] lists are cloned.
     #[inline]
     pub fn as_str_fields(&self) -> KrakenOutputFields<&str> {
-        self.as_ref().map_fields(AsStr::as_str)
+        // SAFETY: `AsStr::as_str` borrows the exact underlying bytes.
+        unsafe { self.as_ref().map_fields(AsStr::as_str) }
     }
 
     /// Converts the text payloads to owned strings without checking UTF-8 again.
     #[inline]
     pub fn into_string_fields(self) -> KrakenOutputFields<String> {
-        self.map_fields(AsStr::into_string)
+        // SAFETY: `AsStr::into_string` preserves the exact underlying bytes.
+        unsafe { self.map_fields(AsStr::into_string) }
     }
 }
 
@@ -305,7 +341,7 @@ mod tests {
     use crate::output::{
         Hits, KrakenOutputFields, KrakenOutputReader, Lca, LcaList, ReadLength, Status, TaxonLabel,
     };
-    use crate::Taxid;
+    use crate::{Taxid, TaxonTerm};
 
     #[test]
     fn editing_with_cow_leaves_raw_hits_borrowed_and_unparsed() {
@@ -344,7 +380,10 @@ mod tests {
             panic!("expected paired hits");
         }
         assert_eq!(fields.hits.length(), ReadLength::Paired(100, 96));
-        fields.taxon = TaxonLabel::with_term(Cow::Borrowed(b"E. coli"), Taxid::new(562));
+        fields.taxon = TaxonLabel::with_term(
+            TaxonTerm::new(Cow::Borrowed(b"E. coli".as_slice())).unwrap(),
+            Taxid::new(562),
+        );
         fields.check().unwrap();
 
         let mut out = Vec::new();
@@ -370,7 +409,7 @@ mod tests {
         let fields = KrakenOutputFields::new(
             Status::Classified,
             "read42",
-            TaxonLabel::with_term("E. coli", ecoli),
+            TaxonLabel::with_term(TaxonTerm::new("E. coli").unwrap(), ecoli),
             Hits::Paired(
                 (98, LcaList::from_runs([Lca::taxon(ecoli, 13).unwrap()])),
                 (
@@ -394,8 +433,9 @@ mod tests {
         let fields = KrakenOutputFields::<Vec<u8>>::try_from_entry(entry)
             .unwrap()
             .try_into_string_fields()
-            .unwrap()
-            .map_fields(Rc::new);
+            .unwrap();
+        // SAFETY: `Rc::new` wraps each `String` without altering its bytes.
+        let fields = unsafe { fields.map_fields(Rc::new) };
         let seqid = &fields.seqid;
         assert_eq!(fields.as_byte_slice_fields().seqid.as_ptr(), seqid.as_ptr());
         assert_eq!(
@@ -426,7 +466,7 @@ mod tests {
         let bad_term = KrakenOutputFields::new(
             Status::Classified,
             b"ok".to_vec(),
-            TaxonLabel::with_term(b"b\xff".to_vec(), Taxid::new(2)),
+            TaxonLabel::with_term(TaxonTerm::new(b"b\xff".to_vec()).unwrap(), Taxid::new(2)),
             Hits::Raw(ReadLength::Single(10), b"2:5".to_vec()),
         );
         let term_err = bad_term.try_str_fields().unwrap_err();
@@ -449,7 +489,7 @@ mod tests {
         let mut fields = KrakenOutputFields::new(
             Status::Classified,
             "r\t1",
-            TaxonLabel::with_term("Bacteria", Taxid::new(2)),
+            TaxonLabel::with_term(TaxonTerm::new("Bacteria").unwrap(), Taxid::new(2)),
             Hits::Raw(ReadLength::Single(10), "2:5"),
         );
         assert_eq!(
@@ -460,7 +500,7 @@ mod tests {
             }))
         );
         fields.seqid = "r1";
-        fields.taxon = TaxonLabel::with_term("Bad\nName", Taxid::new(2));
+        fields.taxon = TaxonLabel::with_term(TaxonTerm::new("Bad\nName").unwrap(), Taxid::new(2));
         assert_eq!(
             fields.check_format(),
             Err(KrakenOutputError::Format(FormatError::UnexpectedLineFeed {
@@ -468,9 +508,14 @@ mod tests {
                 index: 3,
             }))
         );
-        fields.taxon = TaxonLabel::with_term("", Taxid::new(2));
-        assert_eq!(fields.check_format(), Err(KrakenOutputError::EmptyTerm));
-
+        fields.taxon = TaxonLabel::with_term(TaxonTerm::new("Bad\tName").unwrap(), Taxid::new(2));
+        assert_eq!(
+            fields.check_format(),
+            Err(KrakenOutputError::Format(FormatError::UnexpectedTab {
+                field: "term",
+                index: 3,
+            }))
+        );
         fields.taxon = TaxonLabel::new(Taxid::new(2));
         fields.hits = Hits::Raw(ReadLength::Single(10), "2:5\r");
         assert_eq!(

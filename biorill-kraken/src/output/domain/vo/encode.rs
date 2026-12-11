@@ -122,7 +122,7 @@ fn encode_taxon_label<S: Sink, T: AsBytes>(
     sink: &mut S,
 ) -> Result<(), S::Err> {
     if let Some(term) = label.term() {
-        sink.push_slice(term)?;
+        sink.push_slice(term.as_bytes())?;
         sink.push_slice(b" (taxid ")?;
         sink.push_u64(label.taxid().as_u64())?;
         sink.push_byte(b')')
@@ -225,7 +225,7 @@ fn taxon_label_encoded_len<T: AsBytes>(label: &TaxonLabel<T>) -> usize {
     let digits = decimal_len(label.taxid().as_u64());
     match label.term() {
         // `term` + ` (taxid ` (8 bytes) + digits + `)` (1 byte)
-        Some(term) => term.len() + 9 + digits,
+        Some(term) => term.as_bytes().len() + 9 + digits,
         None => digits,
     }
 }
@@ -327,7 +327,7 @@ mod tests {
 
     use super::fields_encoded_len;
     use crate::output::{Hits, KrakenOutputFields, Lca, LcaList, ReadLength, Status, TaxonLabel};
-    use crate::Taxid;
+    use crate::{Taxid, TaxonTerm};
 
     #[test]
     fn fields_encoders_reserve_exact_length_for_typed_and_raw_hits() {
@@ -335,7 +335,7 @@ mod tests {
         let fields = KrakenOutputFields::new(
             Status::Classified,
             "read1",
-            TaxonLabel::with_term("Escherichia coli", ecoli),
+            TaxonLabel::with_term(TaxonTerm::new("Escherichia coli").unwrap(), ecoli),
             Hits::Paired(
                 (
                     98,
@@ -365,7 +365,7 @@ mod tests {
         let raw_fields = KrakenOutputFields::new(
             Status::Classified,
             "read1",
-            TaxonLabel::with_term("Escherichia coli", ecoli),
+            TaxonLabel::with_term(TaxonTerm::new("Escherichia coli").unwrap(), ecoli),
             Hits::Raw(ReadLength::Paired(98, 94), "*562:13 |:| -:- A:4 0:2"),
         );
         let mut bytes_buf = BytesMut::new();

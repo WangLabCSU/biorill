@@ -2,10 +2,11 @@ use std::borrow::Cow;
 use std::fmt;
 
 use rustc_hash::FxHashSet as HashSet;
+use stringbytes::AsStr;
 use thiserror::Error;
 
 use super::vo::{KrakenReportEntry, Rank, Taxon, TaxonLevel};
-use crate::{Taxid, TaxidParseError};
+use crate::{Taxid, TaxidParseError, TaxonTerm};
 
 /// Taxa considered when matching a report entry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -120,6 +121,13 @@ impl From<TaxonLevel> for TaxonSpec {
     #[inline]
     fn from(value: TaxonLevel) -> Self {
         Self(TaxonSpecInner::TaxonLevel(value))
+    }
+}
+
+impl<T: AsStr> From<TaxonTerm<T>> for TaxonSpec {
+    #[inline]
+    fn from(value: TaxonTerm<T>) -> Self {
+        Self(TaxonSpecInner::TaxonTerm(value.into_inner().into_string()))
     }
 }
 
@@ -259,7 +267,7 @@ mod tests {
         EntrySpec, EntrySpecScope, Taxon, TaxonLevel, TaxonSpec, TaxonSpecInner,
         TaxonSpecParseError, TaxonSpecParseErrorKind,
     };
-    use crate::{Taxid, TaxidParseError};
+    use crate::{Taxid, TaxidParseError, TaxonTerm};
 
     #[test]
     fn entry_selection_includes_entries_without_conditions() {
@@ -328,7 +336,7 @@ mod tests {
             Taxon::new(
                 level.parse::<TaxonLevel>().unwrap(),
                 Taxid::parse(taxid.as_bytes()).unwrap(),
-                term.to_owned(),
+                TaxonTerm::new(term.to_owned()).unwrap(),
             )
         });
         KrakenReportEntry::new(100.0, 4, 4, None, species, vec![bacteria, genus])
@@ -491,7 +499,7 @@ mod tests {
         let taxon = Taxon::new(
             "D".parse::<TaxonLevel>().unwrap(),
             Taxid::new(2),
-            "Bacteria".to_owned(),
+            TaxonTerm::new("Bacteria".to_owned()).unwrap(),
         );
 
         for (label, expected) in [
@@ -537,7 +545,7 @@ mod tests {
             let taxon = Taxon::new(
                 rank.parse::<TaxonLevel>().unwrap(),
                 Taxid::new(10),
-                name.to_owned(),
+                TaxonTerm::new(name.to_owned()).unwrap(),
             );
             assert_eq!(key.is_satisfied_by(&taxon), expected, "{rank}__{name}");
         }
@@ -547,7 +555,7 @@ mod tests {
         Taxon::new(
             level.parse::<TaxonLevel>().unwrap(),
             Taxid::new(10),
-            term.into(),
+            TaxonTerm::new(term.to_owned()).unwrap(),
         )
     }
 

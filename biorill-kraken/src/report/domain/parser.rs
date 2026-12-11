@@ -6,7 +6,7 @@ use memchr::{memchr, memchr_iter};
 use stringbytes::{AsBytes, Utf8Error};
 
 use super::vo::{KrakenReportEntry, Taxon, TaxonLevel, TaxonLevelParseError};
-use crate::{Taxid, TaxidParseError};
+use crate::{Taxid, TaxidParseError, TaxonTerm};
 
 /// A path through consecutive levels of the taxonomic hierarchy.
 struct LineagePath {
@@ -266,13 +266,11 @@ impl KrakenReportParser {
             return Err(EntryFailure::MissingTaxonName.into());
         }
         let term = Self::parse_text(term, "taxonomic name")?;
+        // SAFETY: `term` was checked to be nonempty above.
+        let term = unsafe { TaxonTerm::new_unchecked(term.to_owned()) };
 
         // Validate the taxonomic level and taxid before changing ancestry.
-        let taxon = Taxon::new(
-            level.parse::<TaxonLevel>()?,
-            Taxid::parse(taxid)?,
-            term.to_owned(),
-        );
+        let taxon = Taxon::new(level.parse::<TaxonLevel>()?, Taxid::parse(taxid)?, term);
         let lineage = if taxon.is_unclassified() {
             // A U row counts fragments that Kraken could not place in the tree.
             // It has no lineage of its own. If it occurs between a genus and
@@ -1080,7 +1078,7 @@ mod tests {
         Taxon::new(
             level.parse::<TaxonLevel>().unwrap(),
             Taxid::parse(taxid.as_bytes()).unwrap(),
-            taxid.to_owned(),
+            crate::TaxonTerm::new(taxid.to_owned()).unwrap(),
         )
     }
 }

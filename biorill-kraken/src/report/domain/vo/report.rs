@@ -344,7 +344,7 @@ mod tests {
         Taxon::new(
             level.parse::<TaxonLevel>().unwrap(),
             Taxid::parse(taxid.as_bytes()).unwrap(),
-            term.to_owned(),
+            crate::TaxonTerm::new(term.to_owned()).unwrap(),
         )
     }
 }

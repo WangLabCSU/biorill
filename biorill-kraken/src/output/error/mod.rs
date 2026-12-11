@@ -11,7 +11,7 @@ pub use self::read::{KrakenOutputParseError, KrakenOutputReadError};
 pub use self::utf8::{FieldFromUtf8Error, FieldUtf8Error};
 
 use super::Status;
-use crate::{Taxid, TaxidParseError};
+use crate::{EmptyTermError, Taxid, TaxidParseError};
 
 /// A Kraken output record failed a formatting, field parsing, or consistency check.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -53,6 +53,13 @@ pub enum KrakenOutputError {
         /// The taxonomy ID in the `<taxid>:Q` hit list.
         quick_taxid: Taxid,
     },
+}
+
+impl From<EmptyTermError> for KrakenOutputError {
+    #[inline]
+    fn from(_: EmptyTermError) -> Self {
+        Self::EmptyTerm
+    }
 }
 
 /// A hit list could not be split into mates or decoded into k-mer runs.

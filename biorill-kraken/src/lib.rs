@@ -1,7 +1,8 @@
 //! Read Kraken taxonomic reports and read, edit, and write per-read classification outputs.
 //!
-//! Both formats share [`Taxid`] (`0` for unclassified reads), so taxa selected from a
-//! report can be matched directly against per-read classifications without conversion.
+//! Both formats share [`Taxid`] (`0` for unclassified reads) and [`TaxonTerm`], so taxa
+//! selected from a report can be matched directly against per-read classifications without
+//! conversion.
 //!
 //! # Modules
 //!
@@ -24,8 +25,10 @@ pub mod output;
 #[cfg(feature = "report")]
 pub mod report;
 mod taxid;
+mod term;
 
 pub use self::taxid::{Taxid, TaxidParseError};
+pub use self::term::{EmptyTermError, TaxonTerm};
 
 #[cfg(all(test, feature = "report", feature = "output"))]
 mod tests {
@@ -47,8 +50,14 @@ mod tests {
         let output = b"C\tr1\tEscherichia coli (taxid 562)\t50\t562:16\nU\tr2\t0\t50\t0:16\n";
         let mut reader = KrakenOutputReader::new(output.as_slice());
         let first = reader.borrowed_entry().unwrap().unwrap();
-        let assigned = first.parse_taxon().unwrap().taxid();
+        let label = first.parse_taxon().unwrap();
+        let assigned = label.taxid();
         assert!(selected.contains(&assigned));
+        let ecoli_report = report
+            .iter()
+            .find(|entry| entry.taxon().taxid() == assigned)
+            .unwrap();
+        assert_eq!(label.term().unwrap(), ecoli_report.taxon().term().as_str());
         let RawHits::Single(len, raw) = first.hits().unwrap() else {
             panic!("expected single read");
         };

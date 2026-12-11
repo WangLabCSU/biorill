@@ -4,7 +4,7 @@ use stringbytes::AsBytes;
 use super::KrakenOutputFields;
 use crate::output::error::KrakenOutputError;
 use crate::output::{Hits, KrakenOutputEntry, ReadLength, Status, TaxonLabel};
-use crate::Taxid;
+use crate::{Taxid, TaxonTerm};
 
 impl<T> KrakenOutputFields<T> {
     /// Consumes an entry, parses its lightweight header columns (`status`, `taxon`, `length`),
@@ -82,7 +82,9 @@ impl TryFrom<&KrakenOutputEntry<Bytes>> for KrakenOutputFields<Bytes> {
         let taxon = match term_len {
             Some(len) => {
                 let start = layout.seqid_end + 1;
-                TaxonLabel::with_term(buf.slice(start..start + len), taxid)
+                // SAFETY: `parse_header` validated these exact `start..start + len` bytes as a `TaxonTerm`.
+                let term = unsafe { TaxonTerm::new_unchecked(buf.slice(start..start + len)) };
+                TaxonLabel::with_term(term, taxid)
             }
             None => TaxonLabel::new(taxid),
         };
@@ -108,7 +110,9 @@ where
         let taxon = match term_len {
             Some(len) => {
                 let start = layout.seqid_end + 1;
-                TaxonLabel::with_term(buf.slice(start..start + len), taxid)
+                // SAFETY: `parse_header` validated these exact `start..start + len` bytes as a `TaxonTerm`.
+                let term = unsafe { TaxonTerm::new_unchecked(buf.slice(start..start + len)) };
+                TaxonLabel::with_term(term, taxid)
             }
             None => TaxonLabel::new(taxid),
         };
@@ -151,6 +155,8 @@ where
             Some(len) => {
                 let mut term = buf.split_off(layout.seqid_end + 1);
                 term.truncate(len);
+                // SAFETY: `parse_header` validated these exact bytes as a `TaxonTerm`.
+                let term = unsafe { TaxonTerm::new_unchecked(term) };
                 TaxonLabel::with_term(term, taxid)
             }
             None => TaxonLabel::new(taxid),
@@ -168,7 +174,7 @@ fn parse_header<T: AsBytes>(
     let status = entry.parse_status()?;
     let taxon = entry.parse_taxon()?;
     let length = entry.parse_lengths()?;
-    let term_len = taxon.term().map(<[u8]>::len);
+    let term_len = taxon.term().map(|term| term.as_bytes().len());
     Ok((status, taxon.taxid(), term_len, length))
 }
 
@@ -189,7 +195,7 @@ mod tests {
         let mut fields = KrakenOutputFields::<&[u8]>::try_from(&entry).unwrap();
         assert_eq!(fields.status, Status::Classified);
         assert_eq!(fields.seqid, b"read\xff");
-        assert_eq!(fields.taxon.term(), Some(b"Group (A)".as_slice()));
+        assert_eq!(fields.taxon.term().unwrap(), b"Group (A)".as_slice());
         assert_eq!(fields.taxon.taxid(), Taxid::new(42949672960));
         assert_eq!(fields.hits.length(), ReadLength::Paired(0, 151));
         assert_eq!(
@@ -227,7 +233,10 @@ mod tests {
         let ptr = entry.as_ref().into_parts().0.as_ptr();
         let mut fields = KrakenOutputFields::<BytesMut>::try_from(entry).unwrap();
         assert_eq!(fields.seqid.as_ptr(), ptr.wrapping_add(2));
-        assert_eq!(fields.taxon.term().unwrap().as_ptr(), ptr.wrapping_add(8));
+        assert_eq!(
+            fields.taxon.term().unwrap().as_bytes().as_ptr(),
+            ptr.wrapping_add(8)
+        );
         assert_eq!(fields.hits.as_raw().unwrap().as_ptr(), ptr.wrapping_add(33));
         fields.seqid.extend_from_slice(b"/1");
         let mut out = Vec::new();
@@ -246,7 +255,7 @@ mod tests {
         let shared_fields = KrakenOutputFields::<Bytes>::try_from(&shared_entry).unwrap();
         assert_eq!(shared_fields.seqid.as_ptr(), shared_ptr.wrapping_add(2));
         assert_eq!(
-            shared_fields.taxon.term().unwrap().as_ptr(),
+            shared_fields.taxon.term().unwrap().as_bytes().as_ptr(),
             shared_ptr.wrapping_add(8)
         );
         assert_eq!(
@@ -257,7 +266,7 @@ mod tests {
         let moved_fields = KrakenOutputFields::<Bytes>::try_from(shared_entry).unwrap();
         assert_eq!(moved_fields.seqid.as_ptr(), shared_ptr.wrapping_add(2));
         assert_eq!(
-            moved_fields.taxon.term().unwrap().as_ptr(),
+            moved_fields.taxon.term().unwrap().as_bytes().as_ptr(),
             shared_ptr.wrapping_add(8)
         );
         assert_eq!(

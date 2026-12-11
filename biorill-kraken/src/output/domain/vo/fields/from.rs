@@ -18,7 +18,8 @@ impl From<KrakenOutputFields<BytesMut>> for KrakenOutputFields<Bytes> {
     /// Takes each mutable text field as shared bytes without copying its contents.
     #[inline]
     fn from(fields: KrakenOutputFields<BytesMut>) -> Self {
-        fields.map_fields(Bytes::from)
+        // SAFETY: `Bytes::from` freezes `BytesMut` without altering its bytes.
+        unsafe { fields.map_fields(Bytes::from) }
     }
 }
 
@@ -29,7 +30,8 @@ macro_rules! impl_vec_fields_from {
                 /// Converts each text field into a `Vec<u8>`, reusing owned allocations where possible.
                 #[inline]
                 fn from(fields: KrakenOutputFields<$storage>) -> Self {
-                    fields.map_fields(Vec::from)
+                    // SAFETY: `Vec::from` preserves the exact underlying bytes.
+                    unsafe { fields.map_fields(Vec::from) }
                 }
             }
         )+
@@ -45,7 +47,8 @@ macro_rules! impl_bytes_fields_from {
                 /// Takes each text field as shared bytes without copying.
                 #[inline]
                 fn from(fields: KrakenOutputFields<$storage>) -> Self {
-                    fields.map_fields(Bytes::from)
+                    // SAFETY: `Bytes::from` preserves the exact underlying bytes.
+                    unsafe { fields.map_fields(Bytes::from) }
                 }
             }
 
@@ -53,7 +56,8 @@ macro_rules! impl_bytes_fields_from {
                 /// Takes each text field as mutable bytes without copying.
                 #[inline]
                 fn from(fields: KrakenOutputFields<$storage>) -> Self {
-                    fields.map_fields(|value| BytesMut::from(Bytes::from(value)))
+                    // SAFETY: Converting through `Bytes` into `BytesMut` preserves the exact bytes.
+                    unsafe { fields.map_fields(|value| BytesMut::from(Bytes::from(value))) }
                 }
             }
         )+
@@ -66,7 +70,8 @@ impl From<KrakenOutputFields<Bytes>> for KrakenOutputFields<BytesMut> {
     /// Reuses uniquely owned mutable storage. Shared or static bytes are copied.
     #[inline]
     fn from(fields: KrakenOutputFields<Bytes>) -> Self {
-        fields.map_fields(BytesMut::from)
+        // SAFETY: `BytesMut::from` preserves the exact underlying bytes.
+        unsafe { fields.map_fields(BytesMut::from) }
     }
 }
 

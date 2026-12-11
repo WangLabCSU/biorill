@@ -1,5 +1,5 @@
 use super::{Rank, TaxonLevel};
-use crate::Taxid;
+use crate::{Taxid, TaxonTerm};
 
 /// A taxonomic unit with a taxonomic level, taxid, and scientific name.
 /// Obtain taxa from report entries and their ancestor lineages.
@@ -18,12 +18,12 @@ use crate::Taxid;
 pub struct Taxon {
     level: TaxonLevel,
     taxid: Taxid,
-    term: String,
+    term: TaxonTerm<String>,
 }
 
 impl Taxon {
     // Construct a taxon from its taxonomic level, ID and scientific name.
-    pub(crate) fn new(level: TaxonLevel, taxid: Taxid, term: String) -> Self {
+    pub(crate) fn new(level: TaxonLevel, taxid: Taxid, term: TaxonTerm<String>) -> Self {
         Self { level, taxid, term }
     }
 
@@ -56,7 +56,7 @@ impl Taxon {
 
     /// Scientific name without indentation.
     #[inline]
-    pub fn term(&self) -> &str {
+    pub fn term(&self) -> &TaxonTerm<String> {
         &self.term
     }
 
@@ -75,7 +75,7 @@ impl Taxon {
     /// # Ok::<(), biorill_kraken::report::Error>(())
     /// ```
     #[inline]
-    pub fn into_parts(self) -> (TaxonLevel, Taxid, String) {
+    pub fn into_parts(self) -> (TaxonLevel, Taxid, TaxonTerm<String>) {
         (self.level, self.taxid, self.term)
     }
 
