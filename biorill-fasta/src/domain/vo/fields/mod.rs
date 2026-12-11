@@ -233,13 +233,13 @@ impl<T: AsBytes> FastaFields<T> {
     /// Returns the writer's error if writing fails. A prefix may already have been written.
     #[inline]
     pub fn write<W: Write + ?Sized>(&self, writer: &mut W) -> io::Result<()> {
-        encode::write(self.header.as_bytes(), b"", self.seq_lines(), writer)
+        encode::write(self.header.as_bytes(), b"", self.seq.as_bytes(), writer)
     }
 
     /// Appends the LF-normalized FASTA record (same output as [`Self::write`]) to `buf`.
     #[inline]
     pub fn encode_into_vec(&self, buf: &mut Vec<u8>) {
-        encode::encode_into_vec(self.header.as_bytes(), b"", self.seq_lines(), buf)
+        encode::encode_into_vec(self.header.as_bytes(), b"", self.seq.as_bytes(), buf)
     }
 
     /// Appends the LF-normalized FASTA record to `buf`.
@@ -248,7 +248,7 @@ impl<T: AsBytes> FastaFields<T> {
     /// Panics if `buf` runs out of space. A prefix may already have been written.
     #[inline]
     pub fn encode_into_buf<B: BufMut + ?Sized>(&self, buf: &mut B) {
-        encode::encode_into_buf(self.header.as_bytes(), b"", self.seq_lines(), buf)
+        encode::encode_into_buf(self.header.as_bytes(), b"", self.seq.as_bytes(), buf)
     }
 }
 

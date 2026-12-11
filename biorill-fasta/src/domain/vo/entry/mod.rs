@@ -281,7 +281,7 @@ impl<T: AsBytes> FastaEntry<T> {
         if let Some(record) = self.lf_terminated_bytes() {
             return writer.write_all(record);
         }
-        encode::write(self.header(), b"", self.seq_lines(), writer)
+        encode::write_cold(self.header(), self.seq(), writer)
     }
 
     /// Appends the LF-normalized FASTA record to `buf`.
@@ -299,7 +299,7 @@ impl<T: AsBytes> FastaEntry<T> {
                 return;
             }
         }
-        encode::encode_into_buf(self.header(), b"", self.seq_lines(), buf)
+        encode::encode_into_buf(self.header(), b"", self.seq(), buf)
     }
 
     /// Appends the LF-normalized FASTA record (same output as [`Self::write`]) to `buf`.
@@ -309,7 +309,7 @@ impl<T: AsBytes> FastaEntry<T> {
         if let Some(record) = self.lf_terminated_bytes() {
             buf.extend_from_slice(record);
         } else {
-            encode::encode_into_vec(self.header(), b"", self.seq_lines(), buf);
+            encode::encode_into_vec(self.header(), b"", self.seq(), buf);
         }
     }
 

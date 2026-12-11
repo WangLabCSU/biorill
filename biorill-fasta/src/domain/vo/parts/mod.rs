@@ -204,7 +204,7 @@ impl<T: AsBytes> FastaParts<T> {
         encode::write(
             self.seqid.as_bytes(),
             self.description.as_bytes(),
-            self.seq_lines(),
+            self.seq.as_bytes(),
             writer,
         )
     }
@@ -215,7 +215,7 @@ impl<T: AsBytes> FastaParts<T> {
         encode::encode_into_vec(
             self.seqid.as_bytes(),
             self.description.as_bytes(),
-            self.seq_lines(),
+            self.seq.as_bytes(),
             buf,
         )
     }
@@ -229,7 +229,7 @@ impl<T: AsBytes> FastaParts<T> {
         encode::encode_into_buf(
             self.seqid.as_bytes(),
             self.description.as_bytes(),
-            self.seq_lines(),
+            self.seq.as_bytes(),
             buf,
         )
     }

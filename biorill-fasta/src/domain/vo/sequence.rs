@@ -28,13 +28,6 @@ impl<'a> FastaSequence<'a> {
         Self { buf }
     }
 
-    // Fast path for encoders: if the sequence ends with '\n' and contains no '\r'
-    // (e.g. `b"AC\n\nGT\n"`), its bytes are already LF-normalized and can be copied verbatim.
-    #[inline]
-    pub(super) fn lf_terminated_bytes(&self) -> Option<&'a [u8]> {
-        (self.buf.ends_with(b"\n") && memchr(b'\r', self.buf).is_none()).then_some(self.buf)
-    }
-
     /// Returns the number of remaining sequence bytes, including line endings.
     ///
     /// ```
