@@ -1,4 +1,4 @@
-use std::borrow::{Borrow, Cow};
+use std::borrow::Cow;
 use std::fmt;
 use std::ops::Deref;
 use std::str::FromStr;
@@ -62,7 +62,7 @@ impl<T: AsBytes> TaxonTerm<T> {
     ///
     /// # Safety
     /// `value` must represent a nonempty byte sequence.
-    #[cfg(any(feature = "report", feature = "output"))]
+    #[allow(dead_code)]
     #[inline]
     pub(crate) unsafe fn new_unchecked(value: T) -> Self {
         Self(value)
@@ -132,34 +132,6 @@ impl<T: AsStr> TaxonTerm<T> {
     }
 }
 
-impl<T: AsBytes> AsRef<[u8]> for TaxonTerm<T> {
-    #[inline]
-    fn as_ref(&self) -> &[u8] {
-        self.0.as_bytes()
-    }
-}
-
-impl<T: AsStr> AsRef<str> for TaxonTerm<T> {
-    #[inline]
-    fn as_ref(&self) -> &str {
-        self.0.as_str()
-    }
-}
-
-impl Borrow<str> for TaxonTerm<String> {
-    #[inline]
-    fn borrow(&self) -> &str {
-        self.0.as_str()
-    }
-}
-
-impl Borrow<[u8]> for TaxonTerm<Vec<u8>> {
-    #[inline]
-    fn borrow(&self) -> &[u8] {
-        self.0.as_slice()
-    }
-}
-
 impl FromStr for TaxonTerm<String> {
     type Err = EmptyTermError;
 
@@ -169,42 +141,6 @@ impl FromStr for TaxonTerm<String> {
             return Err(EmptyTermError);
         }
         Ok(Self(s.to_owned()))
-    }
-}
-
-impl<'a> TryFrom<&'a str> for TaxonTerm<&'a str> {
-    type Error = EmptyTermError;
-
-    #[inline]
-    fn try_from(value: &'a str) -> Result<Self, Self::Error> {
-        Self::new(value)
-    }
-}
-
-impl<'a> TryFrom<&'a [u8]> for TaxonTerm<&'a [u8]> {
-    type Error = EmptyTermError;
-
-    #[inline]
-    fn try_from(value: &'a [u8]) -> Result<Self, Self::Error> {
-        Self::new(value)
-    }
-}
-
-impl TryFrom<String> for TaxonTerm<String> {
-    type Error = EmptyTermError;
-
-    #[inline]
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        Self::new(value)
-    }
-}
-
-impl TryFrom<Vec<u8>> for TaxonTerm<Vec<u8>> {
-    type Error = EmptyTermError;
-
-    #[inline]
-    fn try_from(value: Vec<u8>) -> Result<Self, Self::Error> {
-        Self::new(value)
     }
 }
 
@@ -236,7 +172,7 @@ mod tests {
 
         let mut set = HashSet::new();
         set.insert(owned.clone());
-        assert!(set.contains("Escherichia coli"));
+        assert!(set.contains(&owned));
 
         let raw = TaxonTerm::new(b"Species \xff".as_slice()).unwrap();
         assert_eq!(raw.as_bytes(), b"Species \xff");
