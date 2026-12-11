@@ -15,7 +15,7 @@
 //! - `default`: enables both `report` and `output`.
 //! - `report`: enables the `report` module.
 //! - `output`: enables the `output` module.
-//! - `simdutf8`: enables SIMD-accelerated UTF-8 checks in `output`.
+//! - `simdutf8`: enables SIMD-accelerated UTF-8 checks in `report` and `output`.
 //! - `nightly`: enables nightly-only I/O optimizations in `output`.
 #![deny(unnameable_types, unreachable_pub)]
 

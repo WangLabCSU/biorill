@@ -1,9 +1,9 @@
 use std::fmt;
 use std::num::{ParseFloatError, ParseIntError};
-use std::str::{self, Utf8Error};
 
 use leftover::LeftoverView;
 use memchr::{memchr, memchr_iter};
+use stringbytes::{AsBytes, Utf8Error};
 
 use super::vo::{KrakenReportEntry, Taxon, TaxonLevel, TaxonLevelParseError};
 use crate::{Taxid, TaxidParseError};
@@ -248,7 +248,6 @@ impl KrakenReportParser {
         if taxid.is_empty() {
             return Err(EntryFailure::MissingTaxid.into());
         }
-        let taxid = Self::parse_text(taxid, "taxid")?;
 
         // Each pair of leading spaces is one step in the report hierarchy.
         // Unlike the depth in G2, this depth is measured from the report root.
@@ -271,7 +270,7 @@ impl KrakenReportParser {
         // Validate the taxonomic level and taxid before changing ancestry.
         let taxon = Taxon::new(
             level.parse::<TaxonLevel>()?,
-            Taxid::parse(taxid.as_bytes())?,
+            Taxid::parse(taxid)?,
             term.to_owned(),
         );
         let lineage = if taxon.is_unclassified() {
@@ -351,11 +350,9 @@ impl KrakenReportParser {
     }
 
     fn parse_text<'a>(value: &'a [u8], field: &'static str) -> Result<&'a str, EntryFailure> {
-        if value.is_ascii() {
-            // SAFETY: each ASCII byte is a complete UTF-8 code point.
-            return Ok(unsafe { str::from_utf8_unchecked(value) });
-        }
-        str::from_utf8(value).map_err(|source| EntryFailure::InvalidUtf8 { field, source })
+        value
+            .try_borrow_str()
+            .map_err(|source| EntryFailure::InvalidUtf8 { field, source })
     }
 }
 
