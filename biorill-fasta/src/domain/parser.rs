@@ -235,10 +235,11 @@ impl ParsedRecord {
 #[inline(always)]
 fn find_next_record_start(buf: &[u8], cursor: usize) -> Option<usize> {
     debug_assert!(cursor >= 2 && cursor <= buf.len());
-    // SAFETY: `cursor <= buf.len()`, and `memchr` returns `pos < buf.len() - cursor`,
-    // so `gt = cursor + pos` satisfies `2 <= gt < buf.len()` and `gt - 1` is in bounds.
+    // SAFETY: `cursor <= buf.len()`, so `cursor..` is in bounds.
     let pos = memchr(b'>', unsafe { buf.get_unchecked(cursor..) })?;
     let gt = cursor + pos;
+    // SAFETY: `cursor >= 2` and `memchr` returns `pos < buf.len() - cursor`,
+    // so `2 <= gt < buf.len()` and `gt - 1` is in bounds.
     if unsafe { *buf.get_unchecked(gt - 1) } == b'\n' {
         return Some(gt);
     }
@@ -248,7 +249,11 @@ fn find_next_record_start(buf: &[u8], cursor: usize) -> Option<usize> {
 #[cold]
 #[inline(never)]
 fn find_next_record_start_cold(buf: &[u8], mut cursor: usize) -> Option<usize> {
-    while let Some(pos) = memchr(b'>', unsafe { buf.get_unchecked(cursor..) }) {
+    loop {
+        // SAFETY: `cursor` starts at `gt + 1 <= buf.len()` and only advances to
+        // `gt + 1` after finding `gt < buf.len()`, so `cursor <= buf.len()`.
+        let tail = unsafe { buf.get_unchecked(cursor..) };
+        let pos = memchr(b'>', tail)?;
         let gt = cursor + pos;
         // SAFETY: `cursor >= 3` and `gt < buf.len()`, so `gt - 1` is in bounds.
         if unsafe { *buf.get_unchecked(gt - 1) } == b'\n' {
@@ -256,7 +261,6 @@ fn find_next_record_start_cold(buf: &[u8], mut cursor: usize) -> Option<usize> {
         }
         cursor = gt + 1;
     }
-    None
 }
 
 #[cfg(test)]

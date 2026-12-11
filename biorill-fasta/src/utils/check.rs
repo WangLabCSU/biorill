@@ -66,7 +66,11 @@ pub(crate) fn check_seq(sequence: &[u8]) -> Result<(), FormatError> {
 fn find_header_marker(sequence: &[u8]) -> Option<usize> {
     // Fast path: most valid sequences contain no '>' at all, so a single-byte scan exits early.
     let mut cursor = 0;
-    while let Some(pos) = memchr(b'>', unsafe { sequence.get_unchecked(cursor..) }) {
+    loop {
+        // SAFETY: `cursor` starts at 0 and only advances to `gt + 1` after finding
+        // `gt < sequence.len()`, so `cursor <= sequence.len()`.
+        let tail = unsafe { sequence.get_unchecked(cursor..) };
+        let pos = memchr(b'>', tail)?;
         let gt = cursor + pos;
         // A '>' at index 0 or right after '\n' starts a new header line.
         // SAFETY: `memchr` found `b'>'` at `gt < sequence.len()`; when `gt > 0`, `gt - 1 < sequence.len()`.
@@ -75,7 +79,6 @@ fn find_header_marker(sequence: &[u8]) -> Option<usize> {
         }
         cursor = gt + 1;
     }
-    None
 }
 
 #[inline(always)]
