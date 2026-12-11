@@ -57,9 +57,9 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 
 [[package]]
 name = "bytesetscan"
-version = "0.0.1"
+version = "0.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "197041e1ca07e228c4281122c6ff130532151031891edd140cb6c8becd5368a7"
+checksum = "e1b39a72aa9567fc313b4dcfdc5d00604fe9c4f2fd4ed35641ba22aae72c0568"
 
 [[package]]
 name = "bytesreader"
