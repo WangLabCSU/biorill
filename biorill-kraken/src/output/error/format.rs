@@ -7,41 +7,21 @@ use super::field_name;
 ///
 /// ```
 /// use biorill_kraken::output::error::{FormatError, KrakenOutputError};
-/// use biorill_kraken::output::{Hits, KrakenOutputFields, ReadLength, Status, TaxonLabel};
-/// use biorill_kraken::Taxid;
+/// use biorill_kraken::output::KrakenOutputReader;
 ///
-/// let fields = KrakenOutputFields::new(
-///     Status::Classified,
-///     "read\t1",
-///     TaxonLabel::new(Taxid::new(2)),
-///     Hits::Raw(ReadLength::Single(50), "0:0"),
-/// );
+/// let mut reader = KrakenOutputReader::new(b"U\tr\t0\t10\t0:0\r".as_slice());
+/// let entry = reader.borrowed_entry()?.unwrap();
 /// assert_eq!(
-///     fields.check_format(),
-///     Err(KrakenOutputError::Format(FormatError::UnexpectedTab {
-///         field: "seqid",
-///         index: 4,
+///     entry.check_format(),
+///     Err(KrakenOutputError::Format(FormatError::TrailingCarriageReturn {
+///         field: "hitlist",
+///         index: 3,
 ///     }))
 /// );
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug, PartialEq, Eq, Error)]
 pub enum FormatError {
-    /// The field contains a tab (`\t`), which separates columns in Kraken output.
-    #[error("The {} field contains a tab at byte offset {index}.", field_name(.field))]
-    UnexpectedTab {
-        /// The field containing the rejected byte.
-        field: &'static str,
-        /// Zero-based byte offset of the tab in the field.
-        index: usize,
-    },
-    /// The field contains a line feed (`\n`).
-    #[error("The {} field contains a line feed at byte offset {index}.", field_name(.field))]
-    UnexpectedLineFeed {
-        /// The field containing the rejected byte.
-        field: &'static str,
-        /// Zero-based byte offset of the line feed in the field.
-        index: usize,
-    },
     /// The last byte of the record's final column is a carriage return (`\r`).
     #[error("The {} field ends with a carriage return at byte offset {index}.", field_name(.field))]
     TrailingCarriageReturn {

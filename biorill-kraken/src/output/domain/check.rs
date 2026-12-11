@@ -1,30 +1,7 @@
-use memchr::memchr2;
-
 use super::vo::hits::parse_quick_taxid;
 use crate::output::error::{FormatError, KrakenOutputError};
 use crate::output::{RawHits, ReadLength, Status, TaxonLabel};
 use crate::Taxid;
-
-#[inline]
-pub(crate) fn check_column(field: &'static str, bytes: &[u8]) -> Result<(), FormatError> {
-    // Reject embedded tabs or line feeds, which would break the 5-column TSV framing.
-    if let Some(index) = memchr2(b'\t', b'\n', bytes) {
-        // SAFETY: `memchr2` found '\t' or '\n' at `index < bytes.len()`.
-        let byte = unsafe { *bytes.get_unchecked(index) };
-        return Err(if byte == b'\t' {
-            FormatError::UnexpectedTab { field, index }
-        } else {
-            FormatError::UnexpectedLineFeed { field, index }
-        });
-    }
-    Ok(())
-}
-
-#[inline]
-pub(crate) fn check_last_column(field: &'static str, bytes: &[u8]) -> Result<(), FormatError> {
-    check_column(field, bytes)?;
-    check_trailing_cr(field, bytes)
-}
 
 #[inline]
 pub(crate) fn check_trailing_cr(field: &'static str, bytes: &[u8]) -> Result<(), FormatError> {

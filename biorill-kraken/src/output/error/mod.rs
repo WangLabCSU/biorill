@@ -4,11 +4,9 @@ use thiserror::Error;
 
 mod format;
 mod read;
-mod utf8;
 
 pub use self::format::FormatError;
 pub use self::read::{KrakenOutputParseError, KrakenOutputReadError};
-pub use self::utf8::{FieldFromUtf8Error, FieldUtf8Error};
 
 use super::Status;
 use crate::{EmptyTermError, Taxid, TaxidParseError};

@@ -296,15 +296,6 @@ impl FromStr for LcaList {
     }
 }
 
-impl TryFrom<&[u8]> for LcaList {
-    type Error = HitListError;
-
-    #[inline]
-    fn try_from(value: &[u8]) -> Result<Self, Self::Error> {
-        Self::parse(value)
-    }
-}
-
 impl fmt::Display for LcaList {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.runs.is_empty() && self.frame_ends.is_empty() {

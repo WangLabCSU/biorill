@@ -11,7 +11,6 @@ use thiserror::Error;
 /// Reports always store valid UTF-8 names in `TaxonTerm<String>`, while per-read outputs
 /// can keep raw byte storage (`&[u8]`, `Vec<u8>`, `Bytes`, `BytesMut`, `Cow<[u8]>`) and
 /// validate UTF-8 on demand with [`Self::try_as_str`] or [`Self::try_into_string`].
-/// TSV delimiter checks (`\t`, `\n`) are deferred to record formatting validation.
 ///
 /// ```
 /// use biorill_kraken::{EmptyTermError, TaxonTerm};

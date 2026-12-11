@@ -1,8 +1,6 @@
 use std::num::NonZeroU64;
 
-mod encode;
 mod entry;
-mod fields;
 pub(in crate::output::domain) mod hits;
 mod lca;
 mod lca_list;
@@ -10,7 +8,6 @@ mod status;
 mod taxon_label;
 
 pub use self::entry::{KrakenOutputEntry, RecordLayout};
-pub use self::fields::KrakenOutputFields;
 pub use self::hits::{Hits, RawHits, ReadLength};
 pub use self::lca::{Lca, Mapping};
 pub use self::lca_list::{LcaIter, LcaList, RawLcaList};

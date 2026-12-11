@@ -7,8 +7,7 @@ use stringbytes::{AsBytes, AsStr, FromUtf8Error, IntoCow, Utf8Error};
 
 mod from;
 
-use super::encode;
-use super::{Hits, KrakenOutputFields, RawHits, ReadLength, Status, TaxonLabel};
+use super::{Hits, RawHits, ReadLength, Status, TaxonLabel};
 use crate::output::domain::check;
 use crate::output::error::KrakenOutputError;
 
@@ -20,8 +19,6 @@ use crate::output::error::KrakenOutputError;
 /// Parse structured fields on demand with [`Self::parse_status`], [`Self::parse_taxon`],
 /// [`Self::parse_lengths`], [`Self::hits`] (zero-allocation streaming), or
 /// [`Self::parse_hits`] (owned decoded lists).
-/// Use [`Self::try_fields`] or [`KrakenOutputFields::try_from_entry`] to convert into
-/// editable [`KrakenOutputFields`] while keeping the hit list unparsed in [`Hits::Raw`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct KrakenOutputEntry<T> {
     line: T,
@@ -145,24 +142,6 @@ impl<T: AsBytes> KrakenOutputEntry<T> {
     #[inline]
     pub fn hitlist(&self) -> &[u8] {
         self.layout.hitlist(self.line.as_bytes())
-    }
-
-    /// Parses the lightweight header columns (`status`, `taxon`, `length`) and borrows
-    /// `seqid`, any taxon name, and the raw hit list as editable [`KrakenOutputFields`].
-    ///
-    /// # Errors
-    /// Returns [`KrakenOutputError`] if `status`, `taxon`, or `length` is malformed.
-    #[inline]
-    pub fn try_fields(&self) -> Result<KrakenOutputFields<&[u8]>, KrakenOutputError> {
-        let status = self.parse_status()?;
-        let taxon = self.parse_taxon()?;
-        let length = self.parse_lengths()?;
-        Ok(KrakenOutputFields::new(
-            status,
-            self.seqid(),
-            taxon,
-            Hits::Raw(length, self.hitlist()),
-        ))
     }
 
     /// Parses the classification status (`C` or `U`).
@@ -306,14 +285,16 @@ impl<T: AsBytes> KrakenOutputEntry<T> {
             buf.put_u8(b'\n');
             return;
         }
-        encode::encode_columns_into_buf(
-            self.status(),
-            self.seqid(),
-            self.taxon(),
-            self.length(),
-            self.hitlist(),
-            buf,
-        );
+        buf.put_slice(self.status());
+        buf.put_u8(b'\t');
+        buf.put_slice(self.seqid());
+        buf.put_u8(b'\t');
+        buf.put_slice(self.taxon());
+        buf.put_u8(b'\t');
+        buf.put_slice(self.length());
+        buf.put_u8(b'\t');
+        buf.put_slice(self.hitlist());
+        buf.put_u8(b'\n');
     }
 
     /// Borrows the complete line as bytes without copying.
@@ -517,7 +498,6 @@ mod tests {
         assert_eq!(entry.parse_lengths(), Err(KrakenOutputError::InvalidLength));
         assert_eq!(entry.hits(), Err(KrakenOutputError::InvalidLength));
         assert_eq!(entry.parse_hits(), Err(KrakenOutputError::InvalidLength));
-        assert_eq!(entry.try_fields(), Err(KrakenOutputError::InvalidStatus));
     }
 
     #[test]

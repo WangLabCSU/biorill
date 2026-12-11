@@ -1,10 +1,7 @@
-use std::borrow::Cow;
 use std::fmt;
-use std::ops::Deref;
 use std::str::FromStr;
 
 use memchr::{memchr, memchr_iter};
-use stringbytes::{AsBytes, IntoCow};
 
 use super::{parse_decimal, LcaList, RawLcaList};
 use crate::output::error::{HitListError, KrakenOutputError};
@@ -54,15 +51,6 @@ impl FromStr for ReadLength {
     #[inline]
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Self::parse(s.as_bytes())
-    }
-}
-
-impl TryFrom<&[u8]> for ReadLength {
-    type Error = KrakenOutputError;
-
-    #[inline]
-    fn try_from(value: &[u8]) -> Result<Self, Self::Error> {
-        Self::parse(value)
     }
 }
 
@@ -174,7 +162,7 @@ impl<'a> RawHits<'a> {
     ///
     /// # Errors
     /// Returns [`HitListError::InvalidLca`] for the first malformed run.
-    pub fn to_owned_hits<T>(&self) -> Result<Hits<T>, HitListError> {
+    pub fn to_owned_hits(&self) -> Result<Hits, HitListError> {
         match self {
             Self::Single(len, read) => Ok(Hits::Single(*len, read.parse_owned()?)),
             Self::Paired((first_len, first), (second_len, second)) => Ok(Hits::Paired(
@@ -186,17 +174,12 @@ impl<'a> RawHits<'a> {
     }
 }
 
-/// The coupled read-length and k-mer hit-list columns of a Kraken output record.
+/// The decoded read length(s) and k-mer hit list(s) of a Kraken output record.
 ///
-/// Records converted from [`KrakenOutputEntry`](crate::output::KrakenOutputEntry)
-/// keep the fifth column unparsed in [`Self::Raw`] alongside its parsed [`ReadLength`]
-/// so untouched hit lists stay zero-copy and are written verbatim. Construct or replace
-/// hits directly with [`Self::Single`], [`Self::Paired`], or [`Self::Quick`] without
-/// encoding them as text first; single vs. paired parity is enforced by construction.
+/// Single vs. paired parity is enforced by construction via [`Self::Single`] and
+/// [`Self::Paired`]; quick-mode summaries (`<taxid>:Q`) are represented by [`Self::Quick`].
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Hits<T = Vec<u8>> {
-    /// Parsed read length(s) paired with unparsed raw bytes of the hit-list column.
-    Raw(ReadLength, T),
+pub enum Hits {
     /// A single read's length and decoded k-mer runs.
     Single(u64, LcaList),
     /// The first and second mates' lengths and decoded k-mer runs, respectively.
@@ -205,7 +188,7 @@ pub enum Hits<T = Vec<u8>> {
     Quick(ReadLength, Taxid),
 }
 
-impl<T> Hits<T> {
+impl Hits {
     /// Parses a hit-list column according to `length` into decoded [`Hits`].
     ///
     /// # Errors
@@ -218,10 +201,10 @@ impl<T> Hits<T> {
     /// Returns the single or paired read length in base pairs.
     #[inline]
     pub fn length(&self) -> ReadLength {
-        match self {
-            Self::Raw(length, _) | Self::Quick(length, _) => *length,
-            Self::Single(len, _) => ReadLength::Single(*len),
-            Self::Paired((first, _), (second, _)) => ReadLength::Paired(*first, *second),
+        match *self {
+            Self::Quick(length, _) => length,
+            Self::Single(len, _) => ReadLength::Single(len),
+            Self::Paired((first, _), (second, _)) => ReadLength::Paired(first, second),
         }
     }
 
@@ -231,13 +214,7 @@ impl<T> Hits<T> {
         self.length().is_paired()
     }
 
-    /// Returns `true` if the hit-list column still holds unparsed raw bytes.
-    #[inline]
-    pub fn is_raw(&self) -> bool {
-        matches!(self, Self::Raw(_, _))
-    }
-
-    /// Returns `true` if this fragment holds a typed quick-mode summary (`<taxid>:Q`).
+    /// Returns `true` if this fragment holds a quick-mode summary (`<taxid>:Q`).
     #[inline]
     pub fn is_quick(&self) -> bool {
         matches!(self, Self::Quick(_, _))
@@ -249,106 +226,6 @@ impl<T> Hits<T> {
         match *self {
             Self::Quick(_, taxid) => Some(taxid),
             _ => None,
-        }
-    }
-
-    /// Borrows the raw hit-list storage when this fragment is [`Self::Raw`].
-    #[inline]
-    pub fn as_raw(&self) -> Option<&T> {
-        match self {
-            Self::Raw(_, raw) => Some(raw),
-            _ => None,
-        }
-    }
-
-    /// Borrows raw storage without copying. For decoded variants (`Single`/`Paired`),
-    /// clones the [`LcaList`]s.
-    #[inline]
-    pub fn as_ref(&self) -> Hits<&T> {
-        match self {
-            Self::Raw(length, raw) => Hits::Raw(*length, raw),
-            Self::Single(len, list) => Hits::Single(*len, list.clone()),
-            Self::Paired((first_len, first), (second_len, second)) => {
-                Hits::Paired((*first_len, first.clone()), (*second_len, second.clone()))
-            }
-            Self::Quick(length, taxid) => Hits::Quick(*length, *taxid),
-        }
-    }
-
-    /// Borrows raw storage through one level of dereference.
-    /// For decoded variants (`Single`/`Paired`), clones the [`LcaList`]s.
-    #[inline]
-    pub fn as_deref(&self) -> Hits<&T::Target>
-    where
-        T: Deref,
-    {
-        self.as_ref().map_raw(Deref::deref)
-    }
-
-    /// Converts raw storage to copy-on-write without copying decoded hit lists.
-    #[inline]
-    pub fn into_cow<'a>(self) -> Hits<Cow<'a, T::Borrowed>>
-    where
-        T: IntoCow + 'a,
-    {
-        self.map_raw(IntoCow::into_cow)
-    }
-
-    #[inline]
-    pub(super) fn map_raw<U>(self, map: impl FnOnce(T) -> U) -> Hits<U> {
-        match self {
-            Self::Raw(length, raw) => Hits::Raw(length, map(raw)),
-            Self::Single(len, list) => Hits::Single(len, list),
-            Self::Paired(first, second) => Hits::Paired(first, second),
-            Self::Quick(length, taxid) => Hits::Quick(length, taxid),
-        }
-    }
-
-    #[inline]
-    pub(super) fn try_map_raw<U, E>(
-        self,
-        map: impl FnOnce(T) -> Result<U, E>,
-    ) -> Result<Hits<U>, E> {
-        Ok(match self {
-            Self::Raw(length, raw) => Hits::Raw(length, map(raw)?),
-            Self::Single(len, list) => Hits::Single(len, list),
-            Self::Paired(first, second) => Hits::Paired(first, second),
-            Self::Quick(length, taxid) => Hits::Quick(length, taxid),
-        })
-    }
-}
-
-impl<T: AsBytes> Hits<T> {
-    /// Decodes [`Self::Raw`] in place into [`Self::Single`], [`Self::Paired`], or
-    /// [`Self::Quick`]. Already-decoded variants are returned unchanged.
-    ///
-    /// # Errors
-    /// Returns [`HitListError`] for mate-separator mismatches or malformed k-mer runs.
-    pub fn decode(&mut self) -> Result<&mut Self, HitListError> {
-        if let Self::Raw(length, raw) = self {
-            *self = Self::parse(*length, raw.as_bytes())?;
-        }
-        Ok(self)
-    }
-
-    /// Validates raw hits against their paired/single length without allocating.
-    /// Decoded variants are valid by construction.
-    ///
-    /// # Errors
-    /// Returns [`HitListError`] for mate-separator mismatches or malformed k-mer runs.
-    pub fn check(&self) -> Result<(), HitListError> {
-        match self {
-            Self::Raw(length, raw) => RawHits::split(*length, raw.as_bytes())?.check(),
-            Self::Single(_, _) | Self::Paired(_, _) | Self::Quick(_, _) => Ok(()),
-        }
-    }
-
-    #[inline]
-    pub(super) fn effective_quick_taxid(&self) -> Option<Taxid> {
-        match self {
-            Self::Raw(_, raw) => parse_quick_taxid(raw.as_bytes()),
-            Self::Quick(_, taxid) => Some(*taxid),
-            Self::Single(_, _) | Self::Paired(_, _) => None,
         }
     }
 }
@@ -423,7 +300,7 @@ mod tests {
             assert!(split.is_paired());
             assert_eq!(split.check(), Ok(()));
             let Hits::Paired((first_len, first), (second_len, second)) =
-                split.to_owned_hits::<&[u8]>().unwrap()
+                split.to_owned_hits().unwrap()
             else {
                 panic!("expected both mates for {hits:?}");
             };
@@ -443,7 +320,7 @@ mod tests {
         assert_eq!(raw.quick_taxid(), Some(Taxid::new(562)));
         assert_eq!(raw.check(), Ok(()));
         assert_eq!(
-            Hits::<&[u8]>::parse(len, b"562:Q").unwrap(),
+            Hits::parse(len, b"562:Q").unwrap(),
             Hits::Quick(len, Taxid::new(562))
         );
     }
@@ -494,7 +371,7 @@ mod tests {
         assert_eq!(&hitlist[13..], b"wrong");
         let len = ReadLength::Paired(12, 8);
         assert_eq!(
-            Hits::<&[u8]>::parse(len, hitlist),
+            Hits::parse(len, hitlist),
             Err(HitListError::InvalidLca { offset: 13 })
         );
         let raw = RawHits::split(len, hitlist).unwrap();

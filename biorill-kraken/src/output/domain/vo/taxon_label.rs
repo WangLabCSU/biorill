@@ -1,10 +1,8 @@
 use std::borrow::Cow;
 use std::fmt;
 use std::ops::Deref;
-use std::str;
 use std::sync::LazyLock;
 
-use bytes::{Bytes, BytesMut};
 use memchr::memmem::FinderRev;
 use stringbytes::{AsBytes, AsStr, FromUtf8Error, IntoCow, Utf8Error};
 
@@ -118,37 +116,26 @@ impl<T: AsBytes> TaxonLabel<T> {
         }
     }
 
-    /// Converts any taxon name to a boxed byte slice. Excess capacity may be released.
-    #[inline]
-    pub fn into_boxed_slice(self) -> TaxonLabel<Box<[u8]>> {
-        // SAFETY: Converting to `Box<[u8]>` preserves the exact underlying bytes.
-        unsafe { self.map_term(|value| value.into_bytes().into_boxed_slice()) }
-    }
-
-    /// Converts any taxon name to shared [`Bytes`]. Storage reuse follows [`AsBytes::into_bytes`].
-    /// Use [`From`] to convert `TaxonLabel<BytesMut>` without copying.
-    #[inline]
-    pub fn into_bytes(self) -> TaxonLabel<Bytes> {
-        // SAFETY: Converting to `Bytes` preserves the exact underlying bytes.
-        unsafe { self.map_term(|value| Bytes::from(value.into_bytes())) }
-    }
-
-    /// Converts any taxon name to owned mutable [`BytesMut`].
-    /// Storage reuse follows [`AsBytes::into_bytes`].
-    #[inline]
-    pub fn into_bytes_mut(self) -> TaxonLabel<BytesMut> {
-        // SAFETY: Converting to `BytesMut` preserves the exact underlying bytes.
-        unsafe { self.map_term(|value| BytesMut::from(Bytes::from(value.into_bytes()))) }
-    }
-
     /// Borrows any taxon name as UTF-8 text without copying.
     ///
     /// # Errors
     /// Returns [`Utf8Error`] with a byte offset within the taxon name if it is not valid UTF-8.
     #[inline]
     pub fn try_str(&self) -> Result<TaxonLabel<&str>, Utf8Error> {
-        // SAFETY: `T::try_borrow_str` borrows the exact underlying bytes as `&str`.
-        unsafe { self.as_ref().try_map_term(T::try_borrow_str) }
+        let term = self
+            .term
+            .as_ref()
+            .map(|term| {
+                term.try_as_str().map(|text| {
+                    // SAFETY: `term` is already nonempty and `try_as_str` borrows the exact same bytes.
+                    unsafe { TaxonTerm::new_unchecked(text) }
+                })
+            })
+            .transpose()?;
+        Ok(TaxonLabel {
+            taxid: self.taxid,
+            term,
+        })
     }
 
     /// Converts any taxon name to an owned UTF-8 [`String`], reusing storage where possible.
@@ -163,51 +150,19 @@ impl<T: AsBytes> TaxonLabel<T> {
             term: self.term.map(TaxonTerm::try_into_string).transpose()?,
         })
     }
-
-    /// Maps the underlying storage of any taxon name without re-validating it.
-    ///
-    /// # Safety
-    /// `map` must preserve the exact underlying byte sequence of the term.
-    #[inline]
-    pub(super) unsafe fn map_term<U: AsBytes>(self, map: impl FnOnce(T) -> U) -> TaxonLabel<U> {
-        TaxonLabel {
-            taxid: self.taxid,
-            term: self.term.map(|term| {
-                // SAFETY: The caller guarantees `map` preserves the term's byte sequence.
-                unsafe { TaxonTerm::new_unchecked(map(term.into_inner())) }
-            }),
-        }
-    }
-
-    /// Fallibly maps the underlying storage of any taxon name without re-validating it.
-    ///
-    /// # Safety
-    /// On `Ok`, `map` must preserve the exact underlying byte sequence of the term.
-    #[inline]
-    pub(super) unsafe fn try_map_term<U: AsBytes, E>(
-        self,
-        map: impl FnOnce(T) -> Result<U, E>,
-    ) -> Result<TaxonLabel<U>, E> {
-        Ok(TaxonLabel {
-            taxid: self.taxid,
-            term: self
-                .term
-                .map(|term| {
-                    let mapped = map(term.into_inner())?;
-                    // SAFETY: The caller guarantees `map` preserves the term's byte sequence.
-                    Ok(unsafe { TaxonTerm::new_unchecked(mapped) })
-                })
-                .transpose()?,
-        })
-    }
 }
 
 impl<T: AsStr> TaxonLabel<T> {
     /// Borrows any taxon name as UTF-8 text without copying or scanning it again.
     #[inline]
     pub fn as_str(&self) -> TaxonLabel<&str> {
-        // SAFETY: `T::as_str` borrows the exact underlying bytes.
-        unsafe { self.as_ref().map_term(T::as_str) }
+        TaxonLabel {
+            taxid: self.taxid,
+            term: self.term.as_ref().map(|term| {
+                // SAFETY: `term` is already nonempty and `as_str` borrows the exact same bytes.
+                unsafe { TaxonTerm::new_unchecked(term.as_str()) }
+            }),
+        }
     }
 
     /// Converts any taxon name to an owned [`String`] without checking UTF-8 again.
@@ -251,34 +206,6 @@ impl<'a> TaxonLabel<&'a [u8]> {
     }
 }
 
-impl<'a> TryFrom<&'a [u8]> for TaxonLabel<&'a [u8]> {
-    type Error = KrakenOutputError;
-
-    #[inline]
-    fn try_from(value: &'a [u8]) -> Result<Self, Self::Error> {
-        Self::parse(value)
-    }
-}
-
-impl<'a> TryFrom<&'a str> for TaxonLabel<&'a str> {
-    type Error = KrakenOutputError;
-
-    #[inline]
-    fn try_from(value: &'a str) -> Result<Self, Self::Error> {
-        let parsed = TaxonLabel::parse(value.as_bytes())?;
-        let term = parsed.term.map(|term| {
-            // SAFETY: `value` is valid UTF-8 and `TaxonLabel::parse` splits only at
-            // ASCII delimiters (`b')'`, `b"(taxid "`, and `b' '`), which are always UTF-8
-            // boundaries; `term` was already validated by `TaxonTerm::new`.
-            unsafe { TaxonTerm::new_unchecked(str::from_utf8_unchecked(term.into_inner())) }
-        });
-        Ok(Self {
-            taxid: parsed.taxid,
-            term,
-        })
-    }
-}
-
 impl<T: fmt::Display> fmt::Display for TaxonLabel<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.term {
@@ -288,68 +215,8 @@ impl<T: fmt::Display> fmt::Display for TaxonLabel<T> {
     }
 }
 
-impl From<TaxonLabel<BytesMut>> for TaxonLabel<Bytes> {
-    /// Takes any mutable taxon name as shared bytes without copying its contents.
-    #[inline]
-    fn from(label: TaxonLabel<BytesMut>) -> Self {
-        // SAFETY: `Bytes::from` freezes `BytesMut` without altering its bytes.
-        unsafe { label.map_term(Bytes::from) }
-    }
-}
-
-impl From<TaxonLabel<Bytes>> for TaxonLabel<BytesMut> {
-    /// Reuses uniquely owned mutable storage. Shared or static bytes are copied.
-    #[inline]
-    fn from(label: TaxonLabel<Bytes>) -> Self {
-        // SAFETY: `BytesMut::from` preserves the exact underlying bytes.
-        unsafe { label.map_term(BytesMut::from) }
-    }
-}
-
-macro_rules! impl_vec_label_from {
-    ($($storage:ty),+ $(,)?) => {
-        $(
-            impl From<TaxonLabel<$storage>> for TaxonLabel<Vec<u8>> {
-                /// Converts any taxon name into a `Vec<u8>`, reusing owned allocations where possible.
-                #[inline]
-                fn from(label: TaxonLabel<$storage>) -> Self {
-                    label.into_byte_vec()
-                }
-            }
-        )+
-    };
-}
-
-impl_vec_label_from!(Box<[u8]>, String, Bytes, BytesMut);
-
-macro_rules! impl_bytes_label_from {
-    ($($storage:ty),+ $(,)?) => {
-        $(
-            impl From<TaxonLabel<$storage>> for TaxonLabel<Bytes> {
-                /// Takes any taxon name as shared bytes without copying.
-                #[inline]
-                fn from(label: TaxonLabel<$storage>) -> Self {
-                    label.into_bytes()
-                }
-            }
-
-            impl From<TaxonLabel<$storage>> for TaxonLabel<BytesMut> {
-                /// Takes any taxon name as mutable bytes without copying.
-                #[inline]
-                fn from(label: TaxonLabel<$storage>) -> Self {
-                    label.into_bytes_mut()
-                }
-            }
-        )+
-    };
-}
-
-impl_bytes_label_from!(Vec<u8>, Box<[u8]>, String);
-
 #[cfg(test)]
 mod tests {
-    use bytes::{Bytes, BytesMut};
-
     use super::TaxonLabel;
     use crate::output::error::KrakenOutputError;
     use crate::{Taxid, TaxidParseError, TaxonTerm};
@@ -367,12 +234,6 @@ mod tests {
         let term = named.term().unwrap();
         assert_eq!(term.as_bytes(), b"Bacteria");
         assert_eq!(term.try_as_str().unwrap(), "Bacteria");
-
-        let text = TaxonLabel::try_from("Escherichia coli (taxid 562)").unwrap();
-        assert_eq!(
-            text,
-            TaxonLabel::with_term(TaxonTerm::new("Escherichia coli").unwrap(), Taxid::new(562))
-        );
     }
 
     #[test]
@@ -472,26 +333,7 @@ mod tests {
         );
 
         let owned_vec = named.into_byte_vec();
-        assert_eq!(owned_vec.clone().try_into_string().unwrap(), owned_str);
-
-        let boxed = owned_vec.clone().into_boxed_slice();
-        assert_eq!(
-            boxed.term().map(TaxonTerm::as_bytes),
-            Some(b"Bacteria".as_slice())
-        );
-
-        let mut_bytes = TaxonLabel::<BytesMut>::from(owned_vec);
-        let ptr = mut_bytes.term().unwrap().as_bytes().as_ptr();
-        let shared = TaxonLabel::<Bytes>::from(mut_bytes);
-        assert_eq!(shared.term().unwrap().as_bytes().as_ptr(), ptr);
-        let back_mut = TaxonLabel::<BytesMut>::from(shared);
-        assert_eq!(back_mut.term().unwrap().as_bytes().as_ptr(), ptr);
-        assert_eq!(
-            TaxonLabel::<Vec<u8>>::from(back_mut)
-                .try_into_string()
-                .unwrap(),
-            owned_str
-        );
+        assert_eq!(owned_vec.try_into_string().unwrap(), owned_str);
 
         let invalid = TaxonLabel::with_term(
             TaxonTerm::new(b"Species \xff".to_vec()).unwrap(),

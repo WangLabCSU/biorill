@@ -243,7 +243,6 @@ impl KrakenReportParser {
             };
 
         level.first().ok_or(EntryFailure::MissingLevel)?;
-        let level = Self::parse_text(level, "taxonomic level")?;
 
         if taxid.is_empty() {
             return Err(EntryFailure::MissingTaxid.into());
@@ -270,7 +269,7 @@ impl KrakenReportParser {
         let term = unsafe { TaxonTerm::new_unchecked(term.to_owned()) };
 
         // Validate the taxonomic level and taxid before changing ancestry.
-        let taxon = Taxon::new(level.parse::<TaxonLevel>()?, Taxid::parse(taxid)?, term);
+        let taxon = Taxon::new(TaxonLevel::parse(level)?, Taxid::parse(taxid)?, term);
         let lineage = if taxon.is_unclassified() {
             // A U row counts fragments that Kraken could not place in the tree.
             // It has no lineage of its own. If it occurs between a genus and

@@ -1,7 +1,7 @@
 use std::error::Error as StdError;
 use std::fmt;
 use std::num::ParseIntError;
-use std::str::FromStr;
+use std::str::{self, FromStr};
 
 use thiserror::Error;
 
@@ -103,59 +103,43 @@ pub struct TaxonLevel {
     depth: u8,
 }
 
-impl FromStr for TaxonLevel {
-    type Err = TaxonLevelParseError;
-
-    /// Parses a Kraken report rank code such as `G` or `G2`.
+impl TaxonLevel {
+    /// Parses a Kraken report rank code from ASCII bytes such as `b"G"` or `b"G2"`.
     ///
     /// The optional depth is a decimal integer from 0 to 255. A single zero
     /// denotes the major rank itself. Signs and leading zeros are rejected.
     ///
-    /// ```
-    /// use biorill_kraken::report::{Rank, TaxonLevel};
-    ///
-    /// let level: TaxonLevel = "G2".parse()?;
-    /// assert_eq!(level.rank(), &Rank::Genus);
-    /// assert_eq!(level.depth(), 2);
-    /// assert!("G02".parse::<TaxonLevel>().is_err());
-    /// # Ok::<(), biorill_kraken::report::TaxonLevelParseError>(())
-    /// ```
-    fn from_str(level: &str) -> Result<Self, Self::Err> {
-        let mut chars = level.chars();
-        let rank = match chars.next().ok_or(TaxonLevelParseError::Empty)? {
-            'U' => Rank::Unclassified,
-            'R' => Rank::Root,
-            'D' => Rank::Domain,
-            'K' => Rank::Kingdom,
-            'P' => Rank::Phylum,
-            'C' => Rank::Class,
-            'O' => Rank::Order,
-            'F' => Rank::Family,
-            'G' => Rank::Genus,
-            'S' => Rank::Species,
+    /// # Errors
+    /// Returns [`TaxonLevelParseError`] when `level` is empty, starts with an
+    /// unrecognized rank abbreviation, or has a malformed or out-of-range depth.
+    pub fn parse(level: &[u8]) -> Result<Self, TaxonLevelParseError> {
+        let [first, depth @ ..] = level else {
+            return Err(TaxonLevelParseError::Empty);
+        };
+        let rank = match first {
+            b'U' => Rank::Unclassified,
+            b'R' => Rank::Root,
+            b'D' => Rank::Domain,
+            b'K' => Rank::Kingdom,
+            b'P' => Rank::Phylum,
+            b'C' => Rank::Class,
+            b'O' => Rank::Order,
+            b'F' => Rank::Family,
+            b'G' => Rank::Genus,
+            b'S' => Rank::Species,
             _ => return Err(TaxonLevelParseError::InvalidRank),
         };
-        let depth = chars.as_str();
         if depth.is_empty() {
             return Ok(Self::new(rank));
         }
         // A single zero is valid and means no intermediate level. Reject a '+'
         // and multi-digit leading zeros before integer parsing accepts them;
         // parsing the u8 below rejects other invalid characters and overflow.
-        if depth.starts_with('+') || (depth.len() > 1 && depth.starts_with('0')) {
+        if depth.starts_with(b"+") || (depth.len() > 1 && depth.starts_with(b"0")) {
             return Err(TaxonLevelParseError::InvalidDepthFormat);
         }
+        let depth = str::from_utf8(depth).map_err(|_| TaxonLevelParseError::InvalidDepthFormat)?;
         Ok(Self::with_depth(depth.parse()?, rank))
-    }
-}
-
-impl TaxonLevel {
-    fn with_depth(depth: u8, rank: Rank) -> Self {
-        Self { rank, depth }
-    }
-
-    fn new(rank: Rank) -> Self {
-        Self { rank, depth: 0 }
     }
 
     /// The major rank of the taxon or its nearest ancestor at a major rank.
@@ -197,6 +181,37 @@ impl TaxonLevel {
     #[inline]
     pub fn is_root_rank(&self) -> bool {
         self.rank == Rank::Root
+    }
+
+    fn with_depth(depth: u8, rank: Rank) -> Self {
+        Self { rank, depth }
+    }
+
+    fn new(rank: Rank) -> Self {
+        Self { rank, depth: 0 }
+    }
+}
+
+impl FromStr for TaxonLevel {
+    type Err = TaxonLevelParseError;
+
+    /// Parses a Kraken report rank code such as `G` or `G2`.
+    ///
+    /// The optional depth is a decimal integer from 0 to 255. A single zero
+    /// denotes the major rank itself. Signs and leading zeros are rejected.
+    ///
+    /// ```
+    /// use biorill_kraken::report::{Rank, TaxonLevel};
+    ///
+    /// let level: TaxonLevel = "G2".parse()?;
+    /// assert_eq!(level.rank(), &Rank::Genus);
+    /// assert_eq!(level.depth(), 2);
+    /// assert!("G02".parse::<TaxonLevel>().is_err());
+    /// # Ok::<(), biorill_kraken::report::TaxonLevelParseError>(())
+    /// ```
+    #[inline]
+    fn from_str(level: &str) -> Result<Self, Self::Err> {
+        Self::parse(level.as_bytes())
     }
 }
 
@@ -317,9 +332,14 @@ mod tests {
     fn taxon_level_parsing_preserves_rank_and_depth() {
         let rank = TaxonLevel::with_depth(2, Rank::Genus);
         assert_eq!(rank, "G2".parse::<TaxonLevel>().unwrap());
+        assert_eq!(rank, TaxonLevel::parse(b"G2").unwrap());
         assert_eq!(rank.rank(), &Rank::Genus);
         assert_eq!(rank.depth(), 2);
         assert_eq!(TaxonLevel::new(Rank::Genus).depth(), 0);
+        assert!(matches!(
+            TaxonLevel::parse(b"G\xff"),
+            Err(TaxonLevelParseError::InvalidDepthFormat)
+        ));
     }
 
     #[test]

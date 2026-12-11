@@ -57,12 +57,3 @@ impl FromStr for Status {
         Self::parse(s.as_bytes())
     }
 }
-
-impl TryFrom<&[u8]> for Status {
-    type Error = KrakenOutputError;
-
-    #[inline]
-    fn try_from(value: &[u8]) -> Result<Self, Self::Error> {
-        Self::parse(value)
-    }
-}

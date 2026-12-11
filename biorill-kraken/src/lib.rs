@@ -1,4 +1,4 @@
-//! Read Kraken taxonomic reports and read, edit, and write per-read classification outputs.
+//! Read Kraken taxonomic reports and read, validate, and pass through per-read classification outputs.
 //!
 //! Both formats share [`Taxid`] (`0` for unclassified reads) and [`TaxonTerm`], so taxa
 //! selected from a report can be matched directly against per-read classifications without
@@ -8,8 +8,8 @@
 //!
 //! - `report` (enabled by the `report` feature): stream or load Kraken reports,
 //!   reconstruct ancestor lineages, and filter entries with `EntrySpec` and `TaxonSpec`.
-//! - `output` (enabled by the `output` feature): stream, validate, edit, construct,
-//!   and write five-column Kraken classification lines.
+//! - `output` (enabled by the `output` feature): stream, validate, and write
+//!   five-column Kraken classification lines.
 //!
 //! # Cargo features
 //!
