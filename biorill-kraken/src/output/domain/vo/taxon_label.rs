@@ -4,8 +4,9 @@ use std::ops::Deref;
 use std::str;
 use std::sync::LazyLock;
 
+use bytes::{Bytes, BytesMut};
 use memchr::memmem::FinderRev;
-use stringbytes::{AsBytes, IntoCow};
+use stringbytes::{AsBytes, AsStr, FromUtf8Error, IntoCow, Utf8Error};
 
 use crate::output::error::KrakenOutputError;
 use crate::{Taxid, TaxonTerm};
@@ -20,7 +21,7 @@ pub struct TaxonLabel<T> {
     term: Option<TaxonTerm<T>>,
 }
 
-impl<T> TaxonLabel<T> {
+impl<T: AsBytes> TaxonLabel<T> {
     /// Creates a label with only a taxonomy ID and no name.
     #[inline]
     pub fn new(taxid: Taxid) -> Self {
@@ -99,6 +100,70 @@ impl<T> TaxonLabel<T> {
         (self.taxid, self.term)
     }
 
+    /// Borrows any taxon name as a byte slice without copying.
+    #[inline]
+    pub fn as_byte_slice(&self) -> TaxonLabel<&[u8]> {
+        TaxonLabel {
+            taxid: self.taxid,
+            term: self.term.as_ref().map(TaxonTerm::as_byte_slice),
+        }
+    }
+
+    /// Converts any taxon name to an owned byte vector, reusing storage where possible.
+    #[inline]
+    pub fn into_byte_vec(self) -> TaxonLabel<Vec<u8>> {
+        TaxonLabel {
+            taxid: self.taxid,
+            term: self.term.map(TaxonTerm::into_byte_vec),
+        }
+    }
+
+    /// Converts any taxon name to a boxed byte slice. Excess capacity may be released.
+    #[inline]
+    pub fn into_boxed_slice(self) -> TaxonLabel<Box<[u8]>> {
+        // SAFETY: Converting to `Box<[u8]>` preserves the exact underlying bytes.
+        unsafe { self.map_term(|value| value.into_bytes().into_boxed_slice()) }
+    }
+
+    /// Converts any taxon name to shared [`Bytes`]. Storage reuse follows [`AsBytes::into_bytes`].
+    /// Use [`From`] to convert `TaxonLabel<BytesMut>` without copying.
+    #[inline]
+    pub fn into_bytes(self) -> TaxonLabel<Bytes> {
+        // SAFETY: Converting to `Bytes` preserves the exact underlying bytes.
+        unsafe { self.map_term(|value| Bytes::from(value.into_bytes())) }
+    }
+
+    /// Converts any taxon name to owned mutable [`BytesMut`].
+    /// Storage reuse follows [`AsBytes::into_bytes`].
+    #[inline]
+    pub fn into_bytes_mut(self) -> TaxonLabel<BytesMut> {
+        // SAFETY: Converting to `BytesMut` preserves the exact underlying bytes.
+        unsafe { self.map_term(|value| BytesMut::from(Bytes::from(value.into_bytes()))) }
+    }
+
+    /// Borrows any taxon name as UTF-8 text without copying.
+    ///
+    /// # Errors
+    /// Returns [`Utf8Error`] with a byte offset within the taxon name if it is not valid UTF-8.
+    #[inline]
+    pub fn try_str(&self) -> Result<TaxonLabel<&str>, Utf8Error> {
+        // SAFETY: `T::try_borrow_str` borrows the exact underlying bytes as `&str`.
+        unsafe { self.as_ref().try_map_term(T::try_borrow_str) }
+    }
+
+    /// Converts any taxon name to an owned UTF-8 [`String`], reusing storage where possible.
+    /// On failure, the error retains the invalid name's original storage.
+    ///
+    /// # Errors
+    /// Returns [`FromUtf8Error`] if a present taxon name is not valid UTF-8.
+    #[inline]
+    pub fn try_into_string(self) -> Result<TaxonLabel<String>, FromUtf8Error<T>> {
+        Ok(TaxonLabel {
+            taxid: self.taxid,
+            term: self.term.map(TaxonTerm::try_into_string).transpose()?,
+        })
+    }
+
     /// Maps the underlying storage of any taxon name without re-validating it.
     ///
     /// # Safety
@@ -137,13 +202,20 @@ impl<T> TaxonLabel<T> {
     }
 }
 
-impl<T: AsBytes> TaxonLabel<T> {
-    /// Borrows the taxon name as a byte slice without copying.
+impl<T: AsStr> TaxonLabel<T> {
+    /// Borrows any taxon name as UTF-8 text without copying or scanning it again.
     #[inline]
-    pub fn as_byte_slice(&self) -> TaxonLabel<&[u8]> {
+    pub fn as_str(&self) -> TaxonLabel<&str> {
+        // SAFETY: `T::as_str` borrows the exact underlying bytes.
+        unsafe { self.as_ref().map_term(T::as_str) }
+    }
+
+    /// Converts any taxon name to an owned [`String`] without checking UTF-8 again.
+    #[inline]
+    pub fn into_string(self) -> TaxonLabel<String> {
         TaxonLabel {
             taxid: self.taxid,
-            term: self.term.as_ref().map(TaxonTerm::as_byte_slice),
+            term: self.term.map(TaxonTerm::into_string),
         }
     }
 }
@@ -216,8 +288,68 @@ impl<T: fmt::Display> fmt::Display for TaxonLabel<T> {
     }
 }
 
+impl From<TaxonLabel<BytesMut>> for TaxonLabel<Bytes> {
+    /// Takes any mutable taxon name as shared bytes without copying its contents.
+    #[inline]
+    fn from(label: TaxonLabel<BytesMut>) -> Self {
+        // SAFETY: `Bytes::from` freezes `BytesMut` without altering its bytes.
+        unsafe { label.map_term(Bytes::from) }
+    }
+}
+
+impl From<TaxonLabel<Bytes>> for TaxonLabel<BytesMut> {
+    /// Reuses uniquely owned mutable storage. Shared or static bytes are copied.
+    #[inline]
+    fn from(label: TaxonLabel<Bytes>) -> Self {
+        // SAFETY: `BytesMut::from` preserves the exact underlying bytes.
+        unsafe { label.map_term(BytesMut::from) }
+    }
+}
+
+macro_rules! impl_vec_label_from {
+    ($($storage:ty),+ $(,)?) => {
+        $(
+            impl From<TaxonLabel<$storage>> for TaxonLabel<Vec<u8>> {
+                /// Converts any taxon name into a `Vec<u8>`, reusing owned allocations where possible.
+                #[inline]
+                fn from(label: TaxonLabel<$storage>) -> Self {
+                    label.into_byte_vec()
+                }
+            }
+        )+
+    };
+}
+
+impl_vec_label_from!(Box<[u8]>, String, Bytes, BytesMut);
+
+macro_rules! impl_bytes_label_from {
+    ($($storage:ty),+ $(,)?) => {
+        $(
+            impl From<TaxonLabel<$storage>> for TaxonLabel<Bytes> {
+                /// Takes any taxon name as shared bytes without copying.
+                #[inline]
+                fn from(label: TaxonLabel<$storage>) -> Self {
+                    label.into_bytes()
+                }
+            }
+
+            impl From<TaxonLabel<$storage>> for TaxonLabel<BytesMut> {
+                /// Takes any taxon name as mutable bytes without copying.
+                #[inline]
+                fn from(label: TaxonLabel<$storage>) -> Self {
+                    label.into_bytes_mut()
+                }
+            }
+        )+
+    };
+}
+
+impl_bytes_label_from!(Vec<u8>, Box<[u8]>, String);
+
 #[cfg(test)]
 mod tests {
+    use bytes::{Bytes, BytesMut};
+
     use super::TaxonLabel;
     use crate::output::error::KrakenOutputError;
     use crate::{Taxid, TaxidParseError, TaxonTerm};
@@ -311,5 +443,63 @@ mod tests {
                 .to_string(),
             "Escherichia coli (taxid 562)"
         );
+    }
+
+    #[test]
+    fn storage_conversions_preserve_taxid_and_validate_utf8_on_demand() {
+        let plain: TaxonLabel<&[u8]> = TaxonLabel::new(Taxid::new(562));
+        assert_eq!(plain.as_byte_slice(), TaxonLabel::new(Taxid::new(562)));
+        assert_eq!(plain.try_str().unwrap(), TaxonLabel::new(Taxid::new(562)));
+        assert_eq!(
+            plain.into_byte_vec().try_into_string().unwrap(),
+            TaxonLabel::new(Taxid::new(562))
+        );
+
+        let named = TaxonLabel::parse(b"Bacteria (taxid 2)").unwrap();
+        let borrowed_str = named.try_str().unwrap();
+        assert_eq!(borrowed_str.taxid(), Taxid::new(2));
+        assert_eq!(borrowed_str.term().map(TaxonTerm::as_str), Some("Bacteria"));
+        assert_eq!(borrowed_str.as_str(), borrowed_str);
+
+        let owned_str = borrowed_str.clone().into_string();
+        assert_eq!(owned_str.as_str(), borrowed_str);
+        assert_eq!(
+            owned_str.as_byte_slice(),
+            TaxonLabel::with_term(
+                TaxonTerm::new(b"Bacteria".as_slice()).unwrap(),
+                Taxid::new(2)
+            )
+        );
+
+        let owned_vec = named.into_byte_vec();
+        assert_eq!(owned_vec.clone().try_into_string().unwrap(), owned_str);
+
+        let boxed = owned_vec.clone().into_boxed_slice();
+        assert_eq!(
+            boxed.term().map(TaxonTerm::as_bytes),
+            Some(b"Bacteria".as_slice())
+        );
+
+        let mut_bytes = TaxonLabel::<BytesMut>::from(owned_vec);
+        let ptr = mut_bytes.term().unwrap().as_bytes().as_ptr();
+        let shared = TaxonLabel::<Bytes>::from(mut_bytes);
+        assert_eq!(shared.term().unwrap().as_bytes().as_ptr(), ptr);
+        let back_mut = TaxonLabel::<BytesMut>::from(shared);
+        assert_eq!(back_mut.term().unwrap().as_bytes().as_ptr(), ptr);
+        assert_eq!(
+            TaxonLabel::<Vec<u8>>::from(back_mut)
+                .try_into_string()
+                .unwrap(),
+            owned_str
+        );
+
+        let invalid = TaxonLabel::with_term(
+            TaxonTerm::new(b"Species \xff".to_vec()).unwrap(),
+            Taxid::new(9),
+        );
+        assert_eq!(invalid.try_str().unwrap_err().valid_up_to(), 8);
+        let err = invalid.try_into_string().unwrap_err();
+        assert_eq!(err.utf8_error().valid_up_to(), 8);
+        assert_eq!(err.into_bytes(), b"Species \xff");
     }
 }

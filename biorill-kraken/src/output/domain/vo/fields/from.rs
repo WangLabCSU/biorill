@@ -30,8 +30,7 @@ macro_rules! impl_vec_fields_from {
                 /// Converts each text field into a `Vec<u8>`, reusing owned allocations where possible.
                 #[inline]
                 fn from(fields: KrakenOutputFields<$storage>) -> Self {
-                    // SAFETY: `Vec::from` preserves the exact underlying bytes.
-                    unsafe { fields.map_fields(Vec::from) }
+                    fields.into_byte_vec_fields()
                 }
             }
         )+
@@ -47,8 +46,7 @@ macro_rules! impl_bytes_fields_from {
                 /// Takes each text field as shared bytes without copying.
                 #[inline]
                 fn from(fields: KrakenOutputFields<$storage>) -> Self {
-                    // SAFETY: `Bytes::from` preserves the exact underlying bytes.
-                    unsafe { fields.map_fields(Bytes::from) }
+                    fields.into_bytes_fields()
                 }
             }
 
@@ -56,8 +54,7 @@ macro_rules! impl_bytes_fields_from {
                 /// Takes each text field as mutable bytes without copying.
                 #[inline]
                 fn from(fields: KrakenOutputFields<$storage>) -> Self {
-                    // SAFETY: Converting through `Bytes` into `BytesMut` preserves the exact bytes.
-                    unsafe { fields.map_fields(|value| BytesMut::from(Bytes::from(value))) }
+                    fields.into_bytes_mut_fields()
                 }
             }
         )+

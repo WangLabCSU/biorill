@@ -59,7 +59,7 @@ pub struct KrakenOutputFields<T> {
     pub hits: Hits<T>,
 }
 
-impl<T> KrakenOutputFields<T> {
+impl<T: AsBytes> KrakenOutputFields<T> {
     /// Creates a record from typed header values, a sequence identifier, and hits.
     ///
     /// Call [`Self::check`] or [`Self::check_format`] to validate supplied text and
@@ -116,23 +116,6 @@ impl<T> KrakenOutputFields<T> {
         }
     }
 
-    /// Maps the underlying storage of every text payload without re-validating `taxon`'s term.
-    ///
-    /// # Safety
-    /// `map` must preserve the exact underlying byte sequence of each payload.
-    #[inline]
-    unsafe fn map_fields<U: AsBytes>(self, map: impl Fn(T) -> U) -> KrakenOutputFields<U> {
-        KrakenOutputFields {
-            status: self.status,
-            seqid: map(self.seqid),
-            // SAFETY: The caller guarantees `map` preserves the term's byte sequence.
-            taxon: unsafe { self.taxon.map_term(&map) },
-            hits: self.hits.map_raw(map),
-        }
-    }
-}
-
-impl<T: AsBytes> KrakenOutputFields<T> {
     /// Checks formatting, hit list validity, and cross-field consistency in order,
     /// without allocating.
     ///
@@ -231,7 +214,8 @@ impl<T: AsBytes> KrakenOutputFields<T> {
         unsafe { self.map_fields(|value| value.into_bytes().into_boxed_slice()) }
     }
 
-    /// Converts the text payloads to shared [`Bytes`].
+    /// Converts the text payloads to shared [`Bytes`]. Storage reuse follows [`AsBytes::into_bytes`].
+    /// Use [`From`] to convert `KrakenOutputFields<BytesMut>` without copying.
     #[inline]
     pub fn into_bytes_fields(self) -> KrakenOutputFields<Bytes> {
         // SAFETY: Converting to `Bytes` preserves the exact underlying bytes.
@@ -239,6 +223,7 @@ impl<T: AsBytes> KrakenOutputFields<T> {
     }
 
     /// Converts the text payloads to owned mutable [`BytesMut`].
+    /// Storage reuse follows [`AsBytes::into_bytes`].
     #[inline]
     pub fn into_bytes_mut_fields(self) -> KrakenOutputFields<BytesMut> {
         // SAFETY: Converting to `BytesMut` preserves the exact underlying bytes.
@@ -279,6 +264,21 @@ impl<T: AsBytes> KrakenOutputFields<T> {
                     .try_into_string()
                     .map_err(|source| FieldFromUtf8Error { field, source })
             })
+        }
+    }
+
+    /// Maps the underlying storage of every text payload without re-validating `taxon`'s term.
+    ///
+    /// # Safety
+    /// `map` must preserve the exact underlying byte sequence of each payload.
+    #[inline]
+    unsafe fn map_fields<U: AsBytes>(self, map: impl Fn(T) -> U) -> KrakenOutputFields<U> {
+        KrakenOutputFields {
+            status: self.status,
+            seqid: map(self.seqid),
+            // SAFETY: The caller guarantees `map` preserves the term's byte sequence.
+            taxon: unsafe { self.taxon.map_term(&map) },
+            hits: self.hits.map_raw(map),
         }
     }
 
@@ -427,15 +427,15 @@ mod tests {
 
     #[test]
     fn generic_as_deref_and_shared_text_payloads_borrow_original_storage() {
-        let mut reader =
-            KrakenOutputReader::new(b"C\tread1\tBacteria (taxid 2)\t42\t2:Q".as_slice());
-        let entry = reader.owned_entry().unwrap().unwrap();
-        let fields = KrakenOutputFields::<Vec<u8>>::try_from_entry(entry)
-            .unwrap()
-            .try_into_string_fields()
-            .unwrap();
-        // SAFETY: `Rc::new` wraps each `String` without altering its bytes.
-        let fields = unsafe { fields.map_fields(Rc::new) };
+        let fields = KrakenOutputFields::new(
+            Status::Classified,
+            Rc::new(String::from("read1")),
+            TaxonLabel::with_term(
+                TaxonTerm::new(Rc::new(String::from("Bacteria"))).unwrap(),
+                Taxid::new(2),
+            ),
+            Hits::Raw(ReadLength::Single(42), Rc::new(String::from("2:Q"))),
+        );
         let seqid = &fields.seqid;
         assert_eq!(fields.as_byte_slice_fields().seqid.as_ptr(), seqid.as_ptr());
         assert_eq!(
