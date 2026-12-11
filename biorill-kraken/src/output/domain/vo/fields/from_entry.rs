@@ -82,9 +82,9 @@ impl TryFrom<&KrakenOutputEntry<Bytes>> for KrakenOutputFields<Bytes> {
         let taxon = match term_len {
             Some(len) => {
                 let start = layout.seqid_end + 1;
-                TaxonLabel::with_term(taxid, buf.slice(start..start + len))
+                TaxonLabel::with_term(buf.slice(start..start + len), taxid)
             }
-            None => TaxonLabel::from_taxid(taxid),
+            None => TaxonLabel::new(taxid),
         };
         let hitlist = buf.slice(layout.length_end + 1..layout.hitlist_end);
         Ok(Self::new(status, seqid, taxon, Hits::Raw(length, hitlist)))
@@ -108,9 +108,9 @@ where
         let taxon = match term_len {
             Some(len) => {
                 let start = layout.seqid_end + 1;
-                TaxonLabel::with_term(taxid, buf.slice(start..start + len))
+                TaxonLabel::with_term(buf.slice(start..start + len), taxid)
             }
-            None => TaxonLabel::from_taxid(taxid),
+            None => TaxonLabel::new(taxid),
         };
         let hitlist_start = layout.length_end + 1;
         // Give the original handle to the final suffix unless it is empty, so an
@@ -151,9 +151,9 @@ where
             Some(len) => {
                 let mut term = buf.split_off(layout.seqid_end + 1);
                 term.truncate(len);
-                TaxonLabel::with_term(taxid, term)
+                TaxonLabel::with_term(term, taxid)
             }
-            None => TaxonLabel::from_taxid(taxid),
+            None => TaxonLabel::new(taxid),
         };
         let mut seqid = buf.split_off(layout.status_end + 1);
         seqid.truncate(layout.seqid_end - (layout.status_end + 1));

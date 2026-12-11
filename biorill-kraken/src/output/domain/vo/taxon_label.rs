@@ -24,20 +24,14 @@ pub struct TaxonLabel<T> {
 impl<T> TaxonLabel<T> {
     /// Creates a label with only a taxonomy ID and no name.
     #[inline]
-    pub const fn from_taxid(taxid: Taxid) -> Self {
+    pub const fn new(taxid: Taxid) -> Self {
         Self { taxid, term: None }
     }
 
-    /// Creates a label from a taxonomy ID and optional name.
+    /// Creates a label with both a taxon name and a taxonomy ID (`name (taxid ID)`).
     /// Call [`Self::check_format`] to validate a supplied name before writing.
     #[inline]
-    pub const fn new(taxid: Taxid, term: Option<T>) -> Self {
-        Self { taxid, term }
-    }
-
-    /// Creates a label with both a taxonomy ID and a taxon name.
-    #[inline]
-    pub const fn with_term(taxid: Taxid, term: T) -> Self {
+    pub const fn with_term(term: T, taxid: Taxid) -> Self {
         Self {
             taxid,
             term: Some(term),
@@ -80,7 +74,7 @@ impl<T> TaxonLabel<T> {
     /// use biorill_kraken::output::TaxonLabel;
     /// use biorill_kraken::Taxid;
     ///
-    /// let label = TaxonLabel::with_term(Taxid::new(2), String::from("Bacteria"));
+    /// let label = TaxonLabel::with_term(String::from("Bacteria"), Taxid::new(2));
     /// let (id, name) = label.as_ref().into_parts();
     /// assert_eq!(id, Taxid::new(2));
     /// assert_eq!(name.map(String::as_str), Some("Bacteria"));
@@ -197,7 +191,7 @@ impl<'a> TaxonLabel<&'a [u8]> {
         // Plain mode (without `--use-names`) has no trailing ')': parse the whole column as a taxid.
         let [body @ .., b')'] = column else {
             let taxid = Taxid::parse(column)?;
-            return Ok(Self::from_taxid(taxid));
+            return Ok(Self::new(taxid));
         };
         // Named mode (`name (taxid N)`): search from the right because the scientific name
         // itself may contain an earlier `"(taxid "` (e.g. `"name (taxid 1) (taxid 562)"`).
@@ -215,7 +209,7 @@ impl<'a> TaxonLabel<&'a [u8]> {
         if term.is_empty() {
             return Err(KrakenOutputError::EmptyTerm);
         }
-        Ok(Self::with_term(taxid, term))
+        Ok(Self::with_term(term, taxid))
     }
 }
 
@@ -239,7 +233,10 @@ impl<'a> TryFrom<&'a str> for TaxonLabel<&'a str> {
             // ASCII delimiters (`b')'`, `b"(taxid "`, and `b' '`), which are always UTF-8 boundaries.
             unsafe { str::from_utf8_unchecked(bytes) }
         });
-        Ok(Self::new(parsed.taxid, term))
+        Ok(Self {
+            taxid: parsed.taxid,
+            term,
+        })
     }
 }
 
@@ -261,10 +258,10 @@ mod tests {
     #[test]
     fn parses_plain_and_named_canonical_taxids() {
         let plain = TaxonLabel::parse(b"0").unwrap();
-        assert_eq!(plain, TaxonLabel::from_taxid(Taxid::UNCLASSIFIED));
+        assert_eq!(plain, TaxonLabel::new(Taxid::UNCLASSIFIED));
 
         let large = TaxonLabel::parse(b"42949672960").unwrap();
-        assert_eq!(large, TaxonLabel::from_taxid(Taxid::new(42949672960)));
+        assert_eq!(large, TaxonLabel::new(Taxid::new(42949672960)));
 
         let named = TaxonLabel::parse(b"Bacteria (taxid 2)").unwrap();
         assert_eq!(named.taxid(), Taxid::new(2));
@@ -274,7 +271,7 @@ mod tests {
         let text = TaxonLabel::try_from("Escherichia coli (taxid 562)").unwrap();
         assert_eq!(
             text,
-            TaxonLabel::with_term(Taxid::new(562), "Escherichia coli")
+            TaxonLabel::with_term("Escherichia coli", Taxid::new(562))
         );
     }
 
@@ -337,18 +334,18 @@ mod tests {
             assert_eq!(TaxonLabel::parse(column), Err(KrakenOutputError::EmptyTerm));
         }
         assert_eq!(
-            TaxonLabel::with_term(Taxid::new(2), "").check_format(),
+            TaxonLabel::with_term("", Taxid::new(2)).check_format(),
             Err(KrakenOutputError::EmptyTerm)
         );
         assert_eq!(
-            TaxonLabel::with_term(Taxid::new(2), "a\tb").check_format(),
+            TaxonLabel::with_term("a\tb", Taxid::new(2)).check_format(),
             Err(KrakenOutputError::Format(FormatError::UnexpectedTab {
                 field: "term",
                 index: 1,
             }))
         );
         assert_eq!(
-            TaxonLabel::with_term(Taxid::new(2), "a\nb").check_format(),
+            TaxonLabel::with_term("a\nb", Taxid::new(2)).check_format(),
             Err(KrakenOutputError::Format(FormatError::UnexpectedLineFeed {
                 field: "term",
                 index: 1,
@@ -358,12 +355,9 @@ mod tests {
 
     #[test]
     fn display_formats_plain_and_named_labels() {
+        assert_eq!(TaxonLabel::<&str>::new(Taxid::new(562)).to_string(), "562");
         assert_eq!(
-            TaxonLabel::<&str>::from_taxid(Taxid::new(562)).to_string(),
-            "562"
-        );
-        assert_eq!(
-            TaxonLabel::with_term(Taxid::new(562), "Escherichia coli").to_string(),
+            TaxonLabel::with_term("Escherichia coli", Taxid::new(562)).to_string(),
             "Escherichia coli (taxid 562)"
         );
     }

@@ -13,7 +13,7 @@ use super::field_name;
 /// let fields = KrakenOutputFields::new(
 ///     Status::Classified,
 ///     "read\t1",
-///     TaxonLabel::from_taxid(Taxid::new(2)),
+///     TaxonLabel::new(Taxid::new(2)),
 ///     Hits::Raw(ReadLength::Single(50), "0:0"),
 /// );
 /// assert_eq!(

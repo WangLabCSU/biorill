@@ -56,7 +56,7 @@
 //! let mut fields = entry.try_fields()?.into_cow_fields();
 //! fields.seqid.to_mut().extend_from_slice(b"/1");
 //! fields.status = Status::Unclassified;
-//! fields.taxon = TaxonLabel::from_taxid(Taxid::UNCLASSIFIED);
+//! fields.taxon = TaxonLabel::new(Taxid::UNCLASSIFIED);
 //!
 //! let mut output = Vec::new();
 //! fields.write(&mut output)?;

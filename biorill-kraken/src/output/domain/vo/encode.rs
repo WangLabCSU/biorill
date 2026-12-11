@@ -335,7 +335,7 @@ mod tests {
         let fields = KrakenOutputFields::new(
             Status::Classified,
             "read1",
-            TaxonLabel::with_term(ecoli, "Escherichia coli"),
+            TaxonLabel::with_term("Escherichia coli", ecoli),
             Hits::Paired(
                 (
                     98,
@@ -365,7 +365,7 @@ mod tests {
         let raw_fields = KrakenOutputFields::new(
             Status::Classified,
             "read1",
-            TaxonLabel::with_term(ecoli, "Escherichia coli"),
+            TaxonLabel::with_term("Escherichia coli", ecoli),
             Hits::Raw(ReadLength::Paired(98, 94), "*562:13 |:| -:- A:4 0:2"),
         );
         let mut bytes_buf = BytesMut::new();

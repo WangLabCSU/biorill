@@ -35,7 +35,7 @@ use crate::output::error::{FieldFromUtf8Error, FieldUtf8Error, KrakenOutputError
 /// let fields = KrakenOutputFields::new(
 ///     Status::Classified,
 ///     "sample/read42",
-///     TaxonLabel::from_taxid(ecoli),
+///     TaxonLabel::new(ecoli),
 ///     Hits::Paired(
 ///         (98, LcaList::from_runs([Lca::taxon(ecoli, 13).unwrap()])),
 ///         (94, LcaList::from_runs([Lca::ambiguous(4).unwrap(), Lca::no_hit(2).unwrap()])),
@@ -315,7 +315,7 @@ mod tests {
         let mut fields = entry.try_fields().unwrap().into_cow_fields();
         fields.seqid.to_mut().extend_from_slice(b"/1");
         fields.status = Status::Unclassified;
-        fields.taxon = TaxonLabel::from_taxid(Taxid::UNCLASSIFIED);
+        fields.taxon = TaxonLabel::new(Taxid::UNCLASSIFIED);
         assert!(matches!(
             fields.hits,
             Hits::Raw(ReadLength::Paired(98, 94), Cow::Borrowed(_))
@@ -356,7 +356,7 @@ mod tests {
         );
 
         fields.status = Status::Unclassified;
-        fields.taxon = TaxonLabel::from_taxid(Taxid::UNCLASSIFIED);
+        fields.taxon = TaxonLabel::new(Taxid::UNCLASSIFIED);
         fields.hits = Hits::Quick(ReadLength::Paired(100, 96), Taxid::UNCLASSIFIED);
         fields.check().unwrap();
         assert_eq!(
@@ -371,7 +371,7 @@ mod tests {
         let fields = KrakenOutputFields::new(
             Status::Classified,
             "read42",
-            TaxonLabel::with_term(ecoli, "E. coli"),
+            TaxonLabel::with_term("E. coli", ecoli),
             Hits::Paired(
                 (98, LcaList::from_runs([Lca::taxon(ecoli, 13).unwrap()])),
                 (
@@ -427,7 +427,7 @@ mod tests {
         let bad_term = KrakenOutputFields::new(
             Status::Classified,
             b"ok".to_vec(),
-            TaxonLabel::with_term(Taxid::new(2), b"b\xff".to_vec()),
+            TaxonLabel::with_term(b"b\xff".to_vec(), Taxid::new(2)),
             Hits::Raw(ReadLength::Single(10), b"2:5".to_vec()),
         );
         let term_err = bad_term.try_str_fields().unwrap_err();
@@ -437,7 +437,7 @@ mod tests {
         let bad_hits = KrakenOutputFields::new(
             Status::Classified,
             b"ok".to_vec(),
-            TaxonLabel::from_taxid(Taxid::new(2)),
+            TaxonLabel::new(Taxid::new(2)),
             Hits::Raw(ReadLength::Single(10), b"2:\xff".to_vec()),
         );
         let hits_err = bad_hits.try_str_fields().unwrap_err();
@@ -450,7 +450,7 @@ mod tests {
         let mut fields = KrakenOutputFields::new(
             Status::Classified,
             "r\t1",
-            TaxonLabel::with_term(Taxid::new(2), "Bacteria"),
+            TaxonLabel::with_term("Bacteria", Taxid::new(2)),
             Hits::Raw(ReadLength::Single(10), "2:5"),
         );
         assert_eq!(
@@ -461,7 +461,7 @@ mod tests {
             }))
         );
         fields.seqid = "r1";
-        fields.taxon = TaxonLabel::with_term(Taxid::new(2), "Bad\nName");
+        fields.taxon = TaxonLabel::with_term("Bad\nName", Taxid::new(2));
         assert_eq!(
             fields.check_format(),
             Err(KrakenOutputError::Format(FormatError::UnexpectedLineFeed {
@@ -469,10 +469,10 @@ mod tests {
                 index: 3,
             }))
         );
-        fields.taxon = TaxonLabel::with_term(Taxid::new(2), "");
+        fields.taxon = TaxonLabel::with_term("", Taxid::new(2));
         assert_eq!(fields.check_format(), Err(KrakenOutputError::EmptyTerm));
 
-        fields.taxon = TaxonLabel::from_taxid(Taxid::new(2));
+        fields.taxon = TaxonLabel::new(Taxid::new(2));
         fields.hits = Hits::Raw(ReadLength::Single(10), "2:5\r");
         assert_eq!(
             fields.check_format(),
