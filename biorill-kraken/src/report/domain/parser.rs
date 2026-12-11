@@ -499,7 +499,7 @@ mod tests {
         assert_eq!(
             entries
                 .iter()
-                .map(|entry| entry.taxon().taxid().as_u64())
+                .map(|entry| u64::from(entry.taxon().taxid()))
                 .collect::<Vec<_>>(),
             [1, 2, 562]
         );
@@ -515,7 +515,7 @@ mod tests {
                 let line = format!("20\t1\t1\t{minimizers}{level}\t0\tunclassified");
                 let row = parser.parse_entry(line.as_bytes()).unwrap().into_parts();
                 assert!(row.taxon.is_unclassified());
-                assert_eq!(row.taxon.taxid(), Taxid::UNCLASSIFIED);
+                assert_eq!(row.taxon.taxid(), Taxid::new(0));
                 assert_eq!(
                     (row.percentage, row.clade_reads, row.direct_reads),
                     (20.0, 1, 1)

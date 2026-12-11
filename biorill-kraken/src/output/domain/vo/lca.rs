@@ -40,7 +40,7 @@ impl Lca {
     pub fn taxon(taxid: Taxid, kmer_count: u64) -> Option<Self> {
         Some(Self {
             mapping: LcaMapping::Taxon {
-                taxid: NonZeroU64::new(taxid.as_u64())?,
+                taxid: NonZeroU64::new(u64::from(taxid))?,
                 marked_unique: false,
             },
             kmer_count: NonZeroU64::new(kmer_count)?,
@@ -53,7 +53,7 @@ impl Lca {
     pub fn marked_taxon(taxid: Taxid, kmer_count: u64) -> Option<Self> {
         Some(Self {
             mapping: LcaMapping::Taxon {
-                taxid: NonZeroU64::new(taxid.as_u64())?,
+                taxid: NonZeroU64::new(u64::from(taxid))?,
                 marked_unique: true,
             },
             kmer_count: NonZeroU64::new(kmer_count)?,
@@ -191,7 +191,7 @@ mod tests {
         ] {
             assert_eq!(Lca::parse(input), None, "input {input:?}");
         }
-        assert_eq!(Lca::taxon(Taxid::UNCLASSIFIED, 1), None);
+        assert_eq!(Lca::taxon(Taxid::new(0), 1), None);
         assert_eq!(Lca::taxon(Taxid::new(1), 0), None);
         assert_eq!(Lca::ambiguous(0), None);
         assert_eq!(Lca::no_hit(0), None);

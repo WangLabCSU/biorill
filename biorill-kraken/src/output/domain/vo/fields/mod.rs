@@ -351,7 +351,7 @@ mod tests {
         let mut fields = entry.try_fields().unwrap().into_cow_fields();
         fields.seqid.to_mut().extend_from_slice(b"/1");
         fields.status = Status::Unclassified;
-        fields.taxon = TaxonLabel::new(Taxid::UNCLASSIFIED);
+        fields.taxon = TaxonLabel::new(Taxid::new(0));
         assert!(matches!(
             fields.hits,
             Hits::Raw(ReadLength::Paired(98, 94), Cow::Borrowed(_))
@@ -394,8 +394,8 @@ mod tests {
         );
 
         fields.status = Status::Unclassified;
-        fields.taxon = TaxonLabel::new(Taxid::UNCLASSIFIED);
-        fields.hits = Hits::Quick(ReadLength::Paired(100, 96), Taxid::UNCLASSIFIED);
+        fields.taxon = TaxonLabel::new(Taxid::new(0));
+        fields.hits = Hits::Quick(ReadLength::Paired(100, 96), Taxid::new(0));
         fields.check().unwrap();
         assert_eq!(
             fields.try_str_fields().unwrap().to_string(),

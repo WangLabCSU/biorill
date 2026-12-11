@@ -14,9 +14,9 @@ use thiserror::Error;
 ///
 /// let taxid = Taxid::from_str("562")?;
 /// assert_eq!(taxid, Taxid::new(562));
-/// assert_eq!(taxid.as_u64(), 562);
+/// assert_eq!(u64::from(taxid), 562);
 /// assert!(!taxid.is_unclassified());
-/// assert!(Taxid::UNCLASSIFIED.is_unclassified());
+/// assert!(Taxid::new(0).is_unclassified());
 /// # Ok::<(), biorill_kraken::TaxidParseError>(())
 /// ```
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -26,19 +26,10 @@ pub struct Taxid(u64);
 const MAX_DIGITS: usize = u64::MAX.ilog10() as usize + 1;
 
 impl Taxid {
-    /// The taxonomy identifier used by Kraken for unclassified reads (`0`).
-    pub const UNCLASSIFIED: Self = Self(0);
-
     /// Creates a taxonomy identifier from a numeric ID.
     #[inline]
     pub const fn new(value: u64) -> Self {
         Self(value)
-    }
-
-    /// Returns the numeric taxonomy ID (`0` for unclassified reads).
-    #[inline]
-    pub const fn as_u64(self) -> u64 {
-        self.0
     }
 
     /// Returns `true` when this identifier is `0` (unclassified).
@@ -69,12 +60,12 @@ impl Taxid {
             return Err(TaxidParseError::InvalidFormat);
         }
         // Handle leading `'0'` explicitly so every path after this block has `first_digit` in `1..=9`:
-        // - standalone `"0"` -> valid `Taxid::UNCLASSIFIED` (`0`)
+        // - standalone `"0"` -> valid `Taxid(0)` (unclassified)
         // - multi-digit all-ASCII-digits (`"00"`, `"02"`) -> `LeadingZero`
         // - multi-digit with non-digits (`"0a"`, `"0.5"`) -> `InvalidFormat`
         if first_digit == 0 {
             if rest.is_empty() {
-                return Ok(Self::UNCLASSIFIED);
+                return Ok(Self(0));
             }
             return Err(if rest.iter().all(u8::is_ascii_digit) {
                 TaxidParseError::LeadingZero
@@ -211,11 +202,10 @@ mod tests {
         ] {
             let taxid = Taxid::from_str(text).unwrap();
             assert_eq!(taxid, Taxid::new(expected));
-            assert_eq!(taxid.as_u64(), expected);
             assert_eq!(u64::from(taxid), expected);
             assert_eq!(taxid.to_string(), text);
         }
-        assert!(Taxid::UNCLASSIFIED.is_unclassified());
+        assert!(Taxid::new(0).is_unclassified());
         assert!(!Taxid::new(2).is_unclassified());
     }
 

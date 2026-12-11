@@ -38,7 +38,7 @@ pub use biorill_fastq as fastq;
 /// ```
 /// use biorill::kraken::Taxid;
 ///
-/// assert_eq!(Taxid::new(562).as_u64(), 562);
-/// assert!(Taxid::UNCLASSIFIED.is_unclassified());
+/// assert_eq!(u64::from(Taxid::new(562)), 562);
+/// assert!(Taxid::new(0).is_unclassified());
 /// ```
 pub use biorill_kraken as kraken;

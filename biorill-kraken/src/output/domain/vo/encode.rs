@@ -124,10 +124,10 @@ fn encode_taxon_label<S: Sink, T: AsBytes>(
     if let Some(term) = label.term() {
         sink.push_slice(term.as_bytes())?;
         sink.push_slice(b" (taxid ")?;
-        sink.push_u64(label.taxid().as_u64())?;
+        sink.push_u64(u64::from(label.taxid()))?;
         sink.push_byte(b')')
     } else {
-        sink.push_u64(label.taxid().as_u64())
+        sink.push_u64(u64::from(label.taxid()))
     }
 }
 
@@ -155,7 +155,7 @@ fn encode_hits<S: Sink, T: AsBytes>(hits: &Hits<T>, sink: &mut S) -> Result<(), 
         Hits::Quick(length, taxid) => {
             encode_read_length(*length, sink)?;
             sink.push_byte(b'\t')?;
-            sink.push_u64(taxid.as_u64())?;
+            sink.push_u64(u64::from(*taxid))?;
             sink.push_slice(b":Q")
         }
     }
@@ -202,7 +202,7 @@ fn encode_lca<S: Sink>(run: Lca, sink: &mut S) -> Result<(), S::Err> {
             if run.is_marked_unique() {
                 sink.push_byte(b'*')?;
             }
-            sink.push_u64(taxid.as_u64())?;
+            sink.push_u64(u64::from(taxid))?;
         }
         Mapping::Ambiguous => sink.push_byte(b'A')?,
         Mapping::NoHit => sink.push_byte(b'0')?,
@@ -222,7 +222,7 @@ fn fields_encoded_len<T: AsBytes>(fields: &KrakenOutputFields<T>) -> usize {
 
 #[inline]
 fn taxon_label_encoded_len<T: AsBytes>(label: &TaxonLabel<T>) -> usize {
-    let digits = decimal_len(label.taxid().as_u64());
+    let digits = decimal_len(u64::from(label.taxid()));
     match label.term() {
         // `term` + ` (taxid ` (8 bytes) + digits + `)` (1 byte)
         Some(term) => term.as_bytes().len() + 9 + digits,
@@ -245,7 +245,7 @@ fn hits_encoded_len<T: AsBytes>(hits: &Hits<T>) -> usize {
                 + lca_list_encoded_len(second)
         }
         Hits::Quick(length, taxid) => {
-            read_length_encoded_len(*length) + 1 + decimal_len(taxid.as_u64()) + 2
+            read_length_encoded_len(*length) + 1 + decimal_len(u64::from(*taxid)) + 2
         }
     }
 }
@@ -286,7 +286,9 @@ fn lca_list_encoded_len(list: &LcaList) -> usize {
 #[inline]
 fn lca_encoded_len(run: Lca) -> usize {
     let label_len = match run.mapping() {
-        Mapping::Taxon(taxid) => usize::from(run.is_marked_unique()) + decimal_len(taxid.as_u64()),
+        Mapping::Taxon(taxid) => {
+            usize::from(run.is_marked_unique()) + decimal_len(u64::from(taxid))
+        }
         Mapping::Ambiguous | Mapping::NoHit => 1,
     };
     label_len + 1 + decimal_len(run.kmer_count())

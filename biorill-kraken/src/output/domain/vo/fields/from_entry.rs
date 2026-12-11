@@ -283,11 +283,11 @@ mod tests {
             KrakenOutputFields::<Vec<u8>>::try_from_entry(entry).unwrap()
         };
         assert_eq!(fields.seqid, b"read\xff");
-        assert_eq!(fields.taxon.taxid(), Taxid::UNCLASSIFIED);
+        assert_eq!(fields.taxon.taxid(), Taxid::new(0));
         assert_eq!(fields.hits.length(), ReadLength::Single(42));
         assert_eq!(
             fields.hits.decode().unwrap(),
-            &mut Hits::Quick(ReadLength::Single(42), Taxid::UNCLASSIFIED)
+            &mut Hits::Quick(ReadLength::Single(42), Taxid::new(0))
         );
 
         let bad_entry = KrakenOutputReader::new(b"X\tr1\t0\t42\t0:Q\n".as_slice())

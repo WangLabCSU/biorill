@@ -223,7 +223,7 @@ mod tests {
             let last = reader.borrowed_entry().unwrap().unwrap();
             assert_eq!(
                 last.parse_hits().unwrap(),
-                Hits::Quick(ReadLength::Single(12), Taxid::UNCLASSIFIED)
+                Hits::Quick(ReadLength::Single(12), Taxid::new(0))
             );
         }
     }

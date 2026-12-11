@@ -225,7 +225,7 @@ mod tests {
     #[test]
     fn parses_plain_and_named_canonical_taxids() {
         let plain = TaxonLabel::parse(b"0").unwrap();
-        assert_eq!(plain, TaxonLabel::new(Taxid::UNCLASSIFIED));
+        assert_eq!(plain, TaxonLabel::new(Taxid::new(0)));
 
         let large = TaxonLabel::parse(b"42949672960").unwrap();
         assert_eq!(large, TaxonLabel::new(Taxid::new(42949672960)));
