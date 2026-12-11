@@ -195,7 +195,7 @@ mod tests {
         let mut fields = KrakenOutputFields::<&[u8]>::try_from(&entry).unwrap();
         assert_eq!(fields.status, Status::Classified);
         assert_eq!(fields.seqid, b"read\xff");
-        assert_eq!(fields.taxon.term().unwrap(), b"Group (A)".as_slice());
+        assert_eq!(fields.taxon.term().unwrap().as_bytes(), b"Group (A)");
         assert_eq!(fields.taxon.taxid(), Taxid::new(42949672960));
         assert_eq!(fields.hits.length(), ReadLength::Paired(0, 151));
         assert_eq!(

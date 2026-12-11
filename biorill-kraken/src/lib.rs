@@ -57,7 +57,10 @@ mod tests {
             .iter()
             .find(|entry| entry.taxon().taxid() == assigned)
             .unwrap();
-        assert_eq!(label.term().unwrap(), ecoli_report.taxon().term().as_str());
+        assert_eq!(
+            label.term().unwrap().as_bytes(),
+            ecoli_report.taxon().term().as_bytes()
+        );
         let RawHits::Single(len, raw) = first.hits().unwrap() else {
             panic!("expected single read");
         };

@@ -36,7 +36,7 @@ impl KrakenReport {
     ///
     /// let input = b"100\t2\t0\tD\t2\tBacteria\n100\t2\t2\tG\t10\t  Genus\n";
     /// let report = load_kreport(input.as_slice(), EntrySpec::new(Default::default()))?;
-    /// let names: Vec<_> = report.iter().map(|entry| entry.taxon().term()).collect();
+    /// let names: Vec<_> = report.iter().map(|entry| entry.taxon().term().as_str()).collect();
     /// assert_eq!(names, ["Bacteria", "Genus"]);
     /// # Ok::<(), biorill_kraken::report::Error>(())
     /// ```
@@ -99,7 +99,7 @@ impl<'a> IntoIterator for &'a mut KrakenReport {
 /// let input = b"100\t2\t2\tD\t2\tBacteria\n";
 /// let report = load_kreport(input.as_slice(), EntrySpec::new(Default::default()))?;
 /// let parts: Vec<_> = report.into_iter().map(|entry| entry.into_parts()).collect();
-/// assert_eq!(parts[0].taxon.term(), "Bacteria");
+/// assert_eq!(parts[0].taxon.term().as_str(), "Bacteria");
 /// # Ok::<(), biorill_kraken::report::Error>(())
 /// ```
 impl IntoIterator for KrakenReport {

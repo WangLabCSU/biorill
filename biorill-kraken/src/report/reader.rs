@@ -43,7 +43,7 @@ use super::error::Error;
 /// let input = b"100\t2\t2\tD\t2\tBacteria\n";
 /// let entry_spec = EntrySpec::new(Default::default());
 /// let report = load_kreport(input.as_slice(), entry_spec)?;
-/// let names: Vec<_> = report.iter().map(|entry| entry.taxon().term()).collect();
+/// let names: Vec<_> = report.iter().map(|entry| entry.taxon().term().as_str()).collect();
 /// assert_eq!(names, ["Bacteria"]);
 /// # Ok::<(), biorill_kraken::report::Error>(())
 /// ```
@@ -78,7 +78,7 @@ pub fn load_kreport<R: Read>(reader: R, entry_spec: EntrySpec) -> Result<KrakenR
 /// use biorill_kraken::report::KrakenReportReader;
 /// let mut reader = KrakenReportReader::new(&b"100\t2\t2\tD\t2\tBacteria\n"[..]);
 /// let entry = reader.read_entry()?.unwrap();
-/// assert_eq!(entry.taxon().term(), "Bacteria");
+/// assert_eq!(entry.taxon().term().as_str(), "Bacteria");
 /// assert!(reader.read_entry()?.is_none());
 /// # Ok::<(), biorill_kraken::report::Error>(())
 /// ```
@@ -115,9 +115,9 @@ impl<R: Read> KrakenReportReader<R> {
     /// let input = b"100\t4\t0\tD\t2\tBacteria\n100\t4\t0\tG\t10\t  Genus A\n100\t4\t4\tS\t11\t    Species A\n";
     /// let mut reader = KrakenReportReader::with_entry_spec(entry_spec, input.as_slice());
     /// let genus = reader.read_entry()?.unwrap();
-    /// assert_eq!(genus.taxon().term(), "Genus A");
-    /// assert_eq!(genus.lineage()[0].term(), "Bacteria");
-    /// assert_eq!(reader.read_entry()?.unwrap().taxon().term(), "Species A");
+    /// assert_eq!(genus.taxon().term().as_str(), "Genus A");
+    /// assert_eq!(genus.lineage()[0].term().as_str(), "Bacteria");
+    /// assert_eq!(reader.read_entry()?.unwrap().taxon().term().as_str(), "Species A");
     /// assert!(reader.read_entry()?.is_none());
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
@@ -884,7 +884,7 @@ mod tests {
             let mut reader = KrakenReportReader::with_capacity(capacity, input.as_slice());
             let names: Vec<_> = reader
                 .entries()
-                .map(|entry| entry.unwrap().taxon().term().to_owned())
+                .map(|entry| entry.unwrap().taxon().term().as_str().to_owned())
                 .collect();
             assert_eq!(
                 names,
@@ -919,7 +919,13 @@ mod tests {
         );
         assert_eq!(reader.offset(), 0);
         assert_eq!(
-            reader.read_entry().unwrap().unwrap().taxon().term(),
+            reader
+                .read_entry()
+                .unwrap()
+                .unwrap()
+                .taxon()
+                .term()
+                .as_str(),
             "Bacteria"
         );
         assert_eq!(reader.offset(), 1);
@@ -1210,9 +1216,9 @@ mod tests {
             .map(|entry| entry.into_parts())
             .collect::<Vec<_>>();
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].taxon.term(), "root");
+        assert_eq!(rows[0].taxon.term().as_str(), "root");
         assert_eq!(rows[0].minimizer_count, None);
-        assert_eq!(rows[1].taxon.term(), "Bacteria");
+        assert_eq!(rows[1].taxon.term().as_str(), "Bacteria");
         assert_eq!(rows[1].minimizer_count, Some(30));
         assert_eq!(rows[1].distinct_minimizer_count, Some(7));
         assert!(rows[1].lineage.is_empty());
@@ -1226,7 +1232,7 @@ mod tests {
             .into_iter()
             .map(|entry| entry.into_parts())
             .collect::<Vec<_>>();
-        assert_eq!(rows[0].taxon.term(), "Bacteria\r");
+        assert_eq!(rows[0].taxon.term().as_str(), "Bacteria\r");
     }
 
     #[test]

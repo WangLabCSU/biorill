@@ -19,7 +19,7 @@ use thiserror::Error;
 /// assert!(Taxid::new(0).is_unclassified());
 /// # Ok::<(), biorill_kraken::TaxidParseError>(())
 /// ```
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Taxid(u64);
 
 // Maximum number of ASCII decimal digits in a valid `Taxid` (20, for `u64::MAX`).

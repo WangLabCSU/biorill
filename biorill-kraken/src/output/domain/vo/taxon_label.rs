@@ -104,7 +104,7 @@ impl<T> TaxonLabel<T> {
     /// # Safety
     /// `map` must preserve the exact underlying byte sequence of the term.
     #[inline]
-    pub(super) unsafe fn map_term<U>(self, map: impl FnOnce(T) -> U) -> TaxonLabel<U> {
+    pub(super) unsafe fn map_term<U: AsBytes>(self, map: impl FnOnce(T) -> U) -> TaxonLabel<U> {
         TaxonLabel {
             taxid: self.taxid,
             term: self.term.map(|term| {
@@ -119,7 +119,7 @@ impl<T> TaxonLabel<T> {
     /// # Safety
     /// On `Ok`, `map` must preserve the exact underlying byte sequence of the term.
     #[inline]
-    pub(super) unsafe fn try_map_term<U, E>(
+    pub(super) unsafe fn try_map_term<U: AsBytes, E>(
         self,
         map: impl FnOnce(T) -> Result<U, E>,
     ) -> Result<TaxonLabel<U>, E> {
@@ -233,7 +233,7 @@ mod tests {
         let named = TaxonLabel::parse(b"Bacteria (taxid 2)").unwrap();
         assert_eq!(named.taxid(), Taxid::new(2));
         let term = named.term().unwrap();
-        assert_eq!(term, b"Bacteria".as_slice());
+        assert_eq!(term.as_bytes(), b"Bacteria");
         assert_eq!(term.try_as_str().unwrap(), "Bacteria");
 
         let text = TaxonLabel::try_from("Escherichia coli (taxid 562)").unwrap();
@@ -248,7 +248,7 @@ mod tests {
         let column = String::from("name (taxid 1) (taxid 562)");
         let taxon = TaxonLabel::parse(column.as_bytes()).unwrap();
         assert_eq!(taxon.taxid(), Taxid::new(562));
-        assert_eq!(taxon.term().unwrap(), "name (taxid 1)");
+        assert_eq!(taxon.term().unwrap().as_bytes(), b"name (taxid 1)");
     }
 
     #[test]

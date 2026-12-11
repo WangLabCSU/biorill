@@ -18,7 +18,6 @@ use thiserror::Error;
 ///
 /// let term = TaxonTerm::new("Escherichia coli")?;
 /// assert_eq!(term.as_str(), "Escherichia coli");
-/// assert_eq!(term, "Escherichia coli");
 /// assert_eq!(TaxonTerm::new(""), Err(EmptyTermError));
 /// # Ok::<(), EmptyTermError>(())
 /// ```
@@ -56,7 +55,9 @@ impl<T> TaxonTerm<T> {
     pub fn into_inner(self) -> T {
         self.0
     }
+}
 
+impl<T: AsBytes> TaxonTerm<T> {
     /// Wraps `value` without checking that it is nonempty.
     ///
     /// # Safety
@@ -66,9 +67,7 @@ impl<T> TaxonTerm<T> {
     pub(crate) unsafe fn new_unchecked(value: T) -> Self {
         Self(value)
     }
-}
 
-impl<T: AsBytes> TaxonTerm<T> {
     /// Wraps a nonempty taxon name.
     ///
     /// # Errors
@@ -209,41 +208,6 @@ impl TryFrom<Vec<u8>> for TaxonTerm<Vec<u8>> {
     }
 }
 
-impl<T: AsBytes> PartialEq<str> for TaxonTerm<T> {
-    #[inline]
-    fn eq(&self, other: &str) -> bool {
-        self.0.as_bytes() == other.as_bytes()
-    }
-}
-
-impl<T: AsBytes> PartialEq<&str> for TaxonTerm<T> {
-    #[inline]
-    fn eq(&self, other: &&str) -> bool {
-        self.0.as_bytes() == other.as_bytes()
-    }
-}
-
-impl<T: AsBytes> PartialEq<String> for TaxonTerm<T> {
-    #[inline]
-    fn eq(&self, other: &String) -> bool {
-        self.0.as_bytes() == other.as_bytes()
-    }
-}
-
-impl<T: AsBytes> PartialEq<[u8]> for TaxonTerm<T> {
-    #[inline]
-    fn eq(&self, other: &[u8]) -> bool {
-        self.0.as_bytes() == other
-    }
-}
-
-impl<T: AsBytes> PartialEq<&[u8]> for TaxonTerm<T> {
-    #[inline]
-    fn eq(&self, other: &&[u8]) -> bool {
-        self.0.as_bytes() == *other
-    }
-}
-
 impl<T: fmt::Display> fmt::Display for TaxonTerm<T> {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -264,12 +228,10 @@ mod tests {
     use super::{EmptyTermError, TaxonTerm};
 
     #[test]
-    fn accepts_nonempty_terms_and_compares_against_str_and_bytes() {
+    fn accepts_nonempty_terms_and_exposes_bytes_and_text() {
         let owned = TaxonTerm::from_str("Escherichia coli").unwrap();
         assert_eq!(owned.as_str(), "Escherichia coli");
         assert_eq!(owned.as_bytes(), b"Escherichia coli");
-        assert_eq!(owned, "Escherichia coli");
-        assert_eq!(owned, b"Escherichia coli".as_slice());
         assert_eq!(owned.to_string(), "Escherichia coli");
 
         let mut set = HashSet::new();

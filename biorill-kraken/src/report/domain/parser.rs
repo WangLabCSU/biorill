@@ -495,7 +495,7 @@ mod tests {
         assert_eq!(entries.len(), 3);
         assert_eq!(entries[0].taxon().level().to_string(), "R");
         assert_eq!(entries[0].taxon().taxid(), Taxid::new(1));
-        assert_eq!(entries[0].taxon().term(), "root");
+        assert_eq!(entries[0].taxon().term().as_str(), "root");
         assert_eq!(
             entries
                 .iter()
@@ -503,7 +503,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [1, 2, 562]
         );
-        assert_eq!(entries[2].taxon().term(), "Escherichia coli");
+        assert_eq!(entries[2].taxon().term().as_str(), "Escherichia coli");
     }
 
     #[test]
@@ -736,7 +736,7 @@ mod tests {
     #[test]
     fn preserves_multibyte_characters_in_taxon_names() {
         let entries = parse("100\t1\t1\tS\t11\tSpecies β\n".as_bytes()).unwrap();
-        assert_eq!(entries[0].taxon().term(), "Species β");
+        assert_eq!(entries[0].taxon().term().as_str(), "Species β");
     }
 
     #[test]

@@ -50,7 +50,7 @@ impl Taxon {
 
     /// Taxonomic ID as supplied by the report.
     #[inline]
-    pub const fn taxid(&self) -> Taxid {
+    pub fn taxid(&self) -> Taxid {
         self.taxid
     }
 
@@ -71,7 +71,7 @@ impl Taxon {
     /// let (level, id, name) = taxon.into_parts();
     /// assert_eq!(level.rank().abbre(), "D");
     /// assert_eq!(id, Taxid::new(2));
-    /// assert_eq!(name, "Bacteria");
+    /// assert_eq!(name.as_str(), "Bacteria");
     /// # Ok::<(), biorill_kraken::report::Error>(())
     /// ```
     #[inline]

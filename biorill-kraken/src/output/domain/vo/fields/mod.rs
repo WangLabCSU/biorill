@@ -121,7 +121,7 @@ impl<T> KrakenOutputFields<T> {
     /// # Safety
     /// `map` must preserve the exact underlying byte sequence of each payload.
     #[inline]
-    unsafe fn map_fields<U>(self, map: impl Fn(T) -> U) -> KrakenOutputFields<U> {
+    unsafe fn map_fields<U: AsBytes>(self, map: impl Fn(T) -> U) -> KrakenOutputFields<U> {
         KrakenOutputFields {
             status: self.status,
             seqid: map(self.seqid),
@@ -287,7 +287,7 @@ impl<T: AsBytes> KrakenOutputFields<T> {
     ///
     /// # Safety
     /// On `Ok`, `map` must preserve the exact underlying byte sequence of each payload.
-    unsafe fn try_map_fields<U, E>(
+    unsafe fn try_map_fields<U: AsBytes, E>(
         self,
         map: impl Fn(&'static str, T) -> Result<U, E>,
     ) -> Result<KrakenOutputFields<U>, E> {

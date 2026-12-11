@@ -222,9 +222,9 @@ impl TaxonSpec {
                     // a requested intermediate level requires an exact match.
                     && (level.depth() == 0 || taxon.depth() == level.depth())
             }
-            TaxonSpecInner::TaxonTerm(term) => taxon.term() == term,
+            TaxonSpecInner::TaxonTerm(term) => taxon.term().as_str() == term,
             TaxonSpecInner::TaxonLevelAndTaxonTerm { level, term } => {
-                taxon.level() == level && taxon.term() == term
+                taxon.level() == level && taxon.term().as_str() == term
             }
         }
     }

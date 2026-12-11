@@ -30,7 +30,7 @@ use super::KrakenOutputEntry;
 /// assert_eq!(pair.seqid(), b"r1");
 /// let taxon = pair.parse_taxon()?;
 /// assert_eq!(taxon.taxid(), Taxid::new(2));
-/// assert_eq!(taxon.term().unwrap(), "Bacteria");
+/// assert_eq!(taxon.term().unwrap().as_bytes(), b"Bacteria");
 /// let Hits::Paired((first_len, _), (second_len, second)) = pair.parse_hits()? else {
 ///     panic!("expected hits for both mates");
 /// };
@@ -165,7 +165,10 @@ mod tests {
             let owned = reader.owned_entry().unwrap().unwrap();
             let last = reader.borrowed_entry().unwrap().unwrap();
             assert_eq!(last.seqid(), b"same");
-            assert_eq!(last.parse_taxon().unwrap().term().unwrap(), "unclassified");
+            assert_eq!(
+                last.parse_taxon().unwrap().term().unwrap().as_bytes(),
+                b"unclassified"
+            );
             assert_eq!(
                 last.parse_hits(),
                 Err(KrakenOutputError::Hits(HitListError::InvalidLca {
