@@ -24,14 +24,14 @@ pub struct TaxonLabel<T> {
 impl<T> TaxonLabel<T> {
     /// Creates a label with only a taxonomy ID and no name.
     #[inline]
-    pub const fn new(taxid: Taxid) -> Self {
+    pub fn new(taxid: Taxid) -> Self {
         Self { taxid, term: None }
     }
 
     /// Creates a label with both a taxon name and a taxonomy ID (`name (taxid ID)`).
     /// Call [`Self::check_format`] to validate a supplied name before writing.
     #[inline]
-    pub const fn with_term(term: T, taxid: Taxid) -> Self {
+    pub fn with_term(term: T, taxid: Taxid) -> Self {
         Self {
             taxid,
             term: Some(term),
@@ -40,32 +40,8 @@ impl<T> TaxonLabel<T> {
 
     /// Returns the taxonomy ID (`0` for unclassified reads).
     #[inline]
-    pub const fn taxid(&self) -> Taxid {
+    pub fn taxid(&self) -> Taxid {
         self.taxid
-    }
-
-    /// Replaces the taxonomy ID.
-    #[inline]
-    pub fn set_taxid(&mut self, taxid: Taxid) {
-        self.taxid = taxid;
-    }
-
-    /// Borrows the taxon name mutably when present.
-    #[inline]
-    pub fn term_mut(&mut self) -> Option<&mut T> {
-        self.term.as_mut()
-    }
-
-    /// Replaces or clears the taxon name.
-    #[inline]
-    pub fn set_term(&mut self, term: Option<T>) {
-        self.term = term;
-    }
-
-    /// Removes the taxon name, leaving only the numeric taxonomy ID.
-    #[inline]
-    pub fn clear_term(&mut self) {
-        self.term = None;
     }
 
     /// Borrows the optional taxon name.

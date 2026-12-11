@@ -80,7 +80,7 @@ impl Lca {
 
     /// Returns the mapping Kraken reported for these k-mers.
     #[inline]
-    pub const fn mapping(&self) -> Mapping {
+    pub fn mapping(&self) -> Mapping {
         match self.mapping {
             LcaMapping::Taxon { taxid, .. } => Mapping::Taxon(Taxid::new(taxid.get())),
             LcaMapping::Ambiguous => Mapping::Ambiguous,
@@ -90,13 +90,13 @@ impl Lca {
 
     /// Returns the positive number of k-mers in the run.
     #[inline]
-    pub const fn kmer_count(&self) -> u64 {
+    pub fn kmer_count(&self) -> u64 {
         self.kmer_count.get()
     }
 
     /// Returns whether Kraken prefixed the taxonomy ID with its unique-minimizer marker.
     #[inline]
-    pub const fn is_marked_unique(&self) -> bool {
+    pub fn is_marked_unique(&self) -> bool {
         matches!(
             self.mapping,
             LcaMapping::Taxon {

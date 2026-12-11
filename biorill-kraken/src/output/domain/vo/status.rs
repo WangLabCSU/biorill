@@ -15,13 +15,13 @@ pub enum Status {
 impl Status {
     /// Returns `true` for [`Self::Classified`].
     #[inline]
-    pub const fn is_classified(&self) -> bool {
+    pub fn is_classified(&self) -> bool {
         matches!(self, Self::Classified)
     }
 
     /// Returns `true` for [`Self::Unclassified`].
     #[inline]
-    pub const fn is_unclassified(&self) -> bool {
+    pub fn is_unclassified(&self) -> bool {
         matches!(self, Self::Unclassified)
     }
 
@@ -30,7 +30,7 @@ impl Status {
     /// # Errors
     /// Returns [`KrakenOutputError::InvalidStatus`] if `code` is neither `b"C"` nor `b"U"`.
     #[inline]
-    pub const fn parse(code: &[u8]) -> Result<Self, KrakenOutputError> {
+    pub fn parse(code: &[u8]) -> Result<Self, KrakenOutputError> {
         match code {
             b"C" => Ok(Self::Classified),
             b"U" => Ok(Self::Unclassified),

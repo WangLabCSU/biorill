@@ -344,8 +344,7 @@ mod tests {
             panic!("expected paired hits");
         }
         assert_eq!(fields.hits.length(), ReadLength::Paired(100, 96));
-        fields.taxon.set_taxid(Taxid::new(562));
-        fields.taxon.set_term(Some(Cow::Borrowed(b"E. coli")));
+        fields.taxon = TaxonLabel::with_term(Cow::Borrowed(b"E. coli"), Taxid::new(562));
         fields.check().unwrap();
 
         let mut out = Vec::new();

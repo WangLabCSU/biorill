@@ -22,7 +22,7 @@ pub enum ReadLength {
 impl ReadLength {
     /// Returns `true` for a paired-end read length (`len1|len2`).
     #[inline]
-    pub const fn is_paired(&self) -> bool {
+    pub fn is_paired(&self) -> bool {
         matches!(self, Self::Paired(_, _))
     }
 
@@ -124,7 +124,7 @@ impl<'a> RawHits<'a> {
 
     /// Returns the single or paired read length in base pairs.
     #[inline]
-    pub const fn length(&self) -> ReadLength {
+    pub fn length(&self) -> ReadLength {
         match *self {
             Self::Single(len, _) => ReadLength::Single(len),
             Self::Paired((first, _), (second, _)) => ReadLength::Paired(first, second),
@@ -134,19 +134,19 @@ impl<'a> RawHits<'a> {
 
     /// Returns `true` for a paired-end fragment.
     #[inline]
-    pub const fn is_paired(&self) -> bool {
+    pub fn is_paired(&self) -> bool {
         self.length().is_paired()
     }
 
     /// Returns `true` if this fragment carries a quick-mode summary (`<taxid>:Q`).
     #[inline]
-    pub const fn is_quick(&self) -> bool {
+    pub fn is_quick(&self) -> bool {
         matches!(self, Self::Quick(_, _))
     }
 
     /// Returns the taxonomy ID from `<taxid>:Q` in quick mode, or `None` for detailed hits.
     #[inline]
-    pub const fn quick_taxid(&self) -> Option<Taxid> {
+    pub fn quick_taxid(&self) -> Option<Taxid> {
         match *self {
             Self::Quick(_, taxid) => Some(taxid),
             _ => None,
@@ -217,7 +217,7 @@ impl<T> Hits<T> {
 
     /// Returns the single or paired read length in base pairs.
     #[inline]
-    pub const fn length(&self) -> ReadLength {
+    pub fn length(&self) -> ReadLength {
         match self {
             Self::Raw(length, _) | Self::Quick(length, _) => *length,
             Self::Single(len, _) => ReadLength::Single(*len),
@@ -227,25 +227,25 @@ impl<T> Hits<T> {
 
     /// Returns `true` for a paired-end fragment.
     #[inline]
-    pub const fn is_paired(&self) -> bool {
+    pub fn is_paired(&self) -> bool {
         self.length().is_paired()
     }
 
     /// Returns `true` if the hit-list column still holds unparsed raw bytes.
     #[inline]
-    pub const fn is_raw(&self) -> bool {
+    pub fn is_raw(&self) -> bool {
         matches!(self, Self::Raw(_, _))
     }
 
     /// Returns `true` if this fragment holds a typed quick-mode summary (`<taxid>:Q`).
     #[inline]
-    pub const fn is_quick(&self) -> bool {
+    pub fn is_quick(&self) -> bool {
         matches!(self, Self::Quick(_, _))
     }
 
     /// Returns the taxonomy ID when this fragment is [`Self::Quick`].
     #[inline]
-    pub const fn quick_taxid(&self) -> Option<Taxid> {
+    pub fn quick_taxid(&self) -> Option<Taxid> {
         match *self {
             Self::Quick(_, taxid) => Some(taxid),
             _ => None,
@@ -254,7 +254,7 @@ impl<T> Hits<T> {
 
     /// Borrows the raw hit-list storage when this fragment is [`Self::Raw`].
     #[inline]
-    pub const fn as_raw(&self) -> Option<&T> {
+    pub fn as_raw(&self) -> Option<&T> {
         match self {
             Self::Raw(_, raw) => Some(raw),
             _ => None,

@@ -26,7 +26,7 @@ pub struct RawLcaList<'a> {
 impl<'a> RawLcaList<'a> {
     /// Borrows a raw hit list for one read without parsing or allocating.
     #[inline]
-    pub const fn new(bytes: &'a [u8]) -> Self {
+    pub fn new(bytes: &'a [u8]) -> Self {
         Self {
             bytes,
             base_offset: 0,
@@ -34,13 +34,13 @@ impl<'a> RawLcaList<'a> {
     }
 
     #[inline]
-    pub(super) const fn from_mate_slice(bytes: &'a [u8], base_offset: usize) -> Self {
+    pub(super) fn from_mate_slice(bytes: &'a [u8], base_offset: usize) -> Self {
         Self { bytes, base_offset }
     }
 
     /// Returns the underlying raw hit-list bytes of this read.
     #[inline]
-    pub const fn as_bytes(&self) -> &'a [u8] {
+    pub fn as_bytes(&self) -> &'a [u8] {
         self.bytes
     }
 
@@ -149,7 +149,7 @@ pub struct LcaIter<'a> {
 
 impl<'a> LcaIter<'a> {
     #[inline]
-    const fn empty() -> Self {
+    fn empty() -> Self {
         Self {
             tokens: TokenIter::new(b"", 0),
         }
@@ -339,7 +339,7 @@ struct TokenIter<'a> {
 
 impl<'a> TokenIter<'a> {
     #[inline]
-    const fn new(bytes: &'a [u8], base_offset: usize) -> Self {
+    fn new(bytes: &'a [u8], base_offset: usize) -> Self {
         Self {
             remaining: bytes,
             offset: base_offset,
