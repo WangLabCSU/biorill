@@ -5,7 +5,7 @@ use bytesreader::policy::DefaultPolicy;
 use bytesreader::BytesReader;
 use stringbytes::AsBytes;
 
-use super::domain::parser::{FastqParser, ParsedRecord, ParsingStep, ReadingState};
+use super::domain::parser::{FastqParser, ParsingStep, ReadingState};
 use crate::error::FastqReadError;
 use crate::{FastqEntry, FastqFields, FastqParts};
 
@@ -206,35 +206,24 @@ impl<R: Read> FastqReader<R> {
         &'a mut self,
         take: impl FnOnce(&'a mut BytesReader<R, DefaultPolicy>, usize) -> T,
     ) -> Result<Option<FastqEntry<T>>, FastqReadError> {
-        let finish = |reader: &'a mut BytesReader<R, DefaultPolicy>, record: ParsedRecord| {
-            let buf = take(reader, record.len());
-            // SAFETY: `take` extracts the first `record.len()` bytes
-            // (`0..record.len()`) from the same buffer passed to `self.parser`,
-            // preserving their exact bytes and order so all layout ranges stay
-            // in bounds.
-            unsafe { record.into_entry(buf) }
-        };
-        let state = &mut self.state;
-        loop {
-            let buf = self.reader.fill_buf()?;
-            if buf.is_empty() {
+        let record = loop {
+            if self.reader.buffer().is_empty() && self.read_more_cold()? == 0 {
                 // Underlying source reached EOF with no buffered bytes left.
                 return Ok(None);
             }
-            match self.parser.parse(buf, state)? {
-                ParsingStep::Complete(record) => {
-                    return Ok(Some(finish(&mut self.reader, record)));
-                }
+            match self.parser.parse(self.reader.buffer(), &mut self.state)? {
+                ParsingStep::Complete(record) => break record,
                 ParsingStep::NeedMore => {
                     // Record (or blank line) is incomplete; pull more bytes into
                     // the buffer while keeping the pending prefix intact.
-                    if self.reader.read_more()? == 0 {
+                    if self.read_more_cold()? == 0 {
                         // Source reached EOF with bytes still pending: let `parse_eof`
                         // classify them as a final record, trailing whitespace, or truncation.
-                        match self.parser.parse_eof(self.reader.buffer(), state)? {
-                            ParsingStep::Complete(record) => {
-                                return Ok(Some(finish(&mut self.reader, record)));
-                            }
+                        match self
+                            .parser
+                            .parse_eof(self.reader.buffer(), &mut self.state)?
+                        {
+                            ParsingStep::Complete(record) => break record,
                             ParsingStep::Eof => return Ok(None),
                             _ => unreachable!("EOF cannot request more input or skip a line"),
                         }
@@ -244,7 +233,22 @@ impl<R: Read> FastqReader<R> {
                 ParsingStep::Skip { consumed } => self.reader.consume(consumed),
                 ParsingStep::Eof => return Ok(None),
             }
-        }
+        };
+        let buf = take(&mut self.reader, record.len());
+        // SAFETY: `take` extracts the first `record.len()` bytes
+        // (`0..record.len()`) from the same buffer passed to `self.parser`,
+        // preserving their exact bytes and order so all layout ranges stay
+        // in bounds.
+        Ok(Some(unsafe { record.into_entry(buf) }))
+    }
+
+    // Kept out-of-line instead of calling `fill_buf()` / `read_more()` directly in `read_with`:
+    // `BytesReader::read_more` and `DefaultPolicy::make_room` are `#[inline(always)]`, so calling
+    // them inline bloats the per-record loop with compaction, growth, and initialization paths.
+    #[cold]
+    #[inline(never)]
+    fn read_more_cold(&mut self) -> Result<usize, FastqReadError> {
+        Ok(self.reader.read_more()?)
     }
 }
 
