@@ -5,7 +5,7 @@ use bytesreader::policy::DefaultPolicy;
 use bytesreader::BytesReader;
 use stringbytes::AsBytes;
 
-use super::domain::parser::{FastaParser, ParsedRecord, ParsingStep, ReadingState};
+use super::domain::parser::{FastaParser, ParsingStep, ReadingState};
 use crate::error::FastaReadError;
 use crate::{FastaEntry, FastaFields, FastaParts};
 
@@ -143,34 +143,23 @@ impl<R: Read> FastaReader<R> {
         &'a mut self,
         take: impl FnOnce(&'a mut BytesReader<R, DefaultPolicy>, usize) -> T,
     ) -> Result<Option<FastaEntry<T>>, FastaReadError> {
-        let finish = |this: &'a mut Self, record: ParsedRecord| {
-            let len = record.len();
-            // Advance state (and check for `u64` offset overflow) before removing bytes from
-            // `this.reader`, so an overflow error leaves the pending record intact for retries.
-            this.state.consume(len)?;
-            let buf = take(&mut this.reader, len);
-            // SAFETY: `record` was parsed from `this.reader.buffer()[..len]` (`len <= buffer.len()`),
-            // and `take` extracts those exact `0..len` bytes without modifying them.
-            Ok(Some(unsafe { record.into_entry(buf) }))
-        };
         // Loop until we return a complete record or EOF: `Skip` discards leading blank lines
         // and continues, while `NeedMore` refills the buffer without dropping pending bytes.
-        loop {
-            let buf = self.reader.fill_buf()?;
-            if buf.is_empty() {
+        let record = loop {
+            if self.reader.buffer().is_empty() && self.read_more_cold()? == 0 {
                 return Ok(None);
             }
-            match self.parser.parse(buf, &mut self.state)? {
-                ParsingStep::Complete(record) => return finish(self, record),
+            match self.parser.parse(self.reader.buffer(), &mut self.state)? {
+                ParsingStep::Complete(record) => break record,
                 ParsingStep::NeedMore => {
                     // `read_more() == 0` means the source reached EOF; finalize whatever
                     // partial header or sequence remains in the buffer.
-                    if self.reader.read_more()? == 0 {
-                        return match self.parser.parse_eof(self.reader.buffer(), &self.state)? {
-                            ParsingStep::Complete(record) => finish(self, record),
-                            ParsingStep::Eof => Ok(None),
+                    if self.read_more_cold()? == 0 {
+                        match self.parser.parse_eof(self.reader.buffer(), &self.state)? {
+                            ParsingStep::Complete(record) => break record,
+                            ParsingStep::Eof => return Ok(None),
                             _ => unreachable!("EOF cannot request more input or skip a line"),
-                        };
+                        }
                     }
                 }
                 ParsingStep::Skip(len) => {
@@ -179,7 +168,24 @@ impl<R: Read> FastaReader<R> {
                 }
                 ParsingStep::Eof => return Ok(None),
             }
-        }
+        };
+        let len = record.len();
+        // Advance state (and check for `u64` offset overflow) before removing bytes from
+        // `self.reader`, so an overflow error leaves the pending record intact for retries.
+        self.state.consume(len)?;
+        let buf = take(&mut self.reader, len);
+        // SAFETY: `record` was parsed from `self.reader.buffer()[..len]` (`len <= buffer.len()`),
+        // and `take` extracts those exact `0..len` bytes without modifying them.
+        Ok(Some(unsafe { record.into_entry(buf) }))
+    }
+
+    // Kept out-of-line instead of calling `fill_buf()` / `read_more()` directly in `read_with`:
+    // `BytesReader::read_more` and `DefaultPolicy::make_room` are `#[inline(always)]`, so calling
+    // them inline bloats the per-record loop with compaction, growth, and initialization paths.
+    #[cold]
+    #[inline(never)]
+    fn read_more_cold(&mut self) -> Result<usize, FastaReadError> {
+        Ok(self.reader.read_more()?)
     }
 }
 
