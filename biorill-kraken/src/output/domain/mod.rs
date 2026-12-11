@@ -3,6 +3,6 @@ pub(super) mod parser;
 mod vo;
 
 pub use self::vo::{
-    FragmentHits, KrakenOutputEntry, KrakenOutputFields, Lca, LcaList, Mapping, ReadHits,
-    ReadLength, RecordLayout, Status, TaxonLabel,
+    Hits, KrakenOutputEntry, KrakenOutputFields, Lca, LcaIter, LcaList, Mapping, RawHits,
+    RawLcaList, ReadLength, RecordLayout, Status, TaxonLabel,
 };

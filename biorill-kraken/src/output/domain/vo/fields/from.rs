@@ -6,6 +6,8 @@ use crate::output::error::FieldFromUtf8Error;
 
 impl<'a, T: AsBytes> From<&'a KrakenOutputFields<T>> for KrakenOutputFields<&'a [u8]> {
     /// Borrows all text storage as byte slices without copying.
+    /// Decoded [`Hits::Single`](crate::output::Hits::Single) and
+    /// [`Hits::Paired`](crate::output::Hits::Paired) lists are cloned.
     #[inline]
     fn from(fields: &'a KrakenOutputFields<T>) -> Self {
         fields.as_byte_slice_fields()
@@ -13,7 +15,7 @@ impl<'a, T: AsBytes> From<&'a KrakenOutputFields<T>> for KrakenOutputFields<&'a 
 }
 
 impl From<KrakenOutputFields<BytesMut>> for KrakenOutputFields<Bytes> {
-    /// Takes each mutable field as shared bytes without copying its contents.
+    /// Takes each mutable text field as shared bytes without copying its contents.
     #[inline]
     fn from(fields: KrakenOutputFields<BytesMut>) -> Self {
         fields.map_fields(Bytes::from)
@@ -24,7 +26,7 @@ macro_rules! impl_vec_fields_from {
     ($($storage:ty),+ $(,)?) => {
         $(
             impl From<KrakenOutputFields<$storage>> for KrakenOutputFields<Vec<u8>> {
-                /// Converts each column into a `Vec<u8>`, reusing owned allocations where possible.
+                /// Converts each text field into a `Vec<u8>`, reusing owned allocations where possible.
                 #[inline]
                 fn from(fields: KrakenOutputFields<$storage>) -> Self {
                     fields.map_fields(Vec::from)

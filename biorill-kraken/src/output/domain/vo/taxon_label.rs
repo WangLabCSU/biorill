@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::fmt;
 use std::ops::Deref;
+use std::str;
 use std::sync::LazyLock;
 
 use memchr::memmem::FinderRev;
@@ -21,16 +22,22 @@ pub struct TaxonLabel<T> {
 }
 
 impl<T> TaxonLabel<T> {
+    /// Creates a label with only a taxonomy ID and no name.
+    #[inline]
+    pub const fn from_taxid(taxid: Taxid) -> Self {
+        Self { taxid, term: None }
+    }
+
     /// Creates a label from a taxonomy ID and optional name.
     /// Call [`Self::check_format`] to validate a supplied name before writing.
     #[inline]
-    pub fn new(taxid: Taxid, term: Option<T>) -> Self {
+    pub const fn new(taxid: Taxid, term: Option<T>) -> Self {
         Self { taxid, term }
     }
 
     /// Creates a label with both a taxonomy ID and a taxon name.
     #[inline]
-    pub fn with_term(taxid: Taxid, term: T) -> Self {
+    pub const fn with_term(taxid: Taxid, term: T) -> Self {
         Self {
             taxid,
             term: Some(term),
@@ -115,6 +122,25 @@ impl<T> TaxonLabel<T> {
     pub fn into_parts(self) -> (Taxid, Option<T>) {
         (self.taxid, self.term)
     }
+
+    #[inline]
+    pub(super) fn map_term<U>(self, map: impl FnOnce(T) -> U) -> TaxonLabel<U> {
+        TaxonLabel {
+            taxid: self.taxid,
+            term: self.term.map(map),
+        }
+    }
+
+    #[inline]
+    pub(super) fn try_map_term<U, E>(
+        self,
+        map: impl FnOnce(T) -> Result<U, E>,
+    ) -> Result<TaxonLabel<U>, E> {
+        Ok(TaxonLabel {
+            taxid: self.taxid,
+            term: self.term.map(map).transpose()?,
+        })
+    }
 }
 
 impl<T: AsBytes> TaxonLabel<T> {
@@ -159,27 +185,23 @@ impl<T: AsBytes> TaxonLabel<T> {
     }
 }
 
-impl TaxonLabel<&'static [u8]> {
-    /// Creates a label with only a taxonomy ID and no name.
-    #[inline]
-    pub const fn from_taxid(taxid: Taxid) -> Self {
-        Self { taxid, term: None }
-    }
-}
-
 impl<'a> TaxonLabel<&'a [u8]> {
-    pub(crate) fn parse<T: AsBytes + ?Sized>(column: &'a T) -> Result<Self, KrakenOutputError> {
+    /// Parses a Kraken taxon column (`562` or `Bacteria (taxid 2)`), borrowing any taxon name.
+    ///
+    /// # Errors
+    /// Returns [`KrakenOutputError::InvalidTaxid`], [`KrakenOutputError::InvalidTaxon`],
+    /// or [`KrakenOutputError::EmptyTerm`] if the column is malformed.
+    pub fn parse(column: &'a [u8]) -> Result<Self, KrakenOutputError> {
         const MARKER: &[u8] = b"(taxid ";
         static FINDER: LazyLock<FinderRev> = LazyLock::new(|| FinderRev::new(MARKER));
-        let column = column.as_bytes();
         // Plain mode (without `--use-names`) has no trailing ')': parse the whole column as a taxid.
         let [body @ .., b')'] = column else {
-            let taxid = Taxid::parse(column).map_err(|_| KrakenOutputError::InvalidTaxid)?;
-            return Ok(TaxonLabel::from_taxid(taxid));
+            let taxid = Taxid::parse(column)?;
+            return Ok(Self::from_taxid(taxid));
         };
         // Named mode (`name (taxid N)`): search from the right because the scientific name
         // itself may contain an earlier `"(taxid "` (e.g. `"name (taxid 1) (taxid 562)"`).
-        let pos = FINDER.rfind(body).ok_or(KrakenOutputError::InvalidTaxid)?;
+        let pos = FINDER.rfind(body).ok_or(KrakenOutputError::InvalidTaxon)?;
         // SAFETY: `rfind` matched `MARKER` at `pos`, so `pos + MARKER.len() <= body.len()`.
         let (name, id) = unsafe {
             (
@@ -187,13 +209,37 @@ impl<'a> TaxonLabel<&'a [u8]> {
                 body.get_unchecked(pos + MARKER.len()..),
             )
         };
-        let taxid = Taxid::parse(id).map_err(|_| KrakenOutputError::InvalidTaxid)?;
+        let taxid = Taxid::parse(id)?;
         // Strip the single space between `name` and `(taxid N)` if present.
         let term = name.strip_suffix(b" ").unwrap_or(name);
         if term.is_empty() {
             return Err(KrakenOutputError::EmptyTerm);
         }
         Ok(Self::with_term(taxid, term))
+    }
+}
+
+impl<'a> TryFrom<&'a [u8]> for TaxonLabel<&'a [u8]> {
+    type Error = KrakenOutputError;
+
+    #[inline]
+    fn try_from(value: &'a [u8]) -> Result<Self, Self::Error> {
+        Self::parse(value)
+    }
+}
+
+impl<'a> TryFrom<&'a str> for TaxonLabel<&'a str> {
+    type Error = KrakenOutputError;
+
+    #[inline]
+    fn try_from(value: &'a str) -> Result<Self, Self::Error> {
+        let parsed = TaxonLabel::parse(value.as_bytes())?;
+        let term = parsed.term.map(|bytes| {
+            // SAFETY: `value` is valid UTF-8 and `TaxonLabel::parse` splits only at
+            // ASCII delimiters (`b')'`, `b"(taxid "`, and `b' '`), which are always UTF-8 boundaries.
+            unsafe { str::from_utf8_unchecked(bytes) }
+        });
+        Ok(Self::new(parsed.taxid, term))
     }
 }
 
@@ -210,7 +256,7 @@ impl<T: fmt::Display> fmt::Display for TaxonLabel<T> {
 mod tests {
     use super::TaxonLabel;
     use crate::output::error::{FormatError, KrakenOutputError};
-    use crate::Taxid;
+    use crate::{Taxid, TaxidParseError};
 
     #[test]
     fn parses_plain_and_named_canonical_taxids() {
@@ -224,35 +270,64 @@ mod tests {
         assert_eq!(named.taxid(), Taxid::new(2));
         assert_eq!(named.term(), Some(b"Bacteria".as_slice()));
         assert_eq!(named.try_str_term().unwrap(), Some("Bacteria"));
+
+        let text = TaxonLabel::try_from("Escherichia coli (taxid 562)").unwrap();
+        assert_eq!(
+            text,
+            TaxonLabel::with_term(Taxid::new(562), "Escherichia coli")
+        );
     }
 
     #[test]
     fn named_taxon_uses_the_final_taxid_marker() {
         let column = String::from("name (taxid 1) (taxid 562)");
-        let taxon = TaxonLabel::parse(&column).unwrap();
+        let taxon = TaxonLabel::parse(column.as_bytes()).unwrap();
         assert_eq!(taxon.taxid(), Taxid::new(562));
         assert_eq!(taxon.term(), Some(b"name (taxid 1)".as_slice()));
     }
 
     #[test]
-    fn malformed_and_non_canonical_taxids_are_rejected() {
-        for column in [
-            b"".as_slice(),
-            b"00",
-            b"02",
-            b"+2",
-            b"name (taxid 2",
-            b"name (2)",
-            b"Bacteria (taxid )",
-            b"Bacteria (taxid 02)",
-            b"18446744073709551616",
-            b"\xff",
+    fn malformed_and_non_canonical_taxids_preserve_specific_causes() {
+        for (column, expected) in [
+            (
+                b"".as_slice(),
+                KrakenOutputError::InvalidTaxid(TaxidParseError::Empty),
+            ),
+            (
+                b"00",
+                KrakenOutputError::InvalidTaxid(TaxidParseError::LeadingZero),
+            ),
+            (
+                b"02",
+                KrakenOutputError::InvalidTaxid(TaxidParseError::LeadingZero),
+            ),
+            (
+                b"+2",
+                KrakenOutputError::InvalidTaxid(TaxidParseError::InvalidFormat),
+            ),
+            (
+                b"name (taxid 2",
+                KrakenOutputError::InvalidTaxid(TaxidParseError::InvalidFormat),
+            ),
+            (b"name (2)", KrakenOutputError::InvalidTaxon),
+            (
+                b"Bacteria (taxid )",
+                KrakenOutputError::InvalidTaxid(TaxidParseError::Empty),
+            ),
+            (
+                b"Bacteria (taxid 02)",
+                KrakenOutputError::InvalidTaxid(TaxidParseError::LeadingZero),
+            ),
+            (
+                b"18446744073709551616",
+                KrakenOutputError::InvalidTaxid(TaxidParseError::Overflow),
+            ),
+            (
+                b"\xff",
+                KrakenOutputError::InvalidTaxid(TaxidParseError::InvalidFormat),
+            ),
         ] {
-            assert_eq!(
-                TaxonLabel::parse(column),
-                Err(KrakenOutputError::InvalidTaxid),
-                "input {column:?}"
-            );
+            assert_eq!(TaxonLabel::parse(column), Err(expected), "input {column:?}");
         }
     }
 
@@ -284,7 +359,7 @@ mod tests {
     #[test]
     fn display_formats_plain_and_named_labels() {
         assert_eq!(
-            TaxonLabel::<&str>::new(Taxid::new(562), None).to_string(),
+            TaxonLabel::<&str>::from_taxid(Taxid::new(562)).to_string(),
             "562"
         );
         assert_eq!(

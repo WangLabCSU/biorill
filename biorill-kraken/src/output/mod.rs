@@ -2,36 +2,43 @@
 //!
 //! - [`KrakenOutputEntry`] keeps the complete line in a single buffer, including its original
 //!   line ending. Read one with [`KrakenOutputReader::borrowed_entry`],
-//!   [`KrakenOutputReader::owned_entry`], or [`KrakenOutputReader::bytes_mut_entry`].
-//! - [`KrakenOutputFields`] holds all five columns (`status`, `seqid`, `taxon`, `length`,
-//!   `hitlist`) as individually editable storage. Read directly with
-//!   [`KrakenOutputReader::borrowed_fields`] or [`KrakenOutputReader::owned_fields`], or split
-//!   an entry with [`KrakenOutputEntry::fields`] or `KrakenOutputFields::from(entry)` without
-//!   parsing complex columns. Build records directly from typed values with
-//!   [`KrakenOutputFields::from_typed`] or [`KrakenOutputEntry::from_typed`].
-//!
-//! Parse structured columns on demand with [`KrakenOutputEntry::parse_status`],
-//! [`KrakenOutputEntry::parse_taxon`], [`KrakenOutputEntry::parse_lengths`], and
-//! [`KrakenOutputEntry::parse_hits`] (available identically on [`KrakenOutputFields`]).
+//!   [`KrakenOutputReader::owned_entry`], or [`KrakenOutputReader::bytes_mut_entry`], and
+//!   parse structured columns on demand with [`KrakenOutputEntry::parse_status`],
+//!   [`KrakenOutputEntry::parse_taxon`], [`KrakenOutputEntry::parse_lengths`],
+//!   [`KrakenOutputEntry::hits`] (zero-allocation streaming via [`RawHits`]), or
+//!   [`KrakenOutputEntry::parse_hits`] (owned decoded [`Hits`]).
+//! - [`KrakenOutputFields`] stores lightweight columns (`status`, `taxon` ID, and read length(s)
+//!   inside [`Hits`]) directly as typed values while parameterizing only the text payloads
+//!   (`seqid`, optional `--use-names` taxon name, and unparsed hits in [`Hits::Raw`]) over
+//!   storage `T`. Convert from an entry with [`KrakenOutputEntry::try_fields`] or
+//!   [`KrakenOutputFields::try_from_entry`] without decoding the hit list, or construct directly
+//!   from typed values with [`KrakenOutputFields::new`].
 //!
 //! [standard Kraken output]: https://github.com/DerrickWood/kraken2/wiki/Manual#standard-kraken-output-format
 //!
 //! # Examples
 //!
-//! Count classified records across the entire input without parsing hit lists.
+//! Stream k-mer runs without allocating to count hits supporting a target taxon.
 //!
 //! ```
-//! use biorill_kraken::output::{KrakenOutputReader, Status};
+//! use biorill_kraken::output::{KrakenOutputReader, Mapping, RawHits};
+//! use biorill_kraken::Taxid;
 //!
-//! let input = b"U\tread1\t0\t50\t0:16\nC\tread2\tBacteria (taxid 2)\t150\t2:116\n";
+//! let input = b"U\tread1\t0\t50\t0:16\nC\tread2\tBacteria (taxid 2)\t150\t2:100 A:16\n";
 //! let mut reader = KrakenOutputReader::new(input.as_slice());
-//! let mut classified = 0;
+//! let target = Taxid::new(2);
+//! let mut kmers = 0;
 //! while let Some(entry) = reader.borrowed_entry()? {
-//!     if entry.parse_status()? == Status::Classified {
-//!         classified += 1;
+//!     if let RawHits::Single(_, read) = entry.hits()? {
+//!         for run in read.lcas() {
+//!             let run = run?;
+//!             if run.mapping() == Mapping::Taxon(target) {
+//!                 kmers += run.kmer_count();
+//!             }
+//!         }
 //!     }
 //! }
-//! assert_eq!(classified, 1);
+//! assert_eq!(kmers, 100);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
@@ -45,10 +52,11 @@
 //! let mut reader = KrakenOutputReader::new(
 //!     b"C\tr1\tBacteria (taxid 2)\t98|94\t2:64 |:| 0:10\n".as_slice(),
 //! );
-//! let mut fields = reader.borrowed_fields()?.unwrap().into_cow_fields();
+//! let entry = reader.borrowed_entry()?.unwrap();
+//! let mut fields = entry.try_fields()?.into_cow_fields();
 //! fields.seqid.to_mut().extend_from_slice(b"/1");
-//! fields.set_status(Status::Unclassified);
-//! fields.set_taxon(&TaxonLabel::from_taxid(Taxid::UNCLASSIFIED));
+//! fields.status = Status::Unclassified;
+//! fields.taxon = TaxonLabel::from_taxid(Taxid::UNCLASSIFIED);
 //!
 //! let mut output = Vec::new();
 //! fields.write(&mut output)?;
@@ -61,7 +69,7 @@ pub mod error;
 mod reader;
 
 pub use self::domain::{
-    FragmentHits, KrakenOutputEntry, KrakenOutputFields, Lca, LcaList, Mapping, ReadHits,
-    ReadLength, RecordLayout, Status, TaxonLabel,
+    Hits, KrakenOutputEntry, KrakenOutputFields, Lca, LcaIter, LcaList, Mapping, RawHits,
+    RawLcaList, ReadLength, RecordLayout, Status, TaxonLabel,
 };
 pub use self::reader::KrakenOutputReader;

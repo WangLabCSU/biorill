@@ -13,33 +13,6 @@ pub enum Status {
 }
 
 impl Status {
-    /// Returns the single-byte Kraken status code (`b'C'` or `b'U'`).
-    #[inline]
-    pub const fn as_byte(&self) -> u8 {
-        match self {
-            Self::Classified => b'C',
-            Self::Unclassified => b'U',
-        }
-    }
-
-    /// Returns the Kraken status code as a static byte slice (`b"C"` or `b"U"`).
-    #[inline]
-    pub const fn as_bytes(&self) -> &'static [u8] {
-        match self {
-            Self::Classified => b"C",
-            Self::Unclassified => b"U",
-        }
-    }
-
-    /// Returns the single-character Kraken status code (`"C"` or `"U"`).
-    #[inline]
-    pub const fn as_str(&self) -> &'static str {
-        match self {
-            Self::Classified => "C",
-            Self::Unclassified => "U",
-        }
-    }
-
     /// Returns `true` for [`Self::Classified`].
     #[inline]
     pub const fn is_classified(&self) -> bool {
@@ -52,8 +25,12 @@ impl Status {
         matches!(self, Self::Unclassified)
     }
 
+    /// Parses a Kraken classification status code (`b"C"` or `b"U"`).
+    ///
+    /// # Errors
+    /// Returns [`KrakenOutputError::InvalidStatus`] if `code` is neither `b"C"` nor `b"U"`.
     #[inline]
-    pub(crate) fn parse(code: &[u8]) -> Result<Self, KrakenOutputError> {
+    pub const fn parse(code: &[u8]) -> Result<Self, KrakenOutputError> {
         match code {
             b"C" => Ok(Self::Classified),
             b"U" => Ok(Self::Unclassified),
@@ -65,7 +42,10 @@ impl Status {
 impl fmt::Display for Status {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+        f.write_str(match self {
+            Self::Classified => "C",
+            Self::Unclassified => "U",
+        })
     }
 }
 

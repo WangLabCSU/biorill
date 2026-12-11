@@ -31,7 +31,7 @@ pub use self::taxid::{Taxid, TaxidParseError};
 mod tests {
     use rustc_hash::FxHashSet;
 
-    use crate::output::{FragmentHits, KrakenOutputReader, Mapping};
+    use crate::output::{Hits, KrakenOutputReader, Mapping, RawHits};
     use crate::report::{load_kreport, EntrySpec, TaxonSpec};
     use crate::Taxid;
 
@@ -49,10 +49,19 @@ mod tests {
         let first = reader.borrowed_entry().unwrap().unwrap();
         let assigned = first.parse_taxon().unwrap().taxid();
         assert!(selected.contains(&assigned));
-        let FragmentHits::Single(read) = first.parse_hits().unwrap() else {
+        let RawHits::Single(len, raw) = first.hits().unwrap() else {
             panic!("expected single read");
         };
-        assert_eq!(read.hitlist()[0].mapping(), Mapping::Taxon(assigned));
+        assert_eq!(len, 50);
+        assert_eq!(
+            raw.lcas().next().unwrap().unwrap().mapping(),
+            Mapping::Taxon(assigned)
+        );
+        let Hits::Single(len, runs) = first.parse_hits().unwrap() else {
+            panic!("expected single read");
+        };
+        assert_eq!(len, 50);
+        assert_eq!(runs[0].mapping(), Mapping::Taxon(assigned));
 
         let second = reader.borrowed_entry().unwrap().unwrap();
         assert!(!selected.contains(&second.parse_taxon().unwrap().taxid()));

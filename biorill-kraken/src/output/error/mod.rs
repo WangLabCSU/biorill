@@ -11,7 +11,7 @@ pub use self::read::{KrakenOutputParseError, KrakenOutputReadError};
 pub use self::utf8::{FieldFromUtf8Error, FieldUtf8Error};
 
 use super::Status;
-use crate::Taxid;
+use crate::{Taxid, TaxidParseError};
 
 /// A Kraken output record failed a formatting, field parsing, or consistency check.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -23,12 +23,18 @@ pub enum KrakenOutputError {
     #[error("The classification code must be C or U.")]
     InvalidStatus,
     /// The taxonomy ID is missing, malformed, or exceeds `u64::MAX`.
-    #[error("Expected a canonical unsigned taxonomy ID on its own or in 'name (taxid ID)'.")]
-    InvalidTaxid,
+    #[error(transparent)]
+    InvalidTaxid(#[from] TaxidParseError),
+    /// A named taxon column does not end with `(taxid ID)`.
+    #[error("Expected 'name (taxid ID)' for a named taxon column.")]
+    InvalidTaxon,
     /// A taxon name was supplied with zero bytes.
     #[error("A taxon name must be nonempty when supplied.")]
     EmptyTerm,
-    /// The read lengths and hit lists could not be interpreted together.
+    /// A read length is missing, malformed, or exceeds `u64::MAX`.
+    #[error("Expected one unsigned read length or two lengths separated by '|'.")]
+    InvalidLength,
+    /// The hit list could not be split into mates or decoded into k-mer runs.
     #[error(transparent)]
     Hits(#[from] HitListError),
     /// The classification code disagrees with whether the assigned taxonomy ID is zero.
@@ -50,11 +56,8 @@ pub enum KrakenOutputError {
 }
 
 /// A hit list could not be split into mates or decoded into k-mer runs.
-#[derive(Debug, Error, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
 pub enum HitListError {
-    /// A read length is missing, malformed, or exceeds `u64::MAX`.
-    #[error("Expected one unsigned read length or two lengths separated by '|'.")]
-    InvalidLength,
     /// The hit list contains a mate separator in a single read or more than one in a pair.
     #[error("A mate separator may appear only once and only for paired reads.")]
     UnexpectedMateSeparator,
@@ -64,7 +67,8 @@ pub enum HitListError {
     /// A token is not a mapping followed by a positive decimal count that fits in a u64.
     #[error("Invalid k-mer mapping at byte offset {offset}.")]
     InvalidLca {
-        /// Byte offset of the invalid run within its read's hit list.
+        /// Zero-based byte offset of the invalid run within the hit list column
+        /// (or within the slice when parsing a single read's hit list directly).
         offset: usize,
     },
 }

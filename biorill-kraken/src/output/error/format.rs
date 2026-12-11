@@ -7,9 +7,15 @@ use super::field_name;
 ///
 /// ```
 /// use biorill_kraken::output::error::{FormatError, KrakenOutputError};
-/// use biorill_kraken::output::KrakenOutputFields;
+/// use biorill_kraken::output::{Hits, KrakenOutputFields, ReadLength, Status, TaxonLabel};
+/// use biorill_kraken::Taxid;
 ///
-/// let fields = KrakenOutputFields::new("C", "read\t1", "2", "50", "0:0");
+/// let fields = KrakenOutputFields::new(
+///     Status::Classified,
+///     "read\t1",
+///     TaxonLabel::from_taxid(Taxid::new(2)),
+///     Hits::Raw(ReadLength::Single(50), "0:0"),
+/// );
 /// assert_eq!(
 ///     fields.check_format(),
 ///     Err(KrakenOutputError::Format(FormatError::UnexpectedTab {

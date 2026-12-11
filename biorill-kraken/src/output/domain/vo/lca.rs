@@ -106,7 +106,9 @@ impl Lca {
         )
     }
 
-    pub(super) fn parse(token: &[u8]) -> Option<Self> {
+    /// Parses a single k-mer run token (`562:13`, `*562:13`, `A:4`, or `0:2`).
+    #[inline]
+    pub fn parse(token: &[u8]) -> Option<Self> {
         // Each run has the form `<mapping>:<count>`, e.g. `562:13`, `*562:13`, `A:4`, or `0:2`.
         let colon = memchr(b':', token)?;
         // SAFETY: `memchr` found ':' at `colon < token.len()`, so both
@@ -117,13 +119,23 @@ impl Lca {
                 token.get_unchecked(colon + 1..),
             )
         };
-        let count = parse_positive_u64(count)?;
-        match label {
-            b"A" => Self::ambiguous(count),
-            b"0" => Self::no_hit(count),
-            [b'*', id @ ..] => Self::marked_taxon(Taxid::new(parse_positive_u64(id)?), count),
-            id => Self::taxon(Taxid::new(parse_positive_u64(id)?), count),
-        }
+        let kmer_count = parse_positive_u64(count)?;
+        let mapping = match label {
+            b"A" => LcaMapping::Ambiguous,
+            b"0" => LcaMapping::NoHit,
+            [b'*', id @ ..] => LcaMapping::Taxon {
+                taxid: parse_positive_u64(id)?,
+                marked_unique: true,
+            },
+            id => LcaMapping::Taxon {
+                taxid: parse_positive_u64(id)?,
+                marked_unique: false,
+            },
+        };
+        Some(Self {
+            mapping,
+            kmer_count,
+        })
     }
 }
 

@@ -7,7 +7,7 @@ use stringbytes::AsBytes;
 
 use super::domain::parser::{KrakenOutputParser, ParsingStep, ReadingState};
 use super::error::KrakenOutputReadError;
-use super::{KrakenOutputEntry, KrakenOutputFields};
+use super::KrakenOutputEntry;
 
 /// Reads one classification per read or read pair from standard Kraken output.
 ///
@@ -15,12 +15,13 @@ use super::{KrakenOutputEntry, KrakenOutputFields};
 /// repeated sequence IDs. Lines containing only ASCII whitespace are skipped.
 /// LF, CRLF, and a final record without a newline are accepted.
 ///
-/// Use [`Self::borrowed_entry`] or [`Self::borrowed_fields`] to borrow from the
-/// reader without parsing complex columns. Use [`Self::owned_entry`],
-/// [`Self::owned_fields`], or [`Self::bytes_mut_entry`] to retain records across reads.
+/// Use [`Self::borrowed_entry`] to borrow from the reader without parsing any column.
+/// Use [`Self::owned_entry`] or [`Self::bytes_mut_entry`] to retain records across reads,
+/// and convert to editable [`KrakenOutputFields`](crate::output::KrakenOutputFields) with
+/// [`KrakenOutputEntry::try_fields`] or [`KrakenOutputFields::try_from_entry`](crate::output::KrakenOutputFields::try_from_entry).
 ///
 /// ```
-/// use biorill_kraken::output::{FragmentHits, KrakenOutputReader, Lca, Status};
+/// use biorill_kraken::output::{Hits, KrakenOutputReader, Lca, Status};
 /// use biorill_kraken::Taxid;
 ///
 /// let input = b"C\tr1\tBacteria (taxid 2)\t98|94\t2:64 |:| 0:10\nU\tr2\t0\t50\t0:16\n";
@@ -30,11 +31,11 @@ use super::{KrakenOutputEntry, KrakenOutputFields};
 /// let taxon = pair.parse_taxon()?;
 /// assert_eq!(taxon.taxid(), Taxid::new(2));
 /// assert_eq!(taxon.term(), Some(b"Bacteria".as_slice()));
-/// let FragmentHits::Paired(first, second) = pair.parse_hits()? else {
+/// let Hits::Paired((first_len, _), (second_len, second)) = pair.parse_hits()? else {
 ///     panic!("expected hits for both mates");
 /// };
-/// assert_eq!(first.length(), 98);
-/// assert_eq!(second.hitlist()[0], Lca::no_hit(10).unwrap());
+/// assert_eq!((first_len, second_len), (98, 94));
+/// assert_eq!(second[0], Lca::no_hit(10).unwrap());
 /// assert_eq!(reader.borrowed_entry()?.unwrap().parse_status()?, Status::Unclassified);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -50,13 +51,14 @@ impl<R: Read> KrakenOutputReader<R> {
         Self::with_capacity(8 << 10, source)
     }
 
-    /// Creates a reader with the requested buffer size in bytes. Zero uses one byte.
-    /// Records may exceed the buffer size.
+    /// Creates a reader with an initial buffer capacity of at least `capacity` bytes.
+    ///
+    /// Passing `0` defers allocation until the first read. Records may exceed `capacity`.
     pub fn with_capacity(capacity: usize, source: R) -> Self {
         Self {
             parser: KrakenOutputParser,
             state: ReadingState::default(),
-            reader: BytesReader::with_capacity(capacity.max(1), source),
+            reader: BytesReader::with_capacity(capacity, source),
         }
     }
 }
@@ -100,26 +102,6 @@ impl<R: Read + ?Sized> KrakenOutputReader<R> {
         &mut self,
     ) -> Result<Option<KrakenOutputEntry<BytesMut>>, KrakenOutputReadError> {
         self.read_with(|reader, len| reader.take_bytes(..len, None))
-    }
-
-    /// Borrows the next record's five columns as editable [`KrakenOutputFields`] without
-    /// parsing complex fields or allocating. Returns `None` at EOF.
-    #[inline]
-    pub fn borrowed_fields(
-        &mut self,
-    ) -> Result<Option<KrakenOutputFields<&[u8]>>, KrakenOutputReadError> {
-        Ok(self.borrowed_entry()?.map(KrakenOutputFields::from))
-    }
-
-    /// Copies the next record's five columns into independent vectors without parsing
-    /// complex fields. Returns `None` at EOF.
-    #[inline]
-    pub fn owned_fields(
-        &mut self,
-    ) -> Result<Option<KrakenOutputFields<Vec<u8>>>, KrakenOutputReadError> {
-        Ok(self
-            .borrowed_fields()?
-            .map(KrakenOutputFields::into_byte_vec_fields))
     }
 
     #[inline(always)]
@@ -171,8 +153,8 @@ mod tests {
     use std::io::{self, Read};
 
     use super::{KrakenOutputReadError, KrakenOutputReader};
-    use crate::output::error::HitListError;
-    use crate::output::{FragmentHits, Lca};
+    use crate::output::error::{HitListError, KrakenOutputError};
+    use crate::output::{Hits, KrakenOutputFields, Lca, ReadLength};
     use crate::Taxid;
 
     #[test]
@@ -189,19 +171,19 @@ mod tests {
             );
             assert_eq!(
                 last.parse_hits(),
-                Err(HitListError::InvalidLca { offset: 0 })
+                Err(KrakenOutputError::Hits(HitListError::InvalidLca {
+                    offset: 0
+                }))
             );
             assert!(reader.borrowed_entry().unwrap().is_none());
             assert!(reader.borrowed_entry().unwrap().is_none());
             assert_eq!(reader.offset(), input.len() as u64);
             assert_eq!(owned.seqid(), b"same");
-            let FragmentHits::Single(read) = owned.parse_hits().unwrap() else {
+            let Hits::Single(len, runs) = owned.parse_hits().unwrap() else {
                 panic!("expected one read");
             };
-            assert_eq!(
-                &read.hitlist()[..],
-                &[Lca::taxon(Taxid::new(2), 1).unwrap()]
-            );
+            assert_eq!(len, 7);
+            assert_eq!(&runs[..], &[Lca::taxon(Taxid::new(2), 1).unwrap()]);
         }
     }
 
@@ -212,7 +194,7 @@ mod tests {
             let mut reader = KrakenOutputReader::with_capacity(capacity, input.as_slice());
             assert_eq!(reader.borrowed_entry().unwrap().unwrap().seqid(), b"a");
             assert_eq!(reader.offset(), 15);
-            assert_eq!(reader.owned_fields().unwrap().unwrap().seqid, b"b");
+            assert_eq!(reader.owned_entry().unwrap().unwrap().seqid(), b"b");
             assert_eq!(reader.offset(), 29);
             assert!(reader.borrowed_entry().unwrap().is_none());
             assert!(reader.borrowed_entry().unwrap().is_none());
@@ -230,18 +212,21 @@ mod tests {
             assert_eq!(first.parse_taxon().unwrap().taxid(), Taxid::new(2));
             assert_eq!(
                 first.parse_hits(),
-                Err(HitListError::UnexpectedMateSeparator)
+                Err(KrakenOutputError::Hits(
+                    HitListError::UnexpectedMateSeparator
+                ))
             );
-            let second = reader.owned_fields().unwrap().unwrap();
+            let second_entry = reader.owned_entry().unwrap().unwrap();
+            let mut second = KrakenOutputFields::<Vec<u8>>::try_from_entry(second_entry).unwrap();
             assert_eq!(second.seqid, b"b");
             assert_eq!(
-                second.parse_hits(),
+                second.hits.decode(),
                 Err(HitListError::InvalidLca { offset: 4 })
             );
-            let last = reader.borrowed_fields().unwrap().unwrap();
+            let last = reader.borrowed_entry().unwrap().unwrap();
             assert_eq!(
                 last.parse_hits().unwrap(),
-                FragmentHits::quick_single(12, Taxid::UNCLASSIFIED)
+                Hits::Quick(ReadLength::Single(12), Taxid::UNCLASSIFIED)
             );
         }
     }
@@ -289,7 +274,8 @@ mod tests {
         let line = reader.reader.buffer();
         let seqid = line[2..6].as_ptr();
 
-        let fields = reader.borrowed_fields().unwrap().unwrap();
+        let entry = reader.borrowed_entry().unwrap().unwrap();
+        let fields = entry.try_fields().unwrap();
         assert_eq!(fields.seqid.as_ptr(), seqid);
     }
 
@@ -300,7 +286,7 @@ mod tests {
         reader.reader.read_more().unwrap();
         let start = reader.reader.buffer().as_ptr();
         let entry = reader.bytes_mut_entry().unwrap().unwrap();
-        assert_eq!(reader.borrowed_fields().unwrap().unwrap().seqid, b"b");
+        assert_eq!(reader.borrowed_entry().unwrap().unwrap().seqid(), b"b");
         drop(reader);
         let (line, _) = entry.into_parts();
         assert_eq!(line.as_ptr(), start);
@@ -349,19 +335,21 @@ mod tests {
     }
 
     #[test]
-    fn owned_columns_outlive_the_reader() {
+    fn owned_fields_outlive_the_reader() {
         let mut reader = KrakenOutputReader::with_capacity(
             4,
             b"C\tfirst\t2\t75|72\t2:Q\r\nU\tsecond\t0\t0\t0:0".as_slice(),
         );
-        let first = reader.owned_fields().unwrap().unwrap();
-        let second = reader.borrowed_fields().unwrap().unwrap();
-        assert_eq!(second.seqid, b"second");
+        let first_entry = reader.borrowed_entry().unwrap().unwrap();
+        let mut first = KrakenOutputFields::<Vec<u8>>::try_from_entry(first_entry).unwrap();
+        let second = reader.borrowed_entry().unwrap().unwrap();
+        assert_eq!(second.seqid(), b"second");
         drop(reader);
         assert_eq!(first.seqid, b"first");
+        assert_eq!(first.hits.length(), ReadLength::Paired(75, 72));
         assert_eq!(
-            first.parse_hits().unwrap(),
-            FragmentHits::quick_paired(75, 72, Taxid::new(2))
+            first.hits.decode().unwrap(),
+            &mut Hits::Quick(ReadLength::Paired(75, 72), Taxid::new(2))
         );
     }
 

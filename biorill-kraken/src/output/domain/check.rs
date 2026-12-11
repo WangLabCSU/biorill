@@ -1,7 +1,8 @@
 use memchr::memchr2;
 
+use super::vo::hits::parse_quick_taxid;
 use crate::output::error::{FormatError, KrakenOutputError};
-use crate::output::Status;
+use crate::output::{RawHits, ReadLength, Status, TaxonLabel};
 use crate::Taxid;
 
 #[inline]
@@ -34,6 +35,32 @@ pub(crate) fn check_trailing_cr(field: &'static str, bytes: &[u8]) -> Result<(),
         });
     }
     Ok(())
+}
+
+#[inline]
+pub(crate) fn check_entry_content(
+    status: &[u8],
+    taxon: &[u8],
+    length: &[u8],
+    hitlist: &[u8],
+) -> Result<(), KrakenOutputError> {
+    let status = Status::parse(status)?;
+    let taxon = TaxonLabel::parse(taxon)?;
+    let length = ReadLength::parse(length)?;
+    let hits = RawHits::split(length, hitlist)?;
+    hits.check()?;
+    check_consistency(status, taxon.taxid(), hits.quick_taxid())
+}
+
+#[inline]
+pub(crate) fn check_entry_consistency(
+    status: &[u8],
+    taxon: &[u8],
+    hitlist: &[u8],
+) -> Result<(), KrakenOutputError> {
+    let status = Status::parse(status)?;
+    let taxon = TaxonLabel::parse(taxon)?;
+    check_consistency(status, taxon.taxid(), parse_quick_taxid(hitlist))
 }
 
 #[inline]

@@ -7,20 +7,21 @@ use stringbytes::{AsBytes, AsStr, FromUtf8Error, IntoCow, Utf8Error};
 
 mod from;
 
-use super::encode::{self, VecSink};
-use super::{FragmentHits, KrakenOutputFields, ReadLength, Status, TaxonLabel};
+use super::encode;
+use super::{Hits, KrakenOutputFields, RawHits, ReadLength, Status, TaxonLabel};
 use crate::output::domain::check;
-use crate::output::error::{HitListError, KrakenOutputError};
+use crate::output::error::KrakenOutputError;
 
 /// One complete Kraken output line in a single buffer, including its original line ending.
 ///
-/// Borrow the sequence ID as bytes with [`Self::seqid`] or as text with
-/// [`Self::try_str_seqid`]. Borrow raw columns with [`Self::status`],
-/// [`Self::taxon`], [`Self::length`], and [`Self::hitlist`].
+/// Borrow raw columns with [`Self::status`], [`Self::seqid`], [`Self::taxon`],
+/// [`Self::length`], and [`Self::hitlist`]. Use [`Self::try_str_entry`] or
+/// [`Self::try_into_string_entry`] for checked UTF-8 access to the complete line.
 /// Parse structured fields on demand with [`Self::parse_status`], [`Self::parse_taxon`],
-/// [`Self::parse_lengths`], or [`Self::parse_hits`].
-/// Use [`Self::fields`] to borrow all five columns as editable [`KrakenOutputFields`]
-/// without parsing them.
+/// [`Self::parse_lengths`], [`Self::hits`] (zero-allocation streaming), or
+/// [`Self::parse_hits`] (owned decoded lists).
+/// Use [`Self::try_fields`] or [`KrakenOutputFields::try_from_entry`] to convert into
+/// editable [`KrakenOutputFields`] while keeping the hit list unparsed in [`Hits::Raw`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct KrakenOutputEntry<T> {
     line: T,
@@ -42,89 +43,6 @@ pub struct RecordLayout {
     pub hitlist_end: usize,
 }
 
-impl KrakenOutputEntry<Vec<u8>> {
-    /// Creates an owned entry directly from typed values in a single contiguous buffer.
-    ///
-    /// # Errors
-    /// Returns [`KrakenOutputError::Format`] or [`KrakenOutputError::EmptyTerm`] if
-    /// `seqid` or a supplied taxon name cannot be framed in a single TSV line.
-    pub fn from_typed<S: AsBytes>(
-        status: Status,
-        seqid: impl AsBytes,
-        taxon: &TaxonLabel<S>,
-        hits: &FragmentHits,
-    ) -> Result<Self, KrakenOutputError> {
-        let seqid = seqid.as_bytes();
-        check::check_column("seqid", seqid)?;
-        taxon.check_format()?;
-
-        let mut line = Vec::with_capacity(seqid.len() + 32);
-        let mut sink = VecSink(&mut line);
-        sink.0.push(status.as_byte());
-        let status_end = sink.0.len();
-        sink.0.push(b'\t');
-        sink.0.extend_from_slice(seqid);
-        let seqid_end = sink.0.len();
-        sink.0.push(b'\t');
-        let _ = encode::encode_taxon_label(taxon, &mut sink);
-        let taxon_end = sink.0.len();
-        sink.0.push(b'\t');
-        let _ = encode::encode_read_length(hits.lengths(), &mut sink);
-        let length_end = sink.0.len();
-        sink.0.push(b'\t');
-        let _ = encode::encode_fragment_hitlist(hits, &mut sink);
-        let hitlist_end = sink.0.len();
-        sink.0.push(b'\n');
-
-        Ok(Self {
-            line,
-            layout: RecordLayout {
-                status_end,
-                seqid_end,
-                taxon_end,
-                length_end,
-                hitlist_end,
-            },
-        })
-    }
-
-    /// Validates TSV framing and encodes [`KrakenOutputFields`] into a single
-    /// contiguous owned [`KrakenOutputEntry`] in one pass, without re-parsing.
-    ///
-    /// # Errors
-    /// Returns [`KrakenOutputError::Format`] if any column contains `\t`, `\n`,
-    /// or a trailing `\r` in the hit list.
-    pub fn try_from_fields<S: AsBytes>(
-        fields: &KrakenOutputFields<S>,
-    ) -> Result<Self, KrakenOutputError> {
-        fields.check_format()?;
-        let status = fields.status.as_bytes();
-        let seqid = fields.seqid.as_bytes();
-        let taxon = fields.taxon.as_bytes();
-        let length = fields.length.as_bytes();
-        let hitlist = fields.hitlist.as_bytes();
-
-        let status_end = status.len();
-        let seqid_end = status_end + 1 + seqid.len();
-        let taxon_end = seqid_end + 1 + taxon.len();
-        let length_end = taxon_end + 1 + length.len();
-        let hitlist_end = length_end + 1 + hitlist.len();
-
-        let mut line = Vec::with_capacity(hitlist_end + 1);
-        encode::encode_columns_into_vec(status, seqid, taxon, length, hitlist, &mut line);
-        Ok(Self {
-            line,
-            layout: RecordLayout {
-                status_end,
-                seqid_end,
-                taxon_end,
-                length_end,
-                hitlist_end,
-            },
-        })
-    }
-}
-
 impl<T> KrakenOutputEntry<T> {
     /// Borrows the record's storage.
     #[inline]
@@ -132,19 +50,6 @@ impl<T> KrakenOutputEntry<T> {
         KrakenOutputEntry {
             line: &self.line,
             layout: self.layout.clone(),
-        }
-    }
-
-    /// Converts the complete record to copy-on-write storage, keeping its column boundaries.
-    /// Slices stay borrowed, and owned vectors and strings keep their allocations.
-    #[inline]
-    pub fn into_cow_entry<'a>(self) -> KrakenOutputEntry<Cow<'a, T::Borrowed>>
-    where
-        T: IntoCow + 'a,
-    {
-        KrakenOutputEntry {
-            line: self.line.into_cow(),
-            layout: self.layout,
         }
     }
 
@@ -187,6 +92,19 @@ impl<T> KrakenOutputEntry<T> {
 }
 
 impl<T: AsBytes> KrakenOutputEntry<T> {
+    /// Converts the complete record to copy-on-write storage, keeping its column boundaries.
+    /// Slices stay borrowed, and owned vectors and strings keep their allocations.
+    #[inline]
+    pub fn into_cow_entry<'a>(self) -> KrakenOutputEntry<Cow<'a, T::Borrowed>>
+    where
+        T: IntoCow + 'a,
+    {
+        KrakenOutputEntry {
+            line: self.line.into_cow(),
+            layout: self.layout,
+        }
+    }
+
     /// Borrows the storage through [`Deref`], for example from `String` to `&str`.
     #[inline]
     pub fn as_deref(&self) -> KrakenOutputEntry<&T::Target>
@@ -211,15 +129,6 @@ impl<T: AsBytes> KrakenOutputEntry<T> {
         self.layout.seqid(self.line.as_bytes())
     }
 
-    /// Borrows the sequence identifier as UTF-8 text.
-    ///
-    /// # Errors
-    /// Returns [`Utf8Error`] with a byte offset within the identifier.
-    #[inline]
-    pub fn try_str_seqid(&self) -> Result<&str, Utf8Error> {
-        self.seqid().try_borrow_str()
-    }
-
     /// Borrows the raw bytes of the taxon column.
     #[inline]
     pub fn taxon(&self) -> &[u8] {
@@ -238,67 +147,119 @@ impl<T: AsBytes> KrakenOutputEntry<T> {
         self.layout.hitlist(self.line.as_bytes())
     }
 
-    /// Borrows all five columns as editable [`KrakenOutputFields`] without parsing them.
+    /// Parses the lightweight header columns (`status`, `taxon`, `length`) and borrows
+    /// `seqid`, any taxon name, and the raw hit list as editable [`KrakenOutputFields`].
+    ///
+    /// # Errors
+    /// Returns [`KrakenOutputError`] if `status`, `taxon`, or `length` is malformed.
     #[inline]
-    pub fn fields(&self) -> KrakenOutputFields<&[u8]> {
-        KrakenOutputFields::new(
-            self.status(),
+    pub fn try_fields(&self) -> Result<KrakenOutputFields<&[u8]>, KrakenOutputError> {
+        let status = self.parse_status()?;
+        let taxon = self.parse_taxon()?;
+        let length = self.parse_lengths()?;
+        Ok(KrakenOutputFields::new(
+            status,
             self.seqid(),
-            self.taxon(),
-            self.length(),
-            self.hitlist(),
-        )
+            taxon,
+            Hits::Raw(length, self.hitlist()),
+        ))
     }
 
-    /// Returns the classification status. Codes other than `C` and `U`
-    /// produce [`KrakenOutputError::InvalidStatus`].
+    /// Parses the classification status (`C` or `U`).
+    ///
+    /// # Errors
+    /// Returns [`KrakenOutputError::InvalidStatus`] for any code other than `C` or `U`.
     #[inline]
     pub fn parse_status(&self) -> Result<Status, KrakenOutputError> {
         Status::parse(self.status())
     }
 
     /// Parses the numeric taxonomy ID and, when Kraken used `--use-names`, borrows the taxon name.
+    ///
+    /// # Errors
+    /// Returns [`KrakenOutputError::InvalidTaxid`], [`KrakenOutputError::InvalidTaxon`],
+    /// or [`KrakenOutputError::EmptyTerm`] if the taxon column is malformed.
     #[inline]
     pub fn parse_taxon(&self) -> Result<TaxonLabel<&[u8]>, KrakenOutputError> {
         TaxonLabel::parse(self.taxon())
     }
 
     /// Parses the read length column into a single or paired [`ReadLength`] without scanning hits.
+    ///
+    /// # Errors
+    /// Returns [`KrakenOutputError::InvalidLength`] if the length column is malformed.
     #[inline]
-    pub fn parse_lengths(&self) -> Result<ReadLength, HitListError> {
+    pub fn parse_lengths(&self) -> Result<ReadLength, KrakenOutputError> {
         ReadLength::parse(self.length())
     }
 
-    /// Pairs each read length with its decoded k-mer hit list.
-    /// Invalid lengths, mate boundaries, or malformed k-mer runs return an error.
+    /// Parses read lengths and splits mate hit lists without allocating or decoding k-mer runs.
+    ///
+    /// Iterate runs lazily via [`RawLcaList::lcas`](crate::output::RawLcaList::lcas) or
+    /// [`RawLcaList::frames`](crate::output::RawLcaList::frames), validate without allocating
+    /// via [`RawHits::check`], or decode into owned [`Hits`] via [`RawHits::to_owned_hits`]
+    /// (or [`Self::parse_hits`]).
+    ///
+    /// # Errors
+    /// Returns [`KrakenOutputError::InvalidLength`] or [`KrakenOutputError::Hits`] for
+    /// invalid lengths or mismatched mate separators.
     #[inline]
-    pub fn parse_hits(&self) -> Result<FragmentHits, HitListError> {
-        FragmentHits::parse(self.length(), self.hitlist())
+    pub fn hits(&self) -> Result<RawHits<'_>, KrakenOutputError> {
+        let length = self.parse_lengths()?;
+        Ok(RawHits::split(length, self.hitlist())?)
+    }
+
+    /// Decodes the hit-list column into owned [`Hits`].
+    ///
+    /// Use [`Self::hits`] to stream or validate runs without allocating.
+    ///
+    /// # Errors
+    /// Returns [`KrakenOutputError::InvalidLength`] or [`KrakenOutputError::Hits`] for
+    /// invalid lengths, mate boundaries, or malformed k-mer runs.
+    #[inline]
+    pub fn parse_hits(&self) -> Result<Hits, KrakenOutputError> {
+        Ok(self.hits()?.to_owned_hits()?)
     }
 
     /// Checks formatting, all five columns, and cross-field consistency in order,
     /// without allocating.
+    ///
+    /// # Errors
+    /// Returns the first [`KrakenOutputError`] encountered.
     pub fn check(&self) -> Result<(), KrakenOutputError> {
         self.check_format()?;
-        let status = self.parse_status()?;
-        let taxon = self.parse_taxon()?;
-        let quick_taxid = FragmentHits::check_raw(self.length(), self.hitlist())?;
-        check::check_consistency(status, taxon.taxid(), quick_taxid)
+        check::check_entry_content(self.status(), self.taxon(), self.length(), self.hitlist())
     }
 
     /// Checks for a trailing carriage return in the final column.
     /// CRLF line endings are accepted.
+    ///
+    /// # Errors
+    /// Returns [`KrakenOutputError::Format`] if the hit list ends with `\r`.
     #[inline]
     pub fn check_format(&self) -> Result<(), KrakenOutputError> {
         check::check_trailing_cr("hitlist", self.hitlist()).map_err(KrakenOutputError::from)
     }
 
-    /// Checks cross-field consistency between status, taxon ID, and quick-mode `<taxid>:Q`.
+    /// Checks read lengths, mate boundaries, and every k-mer run without allocating.
+    ///
+    /// # Errors
+    /// Returns [`KrakenOutputError::InvalidLength`] or [`KrakenOutputError::Hits`] on the
+    /// first invalid length, mate boundary, or k-mer run.
+    #[inline]
+    pub fn check_hits(&self) -> Result<(), KrakenOutputError> {
+        self.hits()?.check().map_err(Into::into)
+    }
+
+    /// Checks cross-field consistency between status, taxon ID, and quick-mode `<taxid>:Q`
+    /// without scanning detailed k-mer runs.
+    ///
+    /// # Errors
+    /// Returns [`KrakenOutputError`] if status or taxon is malformed, or if status,
+    /// taxonomy ID, and quick-mode taxonomy ID disagree.
+    #[inline]
     pub fn check_consistency(&self) -> Result<(), KrakenOutputError> {
-        let status = self.parse_status()?;
-        let taxon = self.parse_taxon()?;
-        let quick_taxid = FragmentHits::check_raw(self.length(), self.hitlist())?;
-        check::check_consistency(status, taxon.taxid(), quick_taxid)
+        check::check_entry_consistency(self.status(), self.taxon(), self.hitlist())
     }
 
     /// Writes the record with an LF (`\n`) line ending.
@@ -330,15 +291,29 @@ impl<T: AsBytes> KrakenOutputEntry<T> {
     /// Appends the record to `buf` with an LF line ending.
     ///
     /// # Panics
-    /// Panics if `buf` cannot accept the record.
+    /// Panics if `buf` cannot accept the record. A prefix may already have been appended.
     #[inline]
     pub fn encode_into_buf<B: BufMut + ?Sized>(&self, buf: &mut B) {
         if let Some(record) = self.lf_terminated_bytes() {
-            buf.put_slice(record);
-        } else {
-            buf.put_slice(self.line_without_ending());
-            buf.put_u8(b'\n');
+            if buf.remaining_mut() >= record.len() {
+                buf.put_slice(record);
+                return;
+            }
         }
+        let line = self.line_without_ending();
+        if buf.remaining_mut() > line.len() {
+            buf.put_slice(line);
+            buf.put_u8(b'\n');
+            return;
+        }
+        encode::encode_columns_into_buf(
+            self.status(),
+            self.seqid(),
+            self.taxon(),
+            self.length(),
+            self.hitlist(),
+            buf,
+        );
     }
 
     /// Borrows the complete line as bytes without copying.
@@ -484,11 +459,8 @@ mod tests {
     use std::borrow::Cow;
 
     use crate::output::error::{FormatError, HitListError, KrakenOutputError};
-    use crate::output::{
-        FragmentHits, KrakenOutputEntry, KrakenOutputFields, KrakenOutputReader, Lca, ReadHits,
-        ReadLength, Status, TaxonLabel,
-    };
-    use crate::Taxid;
+    use crate::output::{KrakenOutputReader, ReadLength, Status};
+    use crate::{Taxid, TaxidParseError};
 
     #[test]
     fn owned_text_entry_reuses_the_buffer_and_preserves_the_original_line() {
@@ -532,14 +504,20 @@ mod tests {
         let entry = reader.borrowed_entry().unwrap().unwrap();
         assert_eq!(entry.status(), b"unknown");
         assert_eq!(entry.seqid(), b"id");
-        assert_eq!(entry.try_str_seqid().unwrap(), "id");
         assert_eq!(entry.taxon(), b"\xff");
         assert_eq!(entry.length(), b"bad");
         assert_eq!(entry.hitlist(), b"0:Q");
         assert_eq!(entry.parse_status(), Err(KrakenOutputError::InvalidStatus));
-        assert_eq!(entry.parse_taxon(), Err(KrakenOutputError::InvalidTaxid));
-        assert_eq!(entry.parse_lengths(), Err(HitListError::InvalidLength));
-        assert_eq!(entry.parse_hits(), Err(HitListError::InvalidLength));
+        assert_eq!(
+            entry.parse_taxon(),
+            Err(KrakenOutputError::InvalidTaxid(
+                TaxidParseError::InvalidFormat
+            ))
+        );
+        assert_eq!(entry.parse_lengths(), Err(KrakenOutputError::InvalidLength));
+        assert_eq!(entry.hits(), Err(KrakenOutputError::InvalidLength));
+        assert_eq!(entry.parse_hits(), Err(KrakenOutputError::InvalidLength));
+        assert_eq!(entry.try_fields(), Err(KrakenOutputError::InvalidStatus));
     }
 
     #[test]
@@ -566,39 +544,21 @@ mod tests {
     }
 
     #[test]
-    fn from_typed_and_try_from_fields_build_valid_contiguous_entries() {
-        let ecoli = Taxid::new(562);
-        let hits = FragmentHits::single(ReadHits::from_runs(50, [Lca::taxon(ecoli, 16).unwrap()]));
-        let entry = KrakenOutputEntry::from_typed(
-            Status::Classified,
-            "read1",
-            &TaxonLabel::with_term(ecoli, "E. coli"),
-            &hits,
-        )
-        .unwrap();
-        assert_eq!(entry.seqid(), b"read1");
-        assert_eq!(
-            entry.parse_taxon().unwrap(),
-            TaxonLabel::with_term(ecoli, b"E. coli".as_slice())
-        );
-        assert_eq!(entry.parse_hits().unwrap(), hits);
-
-        let fields = KrakenOutputFields::from_typed(
-            Status::Classified,
-            "read1",
-            &TaxonLabel::with_term(ecoli, "E. coli"),
-            &hits,
-        );
-        let from_fields = KrakenOutputEntry::try_from_fields(&fields).unwrap();
-        assert_eq!(entry, from_fields);
-        assert_eq!(
-            entry.into_parts().0,
-            b"C\tread1\tE. coli (taxid 562)\t50\t562:16\n"
-        );
+    fn encode_into_buf_keeps_prefix_when_a_fixed_buffer_fills() {
+        let entry = KrakenOutputReader::new(b"C\tr1\t2\t10\t2:5\n".as_slice())
+            .owned_entry()
+            .unwrap()
+            .unwrap();
+        let mut out = [0u8; 5];
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            entry.encode_into_buf(&mut out.as_mut_slice());
+        }));
+        assert!(result.is_err());
+        assert_eq!(&out, b"C\tr1\t");
     }
 
     #[test]
-    fn check_reports_trailing_cr_and_cross_field_mismatches() {
+    fn check_layers_separate_formatting_hits_and_lightweight_consistency() {
         let trailing = KrakenOutputReader::new(b"U\tr\t0\t10\t0:0\r".as_slice())
             .owned_entry()
             .unwrap()
@@ -611,6 +571,19 @@ mod tests {
                     index: 3,
                 }
             ))
+        );
+
+        let bad_hits_consistent_header =
+            KrakenOutputReader::new(b"C\tr\t2\t10\tinvalid_token\n".as_slice())
+                .owned_entry()
+                .unwrap()
+                .unwrap();
+        assert_eq!(bad_hits_consistent_header.check_consistency(), Ok(()));
+        assert_eq!(
+            bad_hits_consistent_header.check_hits(),
+            Err(KrakenOutputError::Hits(HitListError::InvalidLca {
+                offset: 0
+            }))
         );
 
         let mismatch = KrakenOutputReader::new(b"U\tr\t2\t10\t2:Q\n".as_slice())
@@ -643,11 +616,11 @@ mod tests {
     }
 
     #[test]
-    fn invalid_seqid_utf8_reports_an_offset_within_the_identifier() {
+    fn invalid_entry_utf8_reports_an_offset_within_the_line() {
         let input = b"C\tid\xff\t2\t42\t2:Q\n";
         let mut reader = KrakenOutputReader::new(input.as_slice());
         let entry = reader.borrowed_entry().unwrap().unwrap();
         assert_eq!(entry.seqid(), b"id\xff");
-        assert_eq!(entry.try_str_seqid().unwrap_err().valid_up_to(), 2);
+        assert_eq!(entry.try_str_entry().unwrap_err().valid_up_to(), 4);
     }
 }
